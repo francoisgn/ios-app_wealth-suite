@@ -25,7 +25,8 @@ name. Keep the home-screen name at about 12 characters or fewer.
 | `CerneSurface` | `#FBFCF8` | `#18231C` | cards |
 | `CerneText` | `#17231B` | `#EEF2E9` | primary text |
 | `CerneTextSecondary` | `#536056` | `#A4B1A5` | secondary text |
-| `CerneBrass` | `#9A7415` | `#E3BC5A` | ring core (darkened in light for 3.8:1 contrast; the icon keeps `#EBD38C`) |
+| `CerneBrass` | `#9A7415` | `#E3BC5A` | brass in the interface (darkened in light for 3.8:1 contrast); not the mark |
+| `CerneMarkBrass` | `#C9A13F` | `#E3BC5A` | heart of the in-app mark only, the README header's brass (`app.mark-brass`); decorative, no contrast duty (the icon keeps `#EBD38C`) |
 | `CernePositive` | `#2E6B1F` | `#B5E08A` | gains |
 | `CerneNegative` | `#7A1F2B` | `#E0705F` | losses |
 | `CerneWarning` | `#7A5A0B` | `#E3BC5A` | warnings |
@@ -85,8 +86,6 @@ Known, accepted differences between outputs:
   reads on the brass heart. On coloured rings (dark icon, headers, in-app) it reads on every ring.
 - **Tinted icon**: grey levels only. The heart is `#D2D2D2` (the luminance of the light icon's brass), not white, so
   that the reflection is the brightest thing on the icon and survives the system tint.
-- **In-app brass** in light mode is `CerneBrass` `#9A7415` (contrast on paper, see Palette), darker than the header's
-  `#C9A13F`: same shading, darker heart.
 - **SwiftUI vs CoreGraphics** (`Rings` vs the script): the light is an overlay gradient of white and black on the
   theme colour (the same pixels as mixing the colours, and it follows the asset catalog in light and dark); the
   shadow is SwiftUI's `.shadow` filter with a radius of half the CoreGraphics blur, a close match but not the same
@@ -99,16 +98,20 @@ Where it lives:
 | Asset | Source |
 |---|---|
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
-| README header, light / dark (2560 × 800) | `docs/design/header-light.png`, `header-dark.png`, rendered |
+| README header, light / dark (2560 × 960) | `docs/design/header-light.png`, `header-dark.png`, rendered |
 | GitHub social previews (1280 × 640): app on forest green, backend inverted on sage paper | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
-| In-app mark | `Rings` in `App/RootView.swift` (theme colours, the shared pebble shading in SwiftUI) |
+| In-app mark | `Rings` in `App/RootView.swift` (accent rings, `CerneMarkBrass` heart, the shared pebble shading in SwiftUI) |
 
 Rendered by `swift docs/design/render-cerne.swift` from the repository root (macOS, no dependency): change the
 geometry, shading or colours there, rerun, commit the PNGs with it, keep `Rings` in step and retake the screenshots
 below. Icon colours: light = white rings and brass `#EBD38C` on forest green `#2F7A55` → `#123524`; dark = `#8FD3A8`
 rings and brass `#E3BC5A` on `#1A2B20` → `#070C09`; tinted = grey levels on near-black, rings `#D9D9D9`, heart
 `#D2D2D2` (the system tints by luminance). Header: paper background, accent rings, brass `#C9A13F` (light) or
-`#E3BC5A` (dark), title in New York, tagline "What grows slowly lasts long.".
+`#E3BC5A` (dark), title in New York, tagline "What grows slowly lasts long.". The header's mark fills the height
+(9.2 px per design point, bark ring 828 px across in a 960 px tall canvas; `app.mark-header-size`): the README shows
+the header at about a third of its size, and the reflection on the heart must still read there (about 4 px wide at
+880 px). The social previews keep their mark (5 px per design point): the 1280 × 640 canvas is fixed by GitHub and the
+title leaves room for about 12 % more only.
 
 ## Verified rendering (2026-12-07, iPhone 17 Pro simulator, iOS 27.2)
 
