@@ -6,6 +6,12 @@ import WealthCore
 struct SummaryView: View {
     let model: SummaryModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Two columns in regular width (iPhone Duo open), except at accessibility text sizes, where amounts need the
+    /// whole width.
+    private var twoColumns: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
 
     var body: some View {
         NavigationStack {
@@ -31,16 +37,27 @@ struct SummaryView: View {
             }
             .refreshable { await model.refresh() }
             .task { if model.presentation == nil { await model.refresh() } }
+            .onChange(of: scenePhase) { _, phase in
+                // Back from the background: fresh data and a fresh age.
+                if phase == .active, model.presentation != nil, !model.isLoading {
+                    Task { await model.refresh() }
+                }
+            }
+            .onChange(of: model.banner) { _, text in
+                if let text { AccessibilityNotification.Announcement(text).post() }
+            }
         }
         .tint(.accentColor)
     }
 
     @ViewBuilder private var banners: some View {
-        if let error = model.error {
-            Banner(text: error.userMessage, systemImage: "exclamationmark.triangle", color: Theme.warning)
+        if let text = model.banner {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning)
         }
         if let message = model.syncMessage {
-            Banner(text: message, systemImage: "arrow.triangle.2.circlepath", color: .accentColor)
+            Banner(text: message, systemImage: "arrow.triangle.2.circlepath", color: .accentColor) {
+                model.dismissSyncMessage()
+            }
         }
     }
 
@@ -51,32 +68,38 @@ struct SummaryView: View {
                     title: "Waiting for the first sync",
                     text: "Your backend has not received any bank data yet. It arrives by webhook after the first "
                         + "Powens sync, usually within minutes of connecting a bank.")
-            } else if sizeClass == .regular {
+            } else if twoColumns {
                 HStack(alignment: .top, spacing: 20) {
-                    TotalsCard(presentation: presentation, age: model.dataAge)
-                    AttentionCard(connections: presentation.attention)
+                    TotalsCard(presentation: presentation, model: model)
+                    AttentionCard(presentation: presentation)
                 }
             } else {
-                TotalsCard(presentation: presentation, age: model.dataAge)
-                AttentionCard(connections: presentation.attention)
+                TotalsCard(presentation: presentation, model: model)
+                AttentionCard(presentation: presentation)
             }
         } else if model.isLoading {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-        } else if model.error != nil {
-            EmptyState(title: "No data yet", text: "Pull down to try again.")
+        } else {
+            // Never a blank screen: no data yet, whether the first load failed or was cancelled.
+            EmptyState(title: "No data yet", text: "Pull down to load your summary.")
         }
     }
 }
 
 private struct TotalsCard: View {
     let presentation: SummaryPresentation
-    let age: DataAge?
+    let model: SummaryModel
 
     var body: some View {
         Card {
             Text("Net worth")
                 .font(.headline)
                 .foregroundStyle(Theme.textSecondary)
+            if presentation.totals.isEmpty {
+                Text("No account yet.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.textSecondary)
+            }
             ForEach(presentation.totals) { total in
                 Text(total.text)
                     .font(Theme.title(total.isKnownCurrency ? .largeTitle : .title2))
@@ -84,29 +107,31 @@ private struct TotalsCard: View {
                     .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
                     .minimumScaleFactor(0.6)
                     .lineLimit(2)
-                    .accessibilityLabel(
-                        total.isKnownCurrency ? total.text : "\(total.text), currency not given by the bank")
             }
-            Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
-                .font(.subheadline)
-                .foregroundStyle(Theme.textSecondary)
-            if let age {
-                Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
-                    .font(.footnote)
-                    .foregroundStyle(age.isStale ? Theme.warning : Theme.textSecondary)
+            // Redrawn every minute, so the age moves while the screen stays open.
+            TimelineView(.everyMinute) { context in
+                if let age = model.dataAge(at: context.date) {
+                    Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
+                        .font(.footnote)
+                        .foregroundStyle(age.isStale ? Theme.warning : Theme.textSecondary)
+                }
             }
         }
     }
 }
 
 private struct AttentionCard: View {
-    let connections: [Connection]
+    let presentation: SummaryPresentation
+    private var connections: [Connection] { presentation.attention }
 
     var body: some View {
         Card {
-            Text("Bank connections")
+            Text("Accounts and connections")
                 .font(.headline)
                 .foregroundStyle(Theme.textSecondary)
+            Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
+                .font(.subheadline)
+                .foregroundStyle(Theme.text)
             if connections.isEmpty {
                 Label("All connections are up to date.", systemImage: "checkmark.circle")
                     .foregroundStyle(Theme.positive)
@@ -145,15 +170,24 @@ private struct Banner: View {
     let text: String
     let systemImage: String
     let color: Color
+    var dismiss: (() -> Void)?
 
     var body: some View {
-        Label(text, systemImage: systemImage)
-            .font(.callout)
-            .foregroundStyle(Theme.text)
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(color.opacity(0.14), in: .rect(cornerRadius: 14))
-            .accessibilityAddTraits(.isStaticText)
+        HStack(alignment: .top) {
+            Label(text, systemImage: systemImage)
+                .font(.callout)
+                .foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            if let dismiss {
+                Button("Dismiss", systemImage: "xmark", action: dismiss)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.14), in: .rect(cornerRadius: 14))
+        .accessibilityAddTraits(.isStaticText)
     }
 }
 

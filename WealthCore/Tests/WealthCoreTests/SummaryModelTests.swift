@@ -87,6 +87,60 @@ struct SummaryModelTests {
     }
 }
 
+@Suite("Summary model: banners and sync")
+@MainActor
+struct SummaryModelBannerTests {
+    @Test("the banner promises the last values only when there are some")
+    func banner() async throws {
+        let cold = try model(ScriptedTransport([.failure(.unreachable)]))
+        await cold.refresh()
+        #expect(cold.banner == "Backend unreachable.")
+        let warm = try model(
+            ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON)), .failure(.unreachable)]))
+        await warm.refresh()
+        #expect(warm.banner == nil)
+        await warm.refresh()
+        #expect(warm.banner == "Backend unreachable. Showing the last values.")
+    }
+
+    @Test("a cancelled sync changes nothing")
+    func syncCancelled() async throws {
+        let m = try model(
+            ScriptedTransport([
+                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))), .failure(.cancelled),
+            ]))
+        await m.refreshBanks()
+        await m.refreshBanks()
+        #expect(m.syncMessage != nil && m.error == nil)
+    }
+
+    @Test("a successful sync clears the previous error; a refresh or a dismiss clears the sync message")
+    func clears() async throws {
+        let m = try model(
+            ScriptedTransport([
+                .failure(.unreachable), .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+                .success(HTTPReply(status: 200, body: summaryJSON)),
+                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+            ]))
+        await m.refresh()
+        await m.refreshBanks()
+        #expect(m.error == nil && m.syncMessage != nil)
+        await m.refresh()
+        #expect(m.syncMessage == nil)
+        await m.refreshBanks()
+        m.dismissSyncMessage()
+        #expect(m.syncMessage == nil)
+    }
+
+    @Test("data age at a given time, for a clock-driven view")
+    func ageAt() async throws {
+        let m = try model(ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON))]))
+        #expect(m.dataAge(at: now) == nil)
+        await m.refresh()
+        #expect(m.dataAge(at: now.addingTimeInterval(86_400)) == .days(1))
+    }
+}
+
 @Suite("Error messages")
 struct ErrorMessageTests {
     @Test("every error has a message that says what to do, and none mentions a body or a host")

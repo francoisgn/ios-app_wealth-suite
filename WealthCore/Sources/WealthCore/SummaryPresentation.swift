@@ -24,8 +24,9 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// Connections the user has to repair, in backend order (`Connection.needsAttention`, rule to confirm in #3).
     public let attention: [Connection]
 
-    /// The backend has not received any webhook yet: the first bank sync is still pending.
-    public var isWaitingFirstSync: Bool { lastWebhookAt == nil }
+    /// The backend has not received any webhook yet (`last_webhook_at` is null): the first bank sync is pending.
+    /// A date the app cannot parse still counts as received, so the totals are never hidden by a format change.
+    public let isWaitingFirstSync: Bool
 
     public init(_ summary: Summary, locale: Locale) {
         totals = summary.netWorth
@@ -35,6 +36,7 @@ public struct SummaryPresentation: Equatable, Sendable {
             }
         accounts = summary.accounts
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
+        isWaitingFirstSync = summary.lastWebhookAt == nil
         attention = summary.connections.filter(\.needsAttention)
     }
 
@@ -48,17 +50,21 @@ public struct SummaryPresentation: Equatable, Sendable {
 
 /// Timestamps the backend writes with Python's `datetime.isoformat()` (`store.py` › `_now`):
 /// `2026-12-07T15:15:16.288195+00:00`, without the fraction when it is zero. The fraction is dropped before parsing
-/// (Foundation's ISO 8601 parsers do not promise six digits); a second does not matter for a data age.
+/// so the result does not depend on how many fractional digits a Foundation version accepts; a second does not
+/// matter for a data age.
 public enum BackendDate {
     public static func parse(_ text: String) -> Date? {
-        var s = Substring(text)
-        if let dot = s.firstIndex(of: ".") {
-            let rest = s[s.index(after: dot)...]
-            let digits = rest.prefix { $0.isASCII && $0.isNumber }
-            guard !digits.isEmpty else { return nil }
-            s = s[..<dot] + rest.dropFirst(digits.count)
-        }
-        return try? Date(String(s), strategy: .iso8601)
+        guard let plain = withoutFraction(text) else { return nil }
+        return try? Date(plain, strategy: .iso8601)
+    }
+
+    /// `…:16.288195+00:00` → `…:16+00:00`; unchanged without a fraction; nil for a dot with no digits.
+    static func withoutFraction(_ text: String) -> String? {
+        guard let dot = text.firstIndex(of: ".") else { return text }
+        let rest = text[text.index(after: dot)...]
+        let digits = rest.prefix { $0.isASCII && $0.isNumber }
+        guard !digits.isEmpty else { return nil }
+        return String(text[..<dot] + rest.dropFirst(digits.count))
     }
 }
 

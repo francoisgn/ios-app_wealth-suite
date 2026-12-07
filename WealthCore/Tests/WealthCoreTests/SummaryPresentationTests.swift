@@ -47,6 +47,15 @@ struct SummaryPresentationTests {
         #expect(p.isWaitingFirstSync && p.lastWebhookAt == nil && p.totals.isEmpty)
     }
 
+    @Test("a webhook date the app cannot parse still means data has arrived")
+    func unparsableDate() throws {
+        let s = try summary(
+            #"{"net_worth": {"EUR": 48230.17}, "accounts": 3, "last_webhook_at": "2026-12-07T15:15:16", "connections": []}"#
+        )
+        let p = SummaryPresentation(s, locale: enUS)
+        #expect(!p.isWaitingFirstSync && p.lastWebhookAt == nil && p.totals.count == 1)
+    }
+
     @Test("the attention list keeps only the connections that need the user, in backend order")
     func attention() throws {
         let s = try summary(
@@ -74,6 +83,14 @@ struct DataAgeTests {
     func parse(_ text: String, _ epoch: Double) throws {
         let date = try #require(BackendDate.parse(text))
         #expect(abs(date.timeIntervalSince1970 - epoch) < 1)
+    }
+
+    @Test("the fraction of a second is dropped, whatever its length")
+    func fraction() {
+        #expect(BackendDate.withoutFraction("2026-12-07T15:15:16.288195+00:00") == "2026-12-07T15:15:16+00:00")
+        #expect(BackendDate.withoutFraction("2026-12-07T15:15:16.5Z") == "2026-12-07T15:15:16Z")
+        #expect(BackendDate.withoutFraction("2026-12-07T15:15:16+00:00") == "2026-12-07T15:15:16+00:00")
+        #expect(BackendDate.withoutFraction("2026-12-07T15:15:16.+00:00") == nil)
     }
 
     @Test("garbage is not a date", arguments: ["", "yesterday", "2026-13-40T99:00:00+00:00", "2026-12-07"])

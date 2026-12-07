@@ -77,7 +77,12 @@ Running it on your phone:
 2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
    file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
 3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
-4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6).
+4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6). Until then, pass the
+   address as a launch argument (`-backendURL https://your-host`) with a certificate already in the Keychain.
+
+Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
+`attention` (default), `allGood`, `waiting`, `noAccounts` or `unreachable`; all values are invented, e.g.
+`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario waiting`.
 
 ## Contributing
 

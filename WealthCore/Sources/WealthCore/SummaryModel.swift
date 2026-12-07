@@ -11,7 +11,7 @@ public final class SummaryModel {
     public private(set) var error: APIError?
     public private(set) var isLoading = false
     public private(set) var isSyncing = false
-    /// Answer to "Refresh banks", shown once; nil when the last attempt failed (see `error`).
+    /// Answer to "Refresh banks"; cleared by the next successful refresh, a dismiss, or a failed attempt (see `error`).
     public private(set) var syncMessage: String?
 
     private let client: APIClient
@@ -24,10 +24,23 @@ public final class SummaryModel {
         self.now = now
     }
 
-    /// Age of the data shown, from the backend's last webhook.
-    public var dataAge: DataAge? {
-        presentation?.lastWebhookAt.map { DataAge(from: $0, to: now()) }
+    /// Age of the data shown, from the backend's last webhook, now.
+    public var dataAge: DataAge? { dataAge(at: now()) }
+
+    /// Age of the data at `date`: for a view that redraws on a clock (`TimelineView`), so the age keeps moving while
+    /// the screen stays open or comes back from the background.
+    public func dataAge(at date: Date) -> DataAge? {
+        presentation?.lastWebhookAt.map { DataAge(from: $0, to: date) }
     }
+
+    /// Banner text for the last error: it promises the last values only when some are on screen.
+    public var banner: String? {
+        guard let error else { return nil }
+        guard presentation != nil, error == .unreachable || error == .timedOut else { return error.userMessage }
+        return error.userMessage + " Showing the last values."
+    }
+
+    public func dismissSyncMessage() { syncMessage = nil }
 
     public func refresh() async {
         isLoading = true
@@ -35,6 +48,7 @@ public final class SummaryModel {
         do {
             presentation = SummaryPresentation(try await client.summary(), locale: locale)
             error = nil
+            syncMessage = nil
         } catch .cancelled {
             return
         } catch {
@@ -48,6 +62,7 @@ public final class SummaryModel {
         defer { isSyncing = false }
         do {
             let ids = try await client.sync()
+            error = nil
             syncMessage =
                 ids.isEmpty
                 ? "No bank connection to refresh."
@@ -67,8 +82,8 @@ extension APIError {
         switch self {
         case .certificateRequired: "No client certificate on this iPhone. Import your .p12 in Settings."
         case .certificateRefused: "The backend refused this iPhone's certificate. Import a valid .p12."
-        case .unreachable: "Backend unreachable. Showing the last values."
-        case .timedOut: "The backend did not answer in time. Showing the last values."
+        case .unreachable: "Backend unreachable."
+        case .timedOut: "The backend did not answer in time."
         case .serverCertificateInvalid: "The backend's certificate is not trusted. Check its domain and certificate."
         case .secureConnectionFailed: "Secure connection to the backend failed."
         case .cancelled: "Refresh cancelled."
