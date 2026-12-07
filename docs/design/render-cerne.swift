@@ -226,15 +226,17 @@ func serif(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
 }
 
 let headerWidth = 2560
-let headerHeight = 800
+let headerHeight = 960
 
 for header in headers {
     render(width: headerWidth, height: headerHeight, to: design.appendingPathComponent(header.file)) { ctx in
         ctx.setFillColor(header.background.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: headerWidth, height: headerHeight))
-        // The mark sits on the right, bark ring about 600 px wide (grid 19…105).
-        let unit = 6.8
-        drawMark(ctx, origin: CGPoint(x: 1990 - 62 * unit, y: 400 - 63 * unit), unit: unit, palette: header.palette)
+        // The mark sits on the right and fills the height (docs/DECISIONS.md › app.mark-header-size): large enough
+        // for the reflection to read when the README shows the header at a third of this size.
+        let unit = 9.2
+        drawMark(
+            ctx, origin: CGPoint(x: 2080 - 62 * unit, y: 480 - 63 * unit), unit: unit, palette: header.palette)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -243,15 +245,15 @@ for header in headers {
             attributes: [
                 .font: NSFont.systemFont(ofSize: 34, weight: .semibold), .foregroundColor: header.accent, .kern: 4,
             ])
-        kicker.draw(at: CGPoint(x: 200, y: 250))
+        kicker.draw(at: CGPoint(x: 200, y: 330))
         let title = NSAttributedString(
             string: "Wealth Manager SH",
             attributes: [.font: serif(132, .semibold), .foregroundColor: header.text, .kern: -2])
-        title.draw(at: CGPoint(x: 192, y: 300))
+        title.draw(at: CGPoint(x: 192, y: 380))
         let tagline = NSAttributedString(
             string: "What grows slowly lasts long.",
             attributes: [.font: serif(54, .regular), .foregroundColor: header.secondary])
-        tagline.draw(at: CGPoint(x: 200, y: 470))
+        tagline.draw(at: CGPoint(x: 200, y: 550))
         NSGraphicsContext.restoreGraphicsState()
     }
 }
