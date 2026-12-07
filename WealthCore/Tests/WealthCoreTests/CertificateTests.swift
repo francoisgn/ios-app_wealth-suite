@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import WealthCore
 
 private func der(_ name: String) throws -> Data {
@@ -8,8 +9,10 @@ private func der(_ name: String) throws -> Data {
 }
 
 private func utc(_ y: Int, _ mo: Int, _ d: Int, _ h: Int = 0, _ mi: Int = 0, _ s: Int = 0) -> Date {
-    var c = DateComponents(); (c.year, c.month, c.day, c.hour, c.minute, c.second) = (y, mo, d, h, mi, s)
-    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+    var c = DateComponents()
+    (c.year, c.month, c.day, c.hour, c.minute, c.second) = (y, mo, d, h, mi, s)
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
     return cal.date(from: c)!
 }
 
@@ -88,7 +91,10 @@ private final class FakeStore: IdentityStore, @unchecked Sendable {
         saved = identity
     }
     func load() -> ImportedIdentity? { loadReturnsNil ? nil : saved }
-    func delete() throws(CertificateImportError) { calls.append("delete"); saved = nil }
+    func delete() throws(CertificateImportError) {
+        calls.append("delete")
+        saved = nil
+    }
 }
 
 @Suite("Client certificate manager")
@@ -101,17 +107,20 @@ struct ManagerTests {
     @Test("a good import is stored and reported with its status")
     func importOK() throws {
         let store = FakeStore()
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("iphone", expires: utc(2028, 12, 1)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("iphone", expires: utc(2028, 12, 1)))),
+            store: store, now: { now })
         let r = try m.importCertificate(Data([1]), password: "pw")
         #expect(r.info.commonName == "iphone")
         #expect(r.status == .valid)
         #expect(store.saved?.info.commonName == "iphone")
     }
 
-    @Test("importer errors are passed through and nothing is stored", arguments: [
-        CertificateImportError.wrongPassword, .notPKCS12, .noIdentity,
-    ])
+    @Test(
+        "importer errors are passed through and nothing is stored",
+        arguments: [
+            CertificateImportError.wrongPassword, .notPKCS12, .noIdentity,
+        ])
     func importErrors(_ error: CertificateImportError) {
         let store = FakeStore()
         let m = ClientCertificateManager(importer: FakeImporter(.failure(error)), store: store, now: { now })
@@ -122,8 +131,9 @@ struct ManagerTests {
     @Test("an already expired certificate is refused, nothing stored")
     func expiredRefused() {
         let store = FakeStore()
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("old", expires: utc(2026, 1, 1)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("old", expires: utc(2026, 1, 1)))),
+            store: store, now: { now })
         #expect(throws: CertificateImportError.expired(notAfter: utc(2026, 1, 1))) {
             try m.importCertificate(Data([1]), password: "pw")
         }
@@ -133,8 +143,9 @@ struct ManagerTests {
     @Test("an expiring certificate is stored with a warning status")
     func expiringStored() throws {
         let store = FakeStore()
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("soon", expires: utc(2026, 12, 17)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("soon", expires: utc(2026, 12, 17)))),
+            store: store, now: { now })
         #expect(try m.importCertificate(Data([1]), password: "pw").status == .expiringSoon(daysLeft: 10))
         #expect(store.saved != nil)
     }
@@ -143,8 +154,9 @@ struct ManagerTests {
     func reimport() throws {
         let store = FakeStore()
         store.saved = identity("first", expires: utc(2028, 1, 1))
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("second", expires: utc(2028, 1, 1)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("second", expires: utc(2028, 1, 1)))),
+            store: store, now: { now })
         _ = try m.importCertificate(Data([1]), password: "pw")
         #expect(store.calls == ["delete", "save"])
         #expect(store.saved?.info.commonName == "second")
@@ -155,8 +167,9 @@ struct ManagerTests {
         let store = FakeStore()
         store.saved = identity("first", expires: utc(2028, 1, 1))
         store.failSaveFor = "second"
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("second", expires: utc(2028, 1, 1)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("second", expires: utc(2028, 1, 1)))),
+            store: store, now: { now })
         #expect(throws: CertificateImportError.storeFailed) { try m.importCertificate(Data([1]), password: "pw") }
         #expect(store.saved?.info.commonName == "first")
         #expect(store.calls == ["delete", "save", "save"])
@@ -166,8 +179,9 @@ struct ManagerTests {
     func deleteEvenWhenUnreadable() throws {
         let store = FakeStore()
         store.loadReturnsNil = true
-        let m = ClientCertificateManager(importer: FakeImporter(.success(identity("new", expires: utc(2028, 1, 1)))),
-                                         store: store, now: { now })
+        let m = ClientCertificateManager(
+            importer: FakeImporter(.success(identity("new", expires: utc(2028, 1, 1)))),
+            store: store, now: { now })
         _ = try m.importCertificate(Data([1]), password: "pw")
         #expect(store.calls == ["delete", "save"])
     }
@@ -218,20 +232,27 @@ struct DERDetailTests {
 
     @Test("the last CN wins, as most tools display it")
     func lastWins() {
-        #expect(CertificateInfo.subjectCommonName(in: cnName([(0x0C, Array("a".utf8)), (0x0C, Array("b".utf8))])) == "b")
+        #expect(
+            CertificateInfo.subjectCommonName(in: cnName([(0x0C, Array("a".utf8)), (0x0C, Array("b".utf8))])) == "b")
     }
 
     @Test("UTCTime century: 49 → 2049, 50 → 1950 (RFC 5280 §4.1.2.5.1)")
     func century() throws {
-        let cal = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+        let cal = {
+            var c = Calendar(identifier: .gregorian)
+            c.timeZone = TimeZone(identifier: "UTC")!
+            return c
+        }()
         #expect(cal.component(.year, from: try time(0x17, "491231235959Z")) == 2049)
         #expect(cal.component(.year, from: try time(0x17, "500101000000Z")) == 1950)
     }
 
-    @Test("times without Z, impossible dates and wrong lengths are rejected", arguments: [
-        (UInt8(0x17), "281206130414"), (0x17, "281332256161Z"), (0x17, "280230000000Z"), (0x18, "20521210130414"),
-        (0x18, "20520230000000Z"), (0x17, "2812061304Z"), (0x18, "2052121013041Z"),
-    ])
+    @Test(
+        "times without Z, impossible dates and wrong lengths are rejected",
+        arguments: [
+            (UInt8(0x17), "281206130414"), (0x17, "281332256161Z"), (0x17, "280230000000Z"), (0x18, "20521210130414"),
+            (0x18, "20520230000000Z"), (0x17, "2812061304Z"), (0x18, "2052121013041Z"),
+        ])
     func rejected(_ tag: UInt8, _ text: String) {
         #expect(throws: CertificateInfo.ParseError.self) { try time(tag, text) }
     }

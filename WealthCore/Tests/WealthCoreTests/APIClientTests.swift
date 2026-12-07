@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import WealthCore
 
 private func fixture(_ name: String) throws -> Data {
@@ -18,7 +19,9 @@ private final class FakeTransport: Transport, @unchecked Sendable {
     }
 }
 
-private func ok(_ body: Data, status: Int = 200) -> Result<HTTPReply, APIError> { .success(HTTPReply(status: status, body: body)) }
+private func ok(_ body: Data, status: Int = 200) -> Result<HTTPReply, APIError> {
+    .success(HTTPReply(status: status, body: body))
+}
 private let base = try! BackendURL("https://wealth.example.com")
 
 private func client(_ t: FakeTransport, identity: Bool = true) -> APIClient {
@@ -31,13 +34,17 @@ struct BackendURLTests {
     func accepted() throws {
         #expect(try BackendURL("https://wealth.example.com").url.absoluteString == "https://wealth.example.com")
         #expect(try BackendURL(" https://wealth.example.com/ ").url.absoluteString == "https://wealth.example.com")
-        #expect(try BackendURL("https://example.com:8443/wealth/").url.absoluteString == "https://example.com:8443/wealth")
+        #expect(
+            try BackendURL("https://example.com:8443/wealth/").url.absoluteString == "https://example.com:8443/wealth")
     }
 
-    @Test("anything but https with a host is refused", arguments: [
-        "http://wealth.example.com", "wealth.example.com", "", "https://", "ftp://x.y", "https://user:pw@x.y", "https://user@x.y",
-        "https://x.y/?q=1", "https://x.y/#f",
-    ])
+    @Test(
+        "anything but https with a host is refused",
+        arguments: [
+            "http://wealth.example.com", "wealth.example.com", "", "https://", "ftp://x.y", "https://user:pw@x.y",
+            "https://user@x.y",
+            "https://x.y/?q=1", "https://x.y/#f",
+        ])
     func refused(_ text: String) {
         #expect(throws: APIError.invalidBaseURL) { try BackendURL(text) }
     }
@@ -68,15 +75,16 @@ struct RequestTests {
         _ = try? await c.webviewURL(.reconnect(connectionID: 7))
         _ = try? await c.webviewURL(.manage)
         _ = try? await c.sync()
-        #expect(t.requests.map { "\($0.method) \($0.url.absoluteString)" } == [
-            "GET https://wealth.example.com/api/summary",
-            "GET https://wealth.example.com/api/accounts",
-            "GET https://wealth.example.com/api/investments",
-            "POST https://wealth.example.com/api/webview/connect",
-            "POST https://wealth.example.com/api/webview/reconnect?connection_id=7",
-            "POST https://wealth.example.com/api/webview/manage",
-            "POST https://wealth.example.com/api/sync",
-        ])
+        #expect(
+            t.requests.map { "\($0.method) \($0.url.absoluteString)" } == [
+                "GET https://wealth.example.com/api/summary",
+                "GET https://wealth.example.com/api/accounts",
+                "GET https://wealth.example.com/api/investments",
+                "POST https://wealth.example.com/api/webview/connect",
+                "POST https://wealth.example.com/api/webview/reconnect?connection_id=7",
+                "POST https://wealth.example.com/api/webview/manage",
+                "POST https://wealth.example.com/api/sync",
+            ])
     }
 
     @Test("transactions: since as YYYY-MM-DD, account, limit clamped to 1...1000")
@@ -86,11 +94,12 @@ struct RequestTests {
         _ = try await c.transactions()
         _ = try await c.transactions(since: DayDate(year: 2026, month: 1, day: 5), account: 11, limit: 5000)
         _ = try await c.transactions(limit: 0)
-        #expect(t.requests.map(\.url.absoluteString) == [
-            "https://wealth.example.com/api/transactions",
-            "https://wealth.example.com/api/transactions?since=2026-01-05&account=11&limit=1000",
-            "https://wealth.example.com/api/transactions?limit=1",
-        ])
+        #expect(
+            t.requests.map(\.url.absoluteString) == [
+                "https://wealth.example.com/api/transactions",
+                "https://wealth.example.com/api/transactions?since=2026-01-05&account=11&limit=1000",
+                "https://wealth.example.com/api/transactions?limit=1",
+            ])
     }
 
     @Test("a base URL with a path prefix keeps it")
@@ -170,20 +179,28 @@ struct ErrorTests {
         let t = FakeTransport(ok(Data("not json".utf8)))
         await #expect(throws: APIError.badResponse(route: "/api/summary")) { try await client(t).summary() }
         let t2 = FakeTransport(ok(Data(#"{"url": "not a url with spaces"}"#.utf8)))
-        await #expect(throws: APIError.badResponse(route: "/api/webview/manage")) { try await client(t2).webviewURL(.manage) }
+        await #expect(throws: APIError.badResponse(route: "/api/webview/manage")) {
+            try await client(t2).webviewURL(.manage)
+        }
     }
 
-    @Test("a webview URL that is not https with a host is refused", arguments: [
-        "http://webview.example/connect", "javascript:alert(1)", "patrimoine://powens-callback", "https:///x",
-    ])
+    @Test(
+        "a webview URL that is not https with a host is refused",
+        arguments: [
+            "http://webview.example/connect", "javascript:alert(1)", "patrimoine://powens-callback", "https:///x",
+        ])
     func webviewNotHTTPS(_ url: String) async {
         let t = FakeTransport(ok(Data(#"{"url": "\#(url)"}"#.utf8)))
-        await #expect(throws: APIError.badResponse(route: "/api/webview/connect")) { try await client(t).webviewURL(.connect) }
+        await #expect(throws: APIError.badResponse(route: "/api/webview/connect")) {
+            try await client(t).webviewURL(.connect)
+        }
     }
 
-    @Test("transport errors pass through; unreachable and timeout are retryable", arguments: [
-        APIError.unreachable, .timedOut, .serverCertificateInvalid, .secureConnectionFailed,
-    ])
+    @Test(
+        "transport errors pass through; unreachable and timeout are retryable",
+        arguments: [
+            APIError.unreachable, .timedOut, .serverCertificateInvalid, .secureConnectionFailed,
+        ])
     func transport(_ error: APIError) async {
         await #expect(throws: error) { try await client(FakeTransport(.failure(error))).summary() }
     }
@@ -200,26 +217,28 @@ struct ErrorTests {
 
 @Suite("Transport error mapping")
 struct URLErrorMappingTests {
-    @Test("URLError codes map to the typed error the UI acts on", arguments: [
-        (URLError.Code.notConnectedToInternet, APIError.unreachable),
-        (.cannotFindHost, .unreachable),
-        (.cannotConnectToHost, .unreachable),
-        (.networkConnectionLost, .unreachable),
-        (.dnsLookupFailed, .unreachable),
-        (.timedOut, .timedOut),
-        (.serverCertificateUntrusted, .serverCertificateInvalid),
-        (.serverCertificateHasBadDate, .serverCertificateInvalid),
-        (.serverCertificateHasUnknownRoot, .serverCertificateInvalid),
-        (.serverCertificateNotYetValid, .serverCertificateInvalid),
-        (.clientCertificateRejected, .certificateRefused),
-        (.clientCertificateRequired, .certificateRefused),
-        (.secureConnectionFailed, .secureConnectionFailed),
-        (.badServerResponse, .protocolFailure),
-        (.httpTooManyRedirects, .protocolFailure),
-        (.appTransportSecurityRequiresSecureConnection, .protocolFailure),
-        (.cancelled, .cancelled),
-        (.unknown, .unreachable),
-    ])
+    @Test(
+        "URLError codes map to the typed error the UI acts on",
+        arguments: [
+            (URLError.Code.notConnectedToInternet, APIError.unreachable),
+            (.cannotFindHost, .unreachable),
+            (.cannotConnectToHost, .unreachable),
+            (.networkConnectionLost, .unreachable),
+            (.dnsLookupFailed, .unreachable),
+            (.timedOut, .timedOut),
+            (.serverCertificateUntrusted, .serverCertificateInvalid),
+            (.serverCertificateHasBadDate, .serverCertificateInvalid),
+            (.serverCertificateHasUnknownRoot, .serverCertificateInvalid),
+            (.serverCertificateNotYetValid, .serverCertificateInvalid),
+            (.clientCertificateRejected, .certificateRefused),
+            (.clientCertificateRequired, .certificateRefused),
+            (.secureConnectionFailed, .secureConnectionFailed),
+            (.badServerResponse, .protocolFailure),
+            (.httpTooManyRedirects, .protocolFailure),
+            (.appTransportSecurityRequiresSecureConnection, .protocolFailure),
+            (.cancelled, .cancelled),
+            (.unknown, .unreachable),
+        ])
     func mapping(_ code: URLError.Code, _ expected: APIError) {
         #expect(APIError(URLError(code)) == expected)
     }
