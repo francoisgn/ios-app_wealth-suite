@@ -12,8 +12,9 @@
 
 **TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
-authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: bootstrap,
-the `WealthCore` package (backend contract) is started, the app target comes next.
+authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: early;
+the `WealthCore` package (backend contract, client certificate, API client) and the app target are in place, the
+screens come next.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.

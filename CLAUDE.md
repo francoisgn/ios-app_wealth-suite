@@ -31,7 +31,7 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
   macOS. On the Mac: `cd WealthCore && xcodebuild build -scheme WealthCore -destination 'generic/platform=iOS Simulator'
   CODE_SIGNING_ALLOWED=NO`.
 - Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift format lint --strict`
-  + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on ready-for-review PRs only.
+  + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on ready-for-review PRs or the `ci: full` label.
 - Formatting: swift-format only (`.swift-format`, 4 spaces, 120 columns), no SwiftLint (`docs/DECISIONS.md`).
 
 ## Project conventions
@@ -41,15 +41,19 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - **Secrets**: the `.p12` and its password go to the iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`);
   never in `UserDefaults`, files, logs or screenshots. No bank data in logs or analytics (there are no analytics).
 - **Public repository**: no backend hostname, IP or certificate in git; the backend URL is entered at first launch or
-  in a git-ignored `*.xcconfig.local`.
+  in a git-ignored `*.local.xcconfig`
+  (`Config/Signing.local.xcconfig` holds the signing team; a `DEVELOPMENT_TEAM` in `project.pbxproj` is refused by
+  pre-commit).
 - Signing: `xcodebuild` in scripts and CI never signs (`CODE_SIGNING_ALLOWED=NO`); release signing is done by the
   operator on the Mac (`.harness/scripts/xcodebuild-signing.py`).
 - Redirect URI of the Powens webview: `patrimoine://powens-callback` (registered in the Powens console).
 
 ## Branches and CI
-Model B: single integration branch `main` (protected, PR only, the operator merges). CI: `.github/workflows/ci.yml`
+Model B: single integration branch `main` (protected, PR only, the operator merges; still named `master` until the
+operator renames it, CI triggers on both). CI: `.github/workflows/ci.yml`
 (pre-commit, gitleaks full history, `wealthcore` = swift-format + `swift test` in the Swift image, `app` = macOS build
-on "Ready for review" only, CI-BUDGET.md §2).
+via `app-build.yml`, after the Linux jobs, on "Ready for review" or the `ci: full` label on a draft, skipped when
+neither the app nor WealthCore changed, CI-BUDGET.md §2).
 
 ## Project-specific labels
 `area: api-client` (networking, mTLS, backend contract), `area: ui` (SwiftUI screens).

@@ -5,7 +5,7 @@ name: CI
 # ready for review only, never on drafts (.harness/docs/CI-BUDGET.md §2).
 on:
   push:
-    branches: [main]
+    branches: [main, master]   # master until the operator renames the integration branch to main
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -60,20 +60,12 @@ jobs:
         run: swift test
 
   app:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: macos-15
-    timeout-minutes: 30
+    # Draft PRs: only with the `ci: full` label (set on a draft, ci-label.yml starts it at once). After the Linux jobs,
+    # so a red lint or test never starts a macOS runner (.harness/docs/CI-BUDGET.md §2).
+    needs: [pre-commit, wealthcore]
+    if: >-
+      github.event_name == 'pull_request' &&
+      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci: full'))
     permissions:
       contents: read
-    env:
-      CODE_SIGNING_ALLOWED: "NO"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Xcode version
-        run: xcodebuild -version
-      - name: Build the app (iOS Simulator, unsigned)
-        run: >-
-          xcodebuild build -project WealthManager.xcodeproj -scheme WealthManager
-          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+    uses: ./.github/workflows/app-build.yml  # zizmor: ignore[self-repository] (local reusable workflow, same commit)

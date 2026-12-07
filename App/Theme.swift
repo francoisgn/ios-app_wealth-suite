@@ -10,7 +10,8 @@ enum Theme {
     static let positive = Color("CernePositive")
     static let negative = Color("CerneNegative")
     static let warning = Color("CerneWarning")
-    /// Brass of the icon core (light `#EBD38C`, dark `#E3BC5A`).
+    /// Brass of the icon core, darkened in light mode for 3.8:1 on the background (light `#9A7415`, dark `#E3BC5A`);
+    /// the icon itself keeps the canvas brass `#EBD38C` on its green.
     static let brass = Color("CerneBrass")
 
     static func title(_ style: Font.TextStyle = .largeTitle) -> Font {

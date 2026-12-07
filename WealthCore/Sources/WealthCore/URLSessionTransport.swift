@@ -33,7 +33,7 @@
         ) {
             self.init(backend: backend, timeout: timeout) {
                 guard let ref = store.load()?.reference, CFGetTypeID(ref) == SecIdentityGetTypeID() else { return nil }
-                return (ref as! SecIdentity)  // swiftlint:disable:this force_cast (type id checked above)
+                return (ref as! SecIdentity)  // force cast: type id checked above
             }
         }
 
