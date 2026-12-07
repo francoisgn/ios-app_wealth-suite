@@ -82,7 +82,7 @@ private struct Rings: View {
 
     /// Pebble light: white mixed in at the top left, the plain colour at `midStop` of the diagonal, black mixed in at
     /// the bottom right. Drawn as an overlay on the ring colour, which gives the same pixels as mixing the colours.
-    private static let pebbleLight = Gradient(stops: [
+    nonisolated private static let pebbleLight = Gradient(stops: [
         .init(color: .white.opacity(Shading.lit), location: 0),
         .init(color: .white.opacity(0), location: Shading.midStop),
         .init(color: .black.opacity(0), location: Shading.midStop),

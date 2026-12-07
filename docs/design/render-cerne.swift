@@ -1,4 +1,8 @@
-#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted), the README header (light, dark) and the GitHub social previews, all through one shading definition (`Shading`).  // Usage, from the repository root:  swift docs/design/render-cerne.swift  // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
+#!/usr/bin/env swift
+// Renders the Cerne mark: the three app icons (light, dark, tinted), the README header (light, dark) and the
+// GitHub social previews, all through one shading definition (`Shading`).
+// Usage, from the repository root:  swift docs/design/render-cerne.swift
+// macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -66,16 +70,17 @@ enum Shading {
     static let midStop = 0.45
     /// The reflection: a white round-capped arc on the upper-left edge, inside the ring's own opacity.
     static let highlightAlpha = 0.55
-    /// The reflection in dark appearance (docs/DECISIONS.md › app.mark-dark-reflection): the rings are light there, so
-    /// white at `highlightAlpha` inside a ring's opacity hardly shows. It is drawn over the finished ring instead,
-    /// white at `highlightAlphaDark` × min(1, `highlightGainDark` × the ring's opacity): it still fades with the
-    /// ring, a little less than the ring does. Same arc, same thickness.
+    /// The reflection in dark appearance (docs/DECISIONS.md › app.mark-dark-reflection): the rings are light
+    /// there, so white at `highlightAlpha` inside a ring's opacity hardly shows. It is drawn over the finished
+    /// ring instead, white at `highlightAlphaDark` × min(1, `highlightGainDark` × the ring's opacity): it still
+    /// fades with the ring, a little less than the ring does. Same arc, same thickness.
     static let highlightAlphaDark = 0.95
     static let highlightGainDark = 1.15
     /// Its distance outwards from the ring's centre line, and its thickness, in ring widths.
     static let highlightOffset = 0.22
     static let highlightWidth = 0.2
-    /// Its start and sweep, in degrees, clockwise from 3 o'clock (y points down: 195° is just above 9 o'clock, 275° just past noon).
+    /// Its start and sweep, in degrees, clockwise from 3 o'clock (y points down: 195° is just above 9 o'clock,
+    /// 275° just past noon).
     static let highlightStart = 195.0
     static let highlightSweep = 80.0
     /// Drop shadow per unit of elevation, in design points: offset right and down, and blur (base + per elevation).
@@ -110,7 +115,8 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
         // Shadow offsets live in device space (y up): negative height falls down the image.
         ctx.setShadow(
             offset: CGSize(
-                width: ring.elevation * Shading.shadowRight * unit, height: -ring.elevation * Shading.shadowDown * unit),
+                width: ring.elevation * Shading.shadowRight * unit,
+                height: -ring.elevation * Shading.shadowDown * unit),
             blur: (Shading.shadowBlurBase + ring.elevation * Shading.shadowBlurPerElevation) * unit,
             color: palette.shadow.withAlphaComponent(palette.shadowAlpha).cgColor)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
