@@ -13,6 +13,9 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-07 | app.mark-dark-reflection | In dark appearance (dark icon, dark README header, in-app mark in dark) the reflection of the mark is more marked: for each ring, its luminance contrast against the ring body is at least that of the matching light output; it stays a thin specular arc, never a glow, and the light outputs and the tinted icon do not change. | chat with the operator, 2026-12-07 (PR #22) | in force |
+| 2026-12-07 | app.mark-brass | The in-app mark has its own brass, asset `CerneMarkBrass` (`#C9A13F` light, `#E3BC5A` dark), used by the mark only; `CerneBrass` (`#9A7415` in light) stays for interface elements, where it carries meaning and needs contrast. | chat with the operator, 2026-12-07 (PR #22) | in force |
+| 2026-12-07 | app.mark-header-size | In the README headers the mark is enlarged so that its reflection reads at README size; the shading and the app icon (the reference) stay as they are. | chat with the operator, 2026-12-07 (PR #22) | in force |
 | 2026-12-07 | app.ios-target | The app targets iOS 27 (deployment target 27.0, built with Xcode 27); WealthCore keeps iOS 18 as its package minimum. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.mark | Four off-centre rings plus a brass heart; the further in, the higher (longer shadow, pebble-like stacking) and the more opaque; the outermost ring is the most transparent. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.format | Swift code is formatted with swift-format (toolchain's `swift format`, `.swift-format`); no SwiftLint. | chat with the operator, #4 | in force |
