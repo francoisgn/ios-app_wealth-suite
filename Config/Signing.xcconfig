@@ -1,0 +1,5 @@
+// Signing of the app target. The team is per developer and stays out of git: copy
+// Signing.local.xcconfig.example to Signing.local.xcconfig (git-ignored) and set DEVELOPMENT_TEAM.
+// CI and scripts never sign (CODE_SIGNING_ALLOWED=NO), so they need no local file.
+CODE_SIGN_STYLE = Automatic
+#include? "Signing.local.xcconfig"

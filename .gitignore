@@ -13,3 +13,4 @@ xcuserdata/
 *-key.pem
 *.xcconfig.local
 **/.claude/settings.local.json
+Config/Signing.local.xcconfig

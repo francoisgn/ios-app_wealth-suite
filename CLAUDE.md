@@ -23,13 +23,16 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 
 ## Build and tests
 - `WealthCore/` Swift package (backend contract, client certificate, API client), tested with
-  `cd WealthCore && swift test`; `App/` SwiftUI target (to come), built with Xcode on the Mac.
+  `cd WealthCore && swift test`; `App/` SwiftUI target (`WealthManager.xcodeproj`, Xcode 16 buildable folder: a new
+  file in `App/` needs no project edit), built with Xcode on the Mac.
 - Cloud session (Linux, no Xcode): only the package logic is checkable, and only where a Swift toolchain exists.
   Never say "compiles" without having seen it: the Mac build or the macOS CI decides (`.harness/docs/MAC-HANDOFF.md`).
 - iOS-only code (`#if os(iOS)`, `KeychainIdentity.swift`, `URLSessionTransport.swift`) is compiled by neither `swift test` on Linux nor on
   macOS. On the Mac: `cd WealthCore && xcodebuild build -scheme WealthCore -destination 'generic/platform=iOS Simulator'
   CODE_SIGNING_ALLOWED=NO`.
-- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift test` in WealthCore.
+- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift format lint --strict`
+  + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on ready-for-review PRs only.
+- Formatting: swift-format only (`.swift-format`, 4 spaces, 120 columns), no SwiftLint (`docs/DECISIONS.md`).
 
 ## Project conventions
 - **API contract**: the backend README is the source of truth for `/api/*`. A field the app needs and the backend
@@ -45,8 +48,8 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 
 ## Branches and CI
 Model B: single integration branch `main` (protected, PR only, the operator merges). CI: `.github/workflows/ci.yml`
-(pre-commit, gitleaks full history, `wealthcore` = `swift test` in the Swift image); a macOS build job is added with the Xcode project, triggered on "Ready for
-review" only (CI-BUDGET.md §2).
+(pre-commit, gitleaks full history, `wealthcore` = swift-format + `swift test` in the Swift image, `app` = macOS build
+on "Ready for review" only, CI-BUDGET.md §2).
 
 ## Project-specific labels
 `area: api-client` (networking, mTLS, backend contract), `area: ui` (SwiftUI screens).

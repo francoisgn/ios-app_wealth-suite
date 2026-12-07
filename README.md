@@ -32,7 +32,8 @@ the `WealthCore` package (backend contract) is started, the app target comes nex
 | Path | Role |
 |---|---|
 | `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS) |
-| `App/` | SwiftUI app target (to come, built on the Mac) |
+| `App/` | SwiftUI app target "Wealth Manager SH" (`WealthManager.xcodeproj`, iOS 18, Cerne identity), built on the Mac |
+| `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
 
 ## Features
@@ -56,11 +57,21 @@ cd WealthCore && swift test
 
 # Other checks, as CI runs them
 pre-commit run --all-files
+swift format lint --strict --recursive App WealthCore/Sources WealthCore/Tests WealthCore/Package.swift
+
+# App build (Mac, Xcode 16 or later), unsigned like CI
+xcodebuild build -project WealthManager.xcodeproj -scheme WealthManager \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
 
-Running it on your phone, once the app target lands: deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own),
-issue a client certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo), build the app
-from Xcode with your own team, enter your backend URL and import the `.p12` at first launch.
+Running it on your phone:
+
+1. Deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own) and issue a client
+   certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo).
+2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
+   file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
+3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
+4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6).
 
 ## Contributing
 

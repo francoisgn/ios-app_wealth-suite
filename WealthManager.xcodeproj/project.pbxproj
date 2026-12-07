@@ -1,0 +1,286 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		3C0348C002DA1F641EFE9B37 /* WealthCore in Frameworks */ = {isa = PBXBuildFile; productRef = 69B5262D0A2D9E7775D450AE /* WealthCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		25F152C5C71D2B8C34FFAA3E /* WealthManager.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WealthManager.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		11CEE881EF692DE297F8F46B /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		20C675B6826E399D6428F6E5 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EB58DCC18DF4E8D4705BA6DD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3C0348C002DA1F641EFE9B37 /* WealthCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		9DD513CAE353DA3F50820804 = {
+			isa = PBXGroup;
+			children = (
+				20C675B6826E399D6428F6E5 /* App */,
+				BA263392470D8D8FE7D3C19F /* Config */,
+				265F8E7D4A17D34E086C61C9 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BA263392470D8D8FE7D3C19F /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				11CEE881EF692DE297F8F46B /* Signing.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		265F8E7D4A17D34E086C61C9 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				25F152C5C71D2B8C34FFAA3E /* WealthManager.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E333A851E78FAC6845969044 /* WealthManager */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 597F839B984D8B7CE44B20B4 /* Build configuration list for PBXNativeTarget "WealthManager" */;
+			buildPhases = (
+				D61199B7522AB825D00D4344 /* Sources */,
+				EB58DCC18DF4E8D4705BA6DD /* Frameworks */,
+				9C8516460525A5B27DFD930D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				20C675B6826E399D6428F6E5 /* App */,
+			);
+			name = WealthManager;
+			packageProductDependencies = (
+				69B5262D0A2D9E7775D450AE /* WealthCore */,
+			);
+			productName = WealthManager;
+			productReference = 25F152C5C71D2B8C34FFAA3E /* WealthManager.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B5FF370F66074C04E3AAE8D4 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					E333A851E78FAC6845969044 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = 31194B5C875A4F71095EDDF4 /* Build configuration list for PBXProject "WealthManager" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 9DD513CAE353DA3F50820804;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				25B323DE3CBEC79202031370 /* XCLocalSwiftPackageReference "WealthCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 265F8E7D4A17D34E086C61C9 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E333A851E78FAC6845969044 /* WealthManager */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9C8516460525A5B27DFD930D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D61199B7522AB825D00D4344 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2F4CB64C0EC38CCBBEBA88F2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		281D976EFCE1E6294CE93F6C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		F69C57B0FD0A233C1BA78C0F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 11CEE881EF692DE297F8F46B /* Signing.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Support/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Wealth Manager SH";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.francoisgn.wealthmanager;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F1E92218C1D1E74A413B0187 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 11CEE881EF692DE297F8F46B /* Signing.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Support/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Wealth Manager SH";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.francoisgn.wealthmanager;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		31194B5C875A4F71095EDDF4 /* Build configuration list for PBXProject "WealthManager" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2F4CB64C0EC38CCBBEBA88F2 /* Debug */,
+				281D976EFCE1E6294CE93F6C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		597F839B984D8B7CE44B20B4 /* Build configuration list for PBXNativeTarget "WealthManager" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F69C57B0FD0A233C1BA78C0F /* Debug */,
+				F1E92218C1D1E74A413B0187 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		25B323DE3CBEC79202031370 /* XCLocalSwiftPackageReference "WealthCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = WealthCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		69B5262D0A2D9E7775D450AE /* WealthCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WealthCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = B5FF370F66074C04E3AAE8D4 /* Project object */;
+}
