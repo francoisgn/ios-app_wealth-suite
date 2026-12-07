@@ -1,0 +1,15 @@
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+.swiftpm/
+.build/
+# Secrets and personal material: never in git
+*.p12
+*.mobileprovision
+*.key
+*-key.pem
+*.xcconfig.local
+**/.claude/settings.local.json

@@ -1,0 +1,10 @@
+{
+  "net_worth": {"EUR": 1234.57, "USD": 120.0, "?": 0.07},
+  "accounts": 4,
+  "last_webhook_at": "2026-12-06T22:15:03.123456+00:00",
+  "connections": [
+    {"id": 7, "connector": "Banque Test", "state": null, "error": null, "last_update": "2026-12-06 22:15:00"},
+    {"id": 8, "connector": "Courtier Test", "state": "SCARequired", "error": null, "last_update": null, "future_field": 1},
+    {"id": 9, "connector": null, "state": null, "error": "wrongpass", "last_update": "2026-12-05 08:00:00"}
+  ]
+}

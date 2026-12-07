@@ -1,0 +1,40 @@
+import Foundation
+import Testing
+@testable import WealthCore
+
+private func fixture(_ name: String) throws -> Data {
+    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+    return try Data(contentsOf: url)
+}
+
+@Suite("GET /api/summary")
+struct SummaryTests {
+    @Test("decodes the backend summary, net worth per currency")
+    func decodesSummary() throws {
+        let summary = try Summary.decode(fixture("summary"))
+        #expect(summary.netWorth == [
+            "EUR": Decimal(string: "1234.57")!, "USD": 120, "?": Decimal(string: "0.07")!,
+        ])
+        #expect(summary.accounts == 4)
+        #expect(summary.lastWebhookAt == "2026-12-06T22:15:03.123456+00:00")
+        #expect(summary.connections.map(\.id) == [7, 8, 9])
+        #expect(summary.connections.map(\.connector) == ["Banque Test", "Courtier Test", nil])
+        #expect(summary.connections.map(\.lastUpdate) == ["2026-12-06 22:15:00", nil, "2026-12-05 08:00:00"])
+    }
+
+    @Test("a state alone or an error alone flags the connection; unknown fields are ignored")
+    func connectionState() throws {
+        let summary = try Summary.decode(fixture("summary"))
+        #expect(summary.connections.map(\.needsAttention) == [false, true, true])
+        #expect(summary.connections[1].state == "SCARequired")
+        #expect(summary.connections[2].error == "wrongpass")
+    }
+
+    @Test("an empty backend (no webhook yet) decodes")
+    func emptyBackend() throws {
+        let json = #"{"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": []}"#
+        let summary = try Summary.decode(Data(json.utf8))
+        #expect(summary.netWorth.isEmpty)
+        #expect(summary.lastWebhookAt == nil)
+    }
+}
