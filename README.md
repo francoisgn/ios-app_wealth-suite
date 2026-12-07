@@ -31,7 +31,7 @@ the `WealthCore` package (backend contract) is started, the app target comes nex
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), later the API client |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS) |
 | `App/` | SwiftUI app target (to come, built on the Mac) |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
 
@@ -45,7 +45,8 @@ the `WealthCore` package (backend contract) is started, the app target comes nex
 | Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |
 | Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
 | Refresh now | `POST /api/sync` | ⚪ to do |
-| Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written (Linux-tested core, iOS part to check on the Mac), screen with the app target |
+| Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
+| API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
 
 ## Quick start
 
