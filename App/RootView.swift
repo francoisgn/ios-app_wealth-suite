@@ -144,7 +144,7 @@ private struct Rings: View {
             // Heart ring and core: one pebble, the highest and fully opaque.
             var heart = annulus(56, 57, 11, 6)
             heart.addPath(circle(55, 56, 3))
-            pebble(heart, Theme.brass, 56, 57, 11, 6, 1, 3)
+            pebble(heart, Theme.markBrass, 56, 57, 11, 6, 1, 3)
         }
         .accessibilityHidden(true)
     }
