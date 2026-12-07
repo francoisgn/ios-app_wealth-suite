@@ -9,7 +9,7 @@ working detail behind them. Source of truth for values: `App/Assets.xcassets` an
 | Where | Text | Set in |
 |---|---|---|
 | Home screen, under the icon | **Wealth SH** | `INFOPLIST_KEY_CFBundleDisplayName` (Debug and Release) in `WealthManager.xcodeproj` |
-| In-app title | **Wealth Manager SH** | `App/RootView.swift` |
+| In-app title | **Wealth Manager SH** | `App/SummaryView.swift` (navigation title), `App/SetupView.swift` |
 | Xcode target, scheme, product | `WealthManager` | project |
 | Bundle id | `com.francoisgn.wealthmanager` | project |
 
@@ -64,10 +64,10 @@ Where it lives:
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
 | README header, light / dark (2560 × 800) | `docs/design/header-light.png`, `header-dark.png`, rendered |
 | GitHub social previews (1280 × 640): app on forest green, backend inverted on sage paper | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
-| In-app mark | `Rings` in `App/RootView.swift` (theme colours, shadows, no pebble shading) |
+| In-app mark | `CerneMark` in `App/CerneMark.swift` (theme colours, shadows, no pebble shading) |
 
 Rendered by `swift docs/design/render-cerne.swift` from the repository root (macOS, no dependency): change the
-geometry or colours there, rerun, commit the PNGs with it, and keep `Rings` in step. Icon colours: light = white
+geometry or colours there, rerun, commit the PNGs with it, and keep `CerneMark` in step. Icon colours: light = white
 rings and brass `#EBD38C` on forest green `#2F7A55` → `#123524`; dark = `#8FD3A8` rings and brass `#E3BC5A` on
 `#1A2B20` → `#070C09`; tinted = grey levels on near-black (the system tints by luminance). Header: paper
 background, accent rings, brass `#C9A13F` (light) or `#E3BC5A` (dark), title in New York, tagline "What grows
@@ -81,3 +81,5 @@ the icon with "Wealth SH" in full.
 | Light | Dark |
 |---|---|
 | ![Root screen, light](root-light.png) | ![Root screen, dark](root-dark.png) |
+
+These show the setup screen (`SetupView`), the first screen until a backend address and a certificate are set.

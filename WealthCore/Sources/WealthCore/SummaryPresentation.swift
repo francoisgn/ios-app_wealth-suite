@@ -1,0 +1,98 @@
+import Foundation
+
+/// What the summary screen shows, computed from `GET /api/summary`. Pure: no clock, no network.
+public struct SummaryPresentation: Equatable, Sendable {
+    public struct Total: Equatable, Sendable, Identifiable {
+        public enum Sign: Equatable, Sendable { case negative, zero, positive }
+
+        /// ISO code, or "?" when Powens gave the accounts no currency.
+        public let currency: String
+        public let amount: Decimal
+        /// Formatted for the locale: a currency amount, or a plain number marked "unknown currency".
+        public let text: String
+        public var id: String { currency }
+        public var isKnownCurrency: Bool { currency != Self.unknownCurrency }
+        public var sign: Sign { amount < 0 ? .negative : amount == 0 ? .zero : .positive }
+
+        static let unknownCurrency = "?"
+    }
+
+    /// Known currencies by code, then the unknown one.
+    public let totals: [Total]
+    public let accounts: Int
+    public let lastWebhookAt: Date?
+    /// Connections the user has to repair, in backend order (`Connection.needsAttention`, rule to confirm in #3).
+    public let attention: [Connection]
+
+    /// The backend has not received any webhook yet: the first bank sync is still pending.
+    public var isWaitingFirstSync: Bool { lastWebhookAt == nil }
+
+    public init(_ summary: Summary, locale: Locale) {
+        totals = summary.netWorth
+            .map { code, amount in Total(currency: code, amount: amount, text: Self.format(amount, code, locale)) }
+            .sorted { a, b in
+                a.isKnownCurrency != b.isKnownCurrency ? a.isKnownCurrency : a.currency < b.currency
+            }
+        accounts = summary.accounts
+        lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
+        attention = summary.connections.filter(\.needsAttention)
+    }
+
+    static func format(_ amount: Decimal, _ code: String, _ locale: Locale) -> String {
+        if code == Total.unknownCurrency {
+            return amount.formatted(.number.precision(.fractionLength(2)).locale(locale)) + " (unknown currency)"
+        }
+        return amount.formatted(.currency(code: code).locale(locale))
+    }
+}
+
+/// Timestamps the backend writes with Python's `datetime.isoformat()` (`store.py` › `_now`):
+/// `2026-12-07T15:15:16.288195+00:00`, without the fraction when it is zero. The fraction is dropped before parsing
+/// (Foundation's ISO 8601 parsers do not promise six digits); a second does not matter for a data age.
+public enum BackendDate {
+    public static func parse(_ text: String) -> Date? {
+        var s = Substring(text)
+        if let dot = s.firstIndex(of: ".") {
+            let rest = s[s.index(after: dot)...]
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            guard !digits.isEmpty else { return nil }
+            s = s[..<dot] + rest.dropFirst(digits.count)
+        }
+        return try? Date(String(s), strategy: .iso8601)
+    }
+}
+
+/// How old the data is, in the unit a person reads.
+public enum DataAge: Equatable, Sendable {
+    case justNow
+    case minutes(Int)
+    case hours(Int)
+    case days(Int)
+
+    /// A date in the future (clock skew between the phone and the server) counts as just now.
+    public init(from date: Date, to now: Date) {
+        let seconds = Int(now.timeIntervalSince(date))
+        switch seconds {
+        case ..<60: self = .justNow
+        case ..<3600: self = .minutes(seconds / 60)
+        case ..<86_400: self = .hours(seconds / 3600)
+        default: self = .days(seconds / 86_400)
+        }
+    }
+
+    /// "Updated …" line of the summary screen.
+    public var text: String {
+        switch self {
+        case .justNow: "Updated just now"
+        case .minutes(let n): "Updated \(n) min ago"
+        case .hours(let n): "Updated \(n) h ago"
+        case .days(let n): "Updated \(n) day\(n == 1 ? "" : "s") ago"
+        }
+    }
+
+    /// Older than a day: Powens normally syncs daily, so the screen says the data may be out of date.
+    public var isStale: Bool {
+        if case .days = self { return true }
+        return false
+    }
+}

@@ -1,73 +1,40 @@
 import SwiftUI
 import WealthCore
 
-/// Placeholder until the summary screen (#7): proves the app launches, links WealthCore and reads the Keychain.
+/// Chooses the first screen: the summary when a backend address and a client certificate are set, the setup
+/// placeholder otherwise (settings screen: #5, #6). The summary model lives here, so folding or unfolding an iPhone
+/// Duo (a size-class change) keeps the data on screen.
 struct RootView: View {
-    @State private var certificate: CertificateInfo?
+    @State private var model: SummaryModel? = RootView.makeModel()
 
     var body: some View {
-        VStack(spacing: 24) {
-            Rings()
-                .frame(width: 168, height: 168)
-            Text("Wealth Manager SH")
-                .font(Theme.title())
-                .foregroundStyle(Theme.text)
-            Text(certificateLine)
-                .font(.callout)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
+        if let model {
+            SummaryView(model: model)
+        } else {
+            SetupView()
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background)
-        .task { certificate = KeychainIdentityStore().load()?.info }
     }
 
-    private var certificateLine: String {
-        guard let certificate else { return "No client certificate yet." }
-        let name = certificate.commonName ?? "client certificate"
-        return "\(name), valid until \(certificate.notAfter.formatted(date: .abbreviated, time: .omitted))."
-    }
-}
+    /// UserDefaults key of the backend address; set by the settings screen (#6). Not a secret: the hostname stays on the
+    /// device, never in git.
+    static let backendURLKey = "backendURL"
 
-/// The Cerne mark (docs/design/IDENTITY.md › Mark), in the theme colours: four off-centre growth rings, each one
-/// further in sits higher (longer shadow) and is more opaque; the brass heart is the top.
-private struct Rings: View {
-    /// Grid x, y, radius, line width, opacity, elevation (design grid, the same as `docs/design/render-cerne.swift`).
-    private static let rings: [(Double, Double, Double, Double, Double, Double)] = [
-        (62, 63, 43, 4, 0.16, 0.5),
-        (60, 61, 33, 5, 0.40, 1),
-        (58, 59, 22, 6, 0.75, 2),
-    ]
-
-    var body: some View {
-        Canvas { context, size in
-            // The mark spans grid 17…109 on both axes.
-            let unit = min(size.width, size.height) / 92
-            func circle(_ x: Double, _ y: Double, _ r: Double) -> Path {
-                Path(
-                    ellipseIn: CGRect(
-                        x: (x - 17 - r) * unit, y: (y - 17 - r) * unit, width: 2 * r * unit, height: 2 * r * unit))
+    private static func makeModel() -> SummaryModel? {
+        #if DEBUG
+            // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate.
+            if ProcessInfo.processInfo.arguments.contains("-fixtures") {
+                return SummaryModel(client: FixtureTransport.client())
             }
-            func shadow(_ elevation: Double) -> GraphicsContext.Filter {
-                .shadow(
-                    color: .black.opacity(0.3), radius: (1.5 + elevation * 2.2) * unit / 2, x: elevation * 0.6 * unit,
-                    y: elevation * 1.3 * unit)
-            }
-            for (x, y, r, width, opacity, elevation) in Self.rings {
-                context.drawLayer { layer in
-                    layer.opacity = opacity
-                    layer.addFilter(shadow(elevation))
-                    layer.stroke(circle(x, y, r), with: .color(.accentColor), lineWidth: width * unit)
-                }
-            }
-            context.drawLayer { layer in
-                layer.addFilter(shadow(3))
-                layer.stroke(circle(56, 57, 11), with: .color(Theme.brass), lineWidth: 6 * unit)
-                layer.fill(circle(55, 56, 3), with: .color(Theme.brass))
-            }
-        }
-        .accessibilityHidden(true)
+        #endif
+        guard let text = UserDefaults.standard.string(forKey: backendURLKey),
+            let backend = try? BackendURL(text)
+        else { return nil }
+        let store = KeychainIdentityStore()
+        guard store.load() != nil else { return nil }
+        let client = APIClient(
+            baseURL: backend, transport: URLSessionTransport(backend: backend, store: store),
+            hasIdentity: { store.load() != nil })
+        return SummaryModel(client: client)
     }
 }
 
