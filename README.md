@@ -1,1 +1,73 @@
-# ios-app_wealth-suite
+# Personal wealth suite: iPhone app
+
+![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
+![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS_18-0D96F6?logo=swift&logoColor=white)
+![mTLS](https://img.shields.io/badge/auth-mTLS_client_cert-555555)
+[![CI](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_me_a_coffee-francoisgn-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/francoisgn)
+
+> The iPhone app of the **Personal wealth suite**: your net worth, accounts, transactions and investments, read
+> from your own self-hosted backend. No cloud account, no bank password on the phone.
+
+**TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
+The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
+authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: bootstrap,
+the `WealthCore` package (backend contract) is started, the app target comes next.
+
+- 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
+  revoke by rotating your CA.
+- 🏠 **Self-hosted end to end**: the app only talks to your backend.
+- 🧪 **Logic tested on Linux**: everything that is not a view lives in `WealthCore`, tested with `swift test`.
+- 🤖 **Agent-ready**: issue-first workflow, TDD, adversarial review, via the
+  [Belayline](https://github.com/francoisgn/belayline-agentic-harness) harness.
+
+## Architecture
+
+![Personal wealth suite architecture: the iPhone app reaches the home router with a client certificate, Caddy checks it and forwards to the backend app on the home Docker host, which talks to Powens and stores state in SQLite](docs/diagrams/architecture.svg)
+
+<!-- Source: docs/diagrams/architecture.json → `python3 .harness/scripts/diagrams-render.py` → .excalidraw
+     (open it on excalidraw.com), then export the SVG from Excalidraw and stamp it (`--stamp architecture`). -->
+
+| Path | Role |
+|---|---|
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), later the API client and the mTLS identity (`SecPKCS12Import`) |
+| `App/` | SwiftUI app target (to come, built on the Mac) |
+| `docs/diagrams/` | architecture, Excalidraw source and export |
+
+## Features
+
+| Feature | Backend route | State |
+|---|---|---|
+| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 model decoded and tested |
+| Accounts | `GET /api/accounts` | ⚪ to do |
+| Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
+| Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |
+| Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
+| Refresh now | `POST /api/sync` | ⚪ to do |
+| Client certificate import (`.p12` → Keychain) | — | ⚪ to do |
+
+## Quick start
+
+```bash
+# Package tests: Linux (Swift 6.2 toolchain) or Mac
+cd WealthCore && swift test
+
+# Other checks, as CI runs them
+pre-commit run --all-files
+```
+
+Running it on your phone, once the app target lands: deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own),
+issue a client certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo), build the app
+from Xcode with your own team, enter your backend URL and import the `.p12` at first launch.
+
+## Contributing
+
+Contributions are welcome, through issues first: describe the intent and the definition of done, claim it, write
+the test before the code, open a draft PR. The full path is in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents
+also read [AGENTS.md](AGENTS.md).
+
+## Support
+
+If this project saves you an afternoon, you can [buy me a coffee](https://buymeacoffee.com/francoisgn) ☕
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_me_a_coffee-francoisgn-FFDD00?logo=buymeacoffee&logoColor=black&style=for-the-badge)](https://buymeacoffee.com/francoisgn)
