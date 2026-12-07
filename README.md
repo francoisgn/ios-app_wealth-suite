@@ -4,6 +4,7 @@
 ![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS_18-0D96F6?logo=swift&logoColor=white)
 ![mTLS](https://img.shields.io/badge/auth-mTLS_client_cert-555555)
 [![CI](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue)](LICENSE.md)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy_me_a_coffee-francoisgn-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/francoisgn)
 
 > The iPhone app of the **Personal wealth suite**: your net worth, accounts, transactions and investments, read
@@ -65,6 +66,12 @@ from Xcode with your own team, enter your backend URL and import the `.p12` at f
 Contributions are welcome, through issues first: describe the intent and the definition of done, claim it, write
 the test before the code, open a draft PR. The full path is in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents
 also read [AGENTS.md](AGENTS.md).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free to use, study, modify and share for any noncommercial purpose
+(personal use, research, education, charities, public institutions), keeping the license and the `Required Notice`
+line. Commercial use needs a separate license: open an issue to ask.
 
 ## Support
 
