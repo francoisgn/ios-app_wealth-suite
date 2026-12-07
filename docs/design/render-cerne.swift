@@ -1,4 +1,4 @@
-#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted) and the README header (light, dark).  // Usage, from the repository root:  swift docs/design/render-cerne.swift  // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
+#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted), the README header (light, dark) and the GitHub social previews, all through one shading definition (`Shading`).  // Usage, from the repository root:  swift docs/design/render-cerne.swift  // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -49,6 +49,32 @@ func mix(_ a: NSColor, _ b: NSColor, _ t: Double) -> NSColor {
         blue: a.blueComponent + (b.blueComponent - a.blueComponent) * t, alpha: 1)
 }
 
+/// The one shading definition of the mark: every output of this script goes through `drawMark`, which reads only
+/// these numbers, and `Rings` in `App/RootView.swift` mirrors them (docs/design/IDENTITY.md › Icon and mark).
+/// A ring is a polished pebble lit from the top left. Lengths are in ring widths or design points, never in pixels,
+/// so the relief is the same at every size.
+enum Shading {
+    /// Share of white mixed into the ring colour at its top-left corner.
+    static let lit = 0.35
+    /// Share of black mixed in at its bottom-right corner.
+    static let shade = 0.22
+    /// Where the plain ring colour sits along the top-left to bottom-right diagonal.
+    static let midStop = 0.45
+    /// The reflection: a white round-capped arc on the upper-left edge, inside the ring's own opacity.
+    static let highlightAlpha = 0.55
+    /// Its distance outwards from the ring's centre line, and its thickness, in ring widths.
+    static let highlightOffset = 0.22
+    static let highlightWidth = 0.2
+    /// Its start and sweep, in degrees, clockwise from 3 o'clock (195° is just below 9 o'clock, 275° just past noon).
+    static let highlightStart = 195.0
+    static let highlightSweep = 80.0
+    /// Drop shadow per unit of elevation, in design points: offset right and down, and blur (base + per elevation).
+    static let shadowRight = 0.6
+    static let shadowDown = 1.3
+    static let shadowBlurBase = 1.5
+    static let shadowBlurPerElevation = 2.2
+}
+
 /// Draws the whole mark. `ctx` is y-down; `unit` = pixels per design point; `origin` = where grid (0, 0) lands.
 func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette) {
     func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: origin.x + x * unit, y: origin.y + y * unit) }
@@ -63,8 +89,8 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
         return path
     }
 
-    /// A ring as a polished pebble: lit from the top left, shaded bottom right, a thin highlight on its upper edge,
-    /// and a drop shadow whose length grows with its elevation.
+    /// A ring as a polished pebble (`Shading`): lit from the top left, shaded bottom right, a thin highlight on its
+    /// upper-left edge, and a drop shadow whose length grows with its elevation.
     func pebble(_ ring: Ring, color: NSColor, fill: CGPath? = nil) {
         let shape = fill ?? annulus(ring)
         let c = point(ring.cx, ring.cy)
@@ -73,32 +99,33 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
         ctx.setAlpha(ring.opacity)
         // Shadow offsets live in device space (y up): negative height falls down the image.
         ctx.setShadow(
-            offset: CGSize(width: ring.elevation * 0.6 * unit, height: -ring.elevation * 1.3 * unit),
-            blur: (1.5 + ring.elevation * 2.2) * unit,
+            offset: CGSize(
+                width: ring.elevation * Shading.shadowRight * unit, height: -ring.elevation * Shading.shadowDown * unit),
+            blur: (Shading.shadowBlurBase + ring.elevation * Shading.shadowBlurPerElevation) * unit,
             color: palette.shadow.withAlphaComponent(palette.shadowAlpha).cgColor)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.addPath(shape)
         ctx.clip(using: .evenOdd)
-        let lit = mix(color, .white, 0.35).cgColor
-        let shade = mix(color, .black, 0.22).cgColor
+        let lit = mix(color, .white, Shading.lit).cgColor
+        let shade = mix(color, .black, Shading.shade).cgColor
         let gradient = CGGradient(
             colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [lit, color.cgColor, shade] as CFArray,
-            locations: [0, 0.45, 1])!
+            locations: [0, Shading.midStop, 1])!
         ctx.drawLinearGradient(
             gradient, start: CGPoint(x: c.x - outer, y: c.y - outer), end: CGPoint(x: c.x + outer, y: c.y + outer),
             options: [])
         // Highlight along the upper-left edge of the ring.
         let highlight = CGMutablePath()
-        let hr = (ring.r + ring.width * 0.22) * unit
+        let hr = (ring.r + ring.width * Shading.highlightOffset) * unit
         let steps = 48
         for step in 0...steps {
-            let angle = (195.0 + 80.0 * Double(step) / Double(steps)) * .pi / 180
+            let angle = (Shading.highlightStart + Shading.highlightSweep * Double(step) / Double(steps)) * .pi / 180
             let p = CGPoint(x: c.x + hr * cos(angle), y: c.y + hr * sin(angle))
             if step == 0 { highlight.move(to: p) } else { highlight.addLine(to: p) }
         }
         ctx.addPath(highlight)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
-        ctx.setLineWidth(max(1, ring.width * 0.2 * unit))
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(Shading.highlightAlpha).cgColor)
+        ctx.setLineWidth(max(1, ring.width * Shading.highlightWidth * unit))
         ctx.setLineCap(.round)
         ctx.strokePath()
         ctx.endTransparencyLayer()
@@ -156,10 +183,11 @@ let iconVariants = [
     Icon(
         file: "AppIcon-Dark.png", top: hex(0x1A2B20), bottom: hex(0x070C09),
         palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.85)),
-    // Tinted: grey levels on black, the system applies the tint by luminance.
+    // Tinted: grey levels on black, the system applies the tint by luminance. The heart is the luminance of the light
+    // icon's brass (#EBD38C, luma 0xD2), not pure white: a white highlight cannot show on a white heart.
     Icon(
         file: "AppIcon-Tinted.png", top: hex(0x1F1F22), bottom: hex(0x0A0A0C),
-        palette: Palette(ring: hex(0xD9D9D9), brass: .white, shadow: .black, shadowAlpha: 0.8)),
+        palette: Palette(ring: hex(0xD9D9D9), brass: hex(0xD2D2D2), shadow: .black, shadowAlpha: 0.8)),
 ]
 
 for icon in iconVariants {
