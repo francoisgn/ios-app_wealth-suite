@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-07 | suite.architecture | Local-first: the iPhone computes and renders everything (totals, splits, history, changes) from raw data it caches; the backend is slow and may be offline, so it only ingests, stores raw data (balance observations, transactions) and serves it incrementally, with no derived figures the app depends on. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.offline-conflict | An edit made on the iPhone while offline wins over a backend change to the same item (rule or import) made meanwhile; the backend keeps a trace of what it overwrote. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.offline | The app works offline: everything is readable and categories, owner assignment, rules and budgets are editable; edits are queued and sent to the backend when the network is back. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.cache | The iPhone keeps a bounded on-device cache: totals, accounts and the last 13 months of transactions, in files protected by iOS Data Protection and excluded from backups; nothing older, so the disk footprint stays small. | chat with the operator, 2026-12-07 | in force |
