@@ -21,11 +21,11 @@ public struct CertificateInfo: Equatable, Sendable {
         var cert = try top.read(tag: 0x30).children
         var tbs = try cert.read(tag: 0x30).children
         if tbs.peekTag == 0xA0 { _ = try tbs.read(tag: 0xA0) }  // version
-        _ = try tbs.read(tag: 0x02)                              // serialNumber
-        _ = try tbs.read(tag: 0x30)                              // signature algorithm
-        _ = try tbs.read(tag: 0x30)                              // issuer
+        _ = try tbs.read(tag: 0x02)  // serialNumber
+        _ = try tbs.read(tag: 0x30)  // signature algorithm
+        _ = try tbs.read(tag: 0x30)  // issuer
         var validity = try tbs.read(tag: 0x30).children
-        _ = try validity.readTime()                              // notBefore
+        _ = try validity.readTime()  // notBefore
         let notAfter = try validity.readTime()
         let subject = try tbs.read(tag: 0x30)
         try Self.checkName(subject.children)
@@ -54,7 +54,7 @@ public struct CertificateInfo: Equatable, Sendable {
             guard var rdn = try? name.read(tag: 0x31).children else { return found }
             while !rdn.isAtEnd {
                 guard var atv = try? rdn.read(tag: 0x30).children,
-                      let oid = try? atv.read(tag: 0x06).value, let value = try? atv.readAny()
+                    let oid = try? atv.read(tag: 0x06).value, let value = try? atv.readAny()
                 else { return found }
                 if oid == [0x55, 0x04, 0x03] { found = decodeString(tag: value.tag, bytes: value.value) }  // 2.5.4.3
             }
@@ -98,7 +98,11 @@ extension CertificateInfo {
 // MARK: - Minimal DER reader (definite lengths only, which DER requires)
 
 struct DERReader {
-    struct Element { let tag: UInt8; let value: [UInt8]; var children: DERReader { DERReader(value) } }
+    struct Element {
+        let tag: UInt8
+        let value: [UInt8]
+        var children: DERReader { DERReader(value) }
+    }
 
     private let bytes: [UInt8]
     private var index = 0
@@ -118,7 +122,10 @@ struct DERReader {
             let count = length & 0x7F
             guard (1...4).contains(count), index + count <= bytes.count else { throw .malformed }
             length = 0
-            for _ in 0..<count { length = length << 8 | Int(bytes[index]); index += 1 }
+            for _ in 0..<count {
+                length = length << 8 | Int(bytes[index])
+                index += 1
+            }
         }
         guard length <= bytes.count - index else { throw .malformed }
         let value = Array(bytes[index..<index + length])
@@ -144,10 +151,14 @@ struct DERReader {
         case (0x17, 12):
             let yy = num(0..<2)
             c.year = yy < 50 ? 2000 + yy : 1900 + yy
-            (c.month, c.day, c.hour, c.minute, c.second) = (num(2..<4), num(4..<6), num(6..<8), num(8..<10), num(10..<12))
+            (c.month, c.day, c.hour, c.minute, c.second) = (
+                num(2..<4), num(4..<6), num(6..<8), num(8..<10), num(10..<12)
+            )
         case (0x18, 14):
             c.year = num(0..<4)
-            (c.month, c.day, c.hour, c.minute, c.second) = (num(4..<6), num(6..<8), num(8..<10), num(10..<12), num(12..<14))
+            (c.month, c.day, c.hour, c.minute, c.second) = (
+                num(4..<6), num(6..<8), num(8..<10), num(10..<12), num(12..<14)
+            )
         default:
             throw .malformed
         }
@@ -157,7 +168,7 @@ struct DERReader {
         guard let date = calendar.date(from: c) else { throw .malformed }
         let back = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         guard back.year == c.year, back.month == c.month, back.day == c.day, back.hour == c.hour,
-              back.minute == c.minute, back.second == c.second
+            back.minute == c.minute, back.second == c.second
         else { throw .malformed }
         return date
     }

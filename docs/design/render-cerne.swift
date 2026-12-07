@@ -1,0 +1,295 @@
+#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted) and the README header (light, dark).  // Usage, from the repository root:  swift docs/design/render-cerne.swift  // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+// MARK: - The mark
+
+/// One growth ring on the 120-point design grid. The further in, the higher it sits (`elevation`: longer, softer
+/// shadow on the rings below, offset towards the bottom right) and the more opaque it is.
+struct Ring {
+    let cx: Double
+    let cy: Double
+    let r: Double
+    let width: Double
+    let opacity: Double
+    let elevation: Double
+}
+
+/// Bark to heart. Each ring drifts 2 points up-left of the one below it (the off-centre growth of a real trunk).
+let rings = [
+    Ring(cx: 62, cy: 63, r: 43, width: 4, opacity: 0.16, elevation: 0.5),
+    Ring(cx: 60, cy: 61, r: 33, width: 5, opacity: 0.40, elevation: 1),
+    Ring(cx: 58, cy: 59, r: 22, width: 6, opacity: 0.75, elevation: 2),
+]
+let heart = Ring(cx: 56, cy: 57, r: 11, width: 6, opacity: 1, elevation: 3)
+let core = (cx: 55.0, cy: 56.0, r: 3.0)
+
+struct Palette {
+    let ring: NSColor
+    let brass: NSColor
+    let shadow: NSColor
+    let shadowAlpha: Double
+}
+
+func hex(_ value: UInt32, _ alpha: Double = 1) -> NSColor {
+    NSColor(
+        srgbRed: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255,
+        blue: Double(value & 0xFF) / 255, alpha: alpha)
+}
+
+func mix(_ a: NSColor, _ b: NSColor, _ t: Double) -> NSColor {
+    let a = a.usingColorSpace(.sRGB)!
+    let b = b.usingColorSpace(.sRGB)!
+    return NSColor(
+        srgbRed: a.redComponent + (b.redComponent - a.redComponent) * t,
+        green: a.greenComponent + (b.greenComponent - a.greenComponent) * t,
+        blue: a.blueComponent + (b.blueComponent - a.blueComponent) * t, alpha: 1)
+}
+
+/// Draws the whole mark. `ctx` is y-down; `unit` = pixels per design point; `origin` = where grid (0, 0) lands.
+func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette) {
+    func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: origin.x + x * unit, y: origin.y + y * unit) }
+
+    func annulus(_ ring: Ring) -> CGPath {
+        let path = CGMutablePath()
+        let c = point(ring.cx, ring.cy)
+        for radius in [ring.r + ring.width / 2, ring.r - ring.width / 2] {
+            let rr = radius * unit
+            path.addEllipse(in: CGRect(x: c.x - rr, y: c.y - rr, width: 2 * rr, height: 2 * rr))
+        }
+        return path
+    }
+
+    /// A ring as a polished pebble: lit from the top left, shaded bottom right, a thin highlight on its upper edge,
+    /// and a drop shadow whose length grows with its elevation.
+    func pebble(_ ring: Ring, color: NSColor, fill: CGPath? = nil) {
+        let shape = fill ?? annulus(ring)
+        let c = point(ring.cx, ring.cy)
+        let outer = (ring.r + ring.width / 2) * unit
+        ctx.saveGState()
+        ctx.setAlpha(ring.opacity)
+        // Shadow offsets live in device space (y up): negative height falls down the image.
+        ctx.setShadow(
+            offset: CGSize(width: ring.elevation * 0.6 * unit, height: -ring.elevation * 1.3 * unit),
+            blur: (1.5 + ring.elevation * 2.2) * unit,
+            color: palette.shadow.withAlphaComponent(palette.shadowAlpha).cgColor)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.addPath(shape)
+        ctx.clip(using: .evenOdd)
+        let lit = mix(color, .white, 0.35).cgColor
+        let shade = mix(color, .black, 0.22).cgColor
+        let gradient = CGGradient(
+            colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [lit, color.cgColor, shade] as CFArray,
+            locations: [0, 0.45, 1])!
+        ctx.drawLinearGradient(
+            gradient, start: CGPoint(x: c.x - outer, y: c.y - outer), end: CGPoint(x: c.x + outer, y: c.y + outer),
+            options: [])
+        // Highlight along the upper-left edge of the ring.
+        let highlight = CGMutablePath()
+        let hr = (ring.r + ring.width * 0.22) * unit
+        let steps = 48
+        for step in 0...steps {
+            let angle = (195.0 + 80.0 * Double(step) / Double(steps)) * .pi / 180
+            let p = CGPoint(x: c.x + hr * cos(angle), y: c.y + hr * sin(angle))
+            if step == 0 { highlight.move(to: p) } else { highlight.addLine(to: p) }
+        }
+        ctx.addPath(highlight)
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+        ctx.setLineWidth(max(1, ring.width * 0.2 * unit))
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    for ring in rings { pebble(ring, color: palette.ring) }
+    // Heart ring and core: one group, the highest and fully opaque.
+    let heartGroup = CGMutablePath()
+    heartGroup.addPath(annulus(heart))
+    let c = point(core.cx, core.cy)
+    let rr = core.r * unit
+    heartGroup.addEllipse(in: CGRect(x: c.x - rr, y: c.y - rr, width: 2 * rr, height: 2 * rr))
+    pebble(heart, color: palette.brass, fill: heartGroup)
+}
+
+// MARK: - Bitmaps
+
+func render(width: Int, height: Int, to url: URL, draw: (CGContext) -> Void) {
+    let ctx = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.translateBy(x: 0, y: Double(height))
+    ctx.scaleBy(x: 1, y: -1)
+    draw(ctx)
+    let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, ctx.makeImage()!, nil)
+    precondition(CGImageDestinationFinalize(destination), "cannot write \(url.path)")
+    print("wrote \(url.path)")
+}
+
+func verticalGradient(_ ctx: CGContext, _ top: NSColor, _ bottom: NSColor, height: Double) {
+    let gradient = CGGradient(
+        colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top.cgColor, bottom.cgColor] as CFArray,
+        locations: [0, 1])!
+    ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+}
+
+let icons = URL(fileURLWithPath: "App/Assets.xcassets/AppIcon.appiconset")
+let design = URL(fileURLWithPath: "docs/design")
+let iconSize = 1024
+let iconUnit = Double(iconSize) / 120
+
+struct Icon {
+    let file: String
+    let top: NSColor
+    let bottom: NSColor
+    let palette: Palette
+}
+
+let iconVariants = [
+    Icon(
+        file: "AppIcon.png", top: hex(0x2F7A55), bottom: hex(0x123524),
+        palette: Palette(ring: .white, brass: hex(0xEBD38C), shadow: hex(0x06140D), shadowAlpha: 0.8)),
+    Icon(
+        file: "AppIcon-Dark.png", top: hex(0x1A2B20), bottom: hex(0x070C09),
+        palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.85)),
+    // Tinted: grey levels on black, the system applies the tint by luminance.
+    Icon(
+        file: "AppIcon-Tinted.png", top: hex(0x1F1F22), bottom: hex(0x0A0A0C),
+        palette: Palette(ring: hex(0xD9D9D9), brass: .white, shadow: .black, shadowAlpha: 0.8)),
+]
+
+for icon in iconVariants {
+    render(width: iconSize, height: iconSize, to: icons.appendingPathComponent(icon.file)) { ctx in
+        verticalGradient(ctx, icon.top, icon.bottom, height: Double(iconSize))
+        drawMark(ctx, origin: .zero, unit: iconUnit, palette: icon.palette)
+    }
+}
+
+// MARK: - README header
+
+struct Header {
+    let file: String
+    let background: NSColor
+    let text: NSColor
+    let secondary: NSColor
+    let accent: NSColor
+    let palette: Palette
+}
+
+let headers = [
+    Header(
+        file: "header-light.png", background: hex(0xF1F3EC), text: hex(0x17231B), secondary: hex(0x536056),
+        accent: hex(0x1E5B3F),
+        palette: Palette(ring: hex(0x1E5B3F), brass: hex(0xC9A13F), shadow: hex(0x17231B), shadowAlpha: 0.35)),
+    Header(
+        file: "header-dark.png", background: hex(0x0F1712), text: hex(0xEEF2E9), secondary: hex(0xA4B1A5),
+        accent: hex(0x8FD3A8),
+        palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.8)),
+]
+
+func serif(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
+    let base = NSFont.systemFont(ofSize: size, weight: weight)
+    return NSFont(descriptor: base.fontDescriptor.withDesign(.serif)!, size: size) ?? base
+}
+
+let headerWidth = 2560
+let headerHeight = 800
+
+for header in headers {
+    render(width: headerWidth, height: headerHeight, to: design.appendingPathComponent(header.file)) { ctx in
+        ctx.setFillColor(header.background.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: headerWidth, height: headerHeight))
+        // The mark sits on the right, bark ring about 600 px wide (grid 19…105).
+        let unit = 6.8
+        drawMark(ctx, origin: CGPoint(x: 1990 - 62 * unit, y: 400 - 63 * unit), unit: unit, palette: header.palette)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let kicker = NSAttributedString(
+            string: "PERSONAL WEALTH SUITE  ·  iOS",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 34, weight: .semibold), .foregroundColor: header.accent, .kern: 4,
+            ])
+        kicker.draw(at: CGPoint(x: 200, y: 250))
+        let title = NSAttributedString(
+            string: "Wealth Manager SH",
+            attributes: [.font: serif(132, .semibold), .foregroundColor: header.text, .kern: -2])
+        title.draw(at: CGPoint(x: 192, y: 300))
+        let tagline = NSAttributedString(
+            string: "What grows slowly lasts long.",
+            attributes: [.font: serif(54, .regular), .foregroundColor: header.secondary])
+        tagline.draw(at: CGPoint(x: 200, y: 470))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+// MARK: - GitHub social previews (1280 × 640, Settings › Social preview)
+
+/// Colours of a social preview. The app keeps the icon's forest green; the backend inverts it on sage paper so the
+/// two repositories are told apart at a glance.
+struct PreviewStyle {
+    let top: NSColor
+    let bottom: NSColor
+    let kicker: NSColor
+    let title: NSColor
+    let body: NSColor
+    let palette: Palette
+}
+
+let forest = PreviewStyle(
+    top: hex(0x2F7A55), bottom: hex(0x123524), kicker: hex(0xEBD38C), title: .white, body: .white,
+    palette: iconVariants[0].palette)
+let paper = PreviewStyle(
+    top: hex(0xF6F7F1), bottom: hex(0xE6EADF), kicker: hex(0x9A7415), title: hex(0x17231B), body: hex(0x17231B),
+    palette: Palette(ring: hex(0x1E5B3F), brass: hex(0xC9A13F), shadow: hex(0x17231B), shadowAlpha: 0.35))
+
+struct SocialPreview {
+    let file: String
+    let kicker: String
+    let subtitle: String
+    let repository: String
+    let style: PreviewStyle
+}
+
+let previews = [
+    SocialPreview(
+        file: "social-preview-app.png", kicker: "IPHONE APP", subtitle: "iOS 27 · iPhone Duo optimized · SwiftUI",
+        repository: "francoisgn/ios-app_wealth-suite", style: forest),
+    SocialPreview(
+        file: "social-preview-backend.png", kicker: "BACKEND", subtitle: "Powens webhooks · mTLS API · self-hosted",
+        repository: "francoisgn/ios-app_wealth-suite_backend", style: paper),
+]
+
+for preview in previews {
+    let style = preview.style
+    render(width: 1280, height: 640, to: design.appendingPathComponent(preview.file)) { ctx in
+        verticalGradient(ctx, style.top, style.bottom, height: 640)
+        let unit = 5.0
+        drawMark(ctx, origin: CGPoint(x: 1010 - 62 * unit, y: 320 - 63 * unit), unit: unit, palette: style.palette)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        func draw(_ text: String, _ font: NSFont, _ color: NSColor, _ point: CGPoint, kern: Double = 0) {
+            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .kern: kern])
+                .draw(at: point)
+        }
+        draw(
+            preview.kicker, NSFont.systemFont(ofSize: 24, weight: .semibold), style.kicker, CGPoint(x: 84, y: 176),
+            kern: 3)
+        draw("Wealth Manager SH", serif(72, .semibold), style.title, CGPoint(x: 80, y: 210), kern: -1)
+        draw(
+            preview.subtitle, NSFont.systemFont(ofSize: 27, weight: .regular), style.body.withAlphaComponent(0.82),
+            CGPoint(x: 84, y: 316))
+        draw(
+            "What grows slowly lasts long.", serif(30, .regular), style.body.withAlphaComponent(0.62),
+            CGPoint(x: 84, y: 366))
+        draw(
+            preview.repository, NSFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+            style.body.withAlphaComponent(0.55), CGPoint(x: 84, y: 540))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}

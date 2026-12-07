@@ -1,0 +1,20 @@
+name: CI label
+
+# The `ci: full` label set on a draft PR starts the macOS app build at once (.harness/docs/CI-BUDGET.md §2). A separate
+# workflow with job-level concurrency: any other label only skips a job here and never cancels the CI of ci.yml.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  ci-label:
+    if: >-
+      github.event.label.name == 'ci: full' && github.event.pull_request.draft
+    concurrency:
+      group: ci-label-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-build.yml  # zizmor: ignore[self-repository] (local reusable workflow, same commit)

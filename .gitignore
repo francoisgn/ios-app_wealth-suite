@@ -11,5 +11,5 @@ xcuserdata/
 *.mobileprovision
 *.key
 *-key.pem
-*.xcconfig.local
+*.local.xcconfig
 **/.claude/settings.local.json

@@ -18,8 +18,11 @@ public struct Account: Decodable, Equatable, Sendable, Identifiable {
     public let connector: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, idConnection = "id_connection", name, type, balance, currency, iban, disabled
-        case lastUpdate = "last_update", connector
+        case id
+        case idConnection = "id_connection"
+        case name, type, balance, currency, iban, disabled
+        case lastUpdate = "last_update"
+        case connector
     }
 
     public init(from decoder: any Decoder) throws {
@@ -47,7 +50,9 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
     public let wording: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, idAccount = "id_account", date, value, wording
+        case id
+        case idAccount = "id_account"
+        case date, value, wording
     }
 }
 
@@ -65,6 +70,10 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
     public let diff: Decimal?
 
     enum CodingKeys: String, CodingKey {
-        case id, idAccount = "id_account", label, code, quantity, unitValue = "unitvalue", valuation, diff
+        case id
+        case idAccount = "id_account"
+        case label, code, quantity
+        case unitValue = "unitvalue"
+        case valuation, diff
     }
 }

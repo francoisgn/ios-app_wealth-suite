@@ -11,7 +11,10 @@ public struct Summary: Decodable, Equatable, Sendable {
     public let connections: [Connection]
 
     enum CodingKeys: String, CodingKey {
-        case netWorth = "net_worth", accounts, lastWebhookAt = "last_webhook_at", connections
+        case netWorth = "net_worth"
+        case accounts
+        case lastWebhookAt = "last_webhook_at"
+        case connections
     }
 
     public static func decode(_ data: Data) throws -> Summary {
@@ -31,7 +34,8 @@ public struct Connection: Decodable, Equatable, Sendable, Identifiable {
     public let lastUpdate: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, connector, state, error, lastUpdate = "last_update"
+        case id, connector, state, error
+        case lastUpdate = "last_update"
     }
 
     public var needsAttention: Bool { state != nil || error != nil }

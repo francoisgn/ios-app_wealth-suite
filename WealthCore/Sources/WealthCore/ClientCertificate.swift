@@ -45,7 +45,8 @@ public struct ClientCertificateManager: Sendable {
     private let store: any IdentityStore
     private let now: @Sendable () -> Date
 
-    public init(importer: any PKCS12Importer, store: any IdentityStore, now: @escaping @Sendable () -> Date = Date.init) {
+    public init(importer: any PKCS12Importer, store: any IdentityStore, now: @escaping @Sendable () -> Date = Date.init)
+    {
         self.importer = importer
         self.store = store
         self.now = now
@@ -54,7 +55,9 @@ public struct ClientCertificateManager: Sendable {
     /// Nothing changes unless the file opens, holds an identity and is not expired. The previous identity is
     /// replaced; if the new one cannot be saved, the previous one is put back and the error is reported.
     /// The store is cleared even when the previous identity cannot be read (orphan item, unparsable certificate).
-    public func importCertificate(_ pkcs12: Data, password: String) throws(CertificateImportError) -> CertificateImportResult {
+    public func importCertificate(_ pkcs12: Data, password: String) throws(CertificateImportError)
+        -> CertificateImportResult
+    {
         let identity = try importer.importIdentity(pkcs12: pkcs12, password: password)
         let status = identity.info.status(at: now())
         if status == .expired { throw .expired(notAfter: identity.info.notAfter) }

@@ -1,7 +1,12 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/design/header-dark.png">
+  <img alt="Wealth Manager SH: what grows slowly lasts long" src="docs/design/header-light.png">
+</picture>
+
 # Personal wealth suite: iPhone app
 
 ![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS_18-0D96F6?logo=swift&logoColor=white)
+![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS_27-0D96F6?logo=swift&logoColor=white)
 ![mTLS](https://img.shields.io/badge/auth-mTLS_client_cert-555555)
 [![CI](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue)](LICENSE.md)
@@ -12,8 +17,9 @@
 
 **TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
-authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: bootstrap,
-the `WealthCore` package (backend contract) is started, the app target comes next.
+authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: early;
+the `WealthCore` package (backend contract, client certificate, API client) and the app target are in place, the
+screens come next.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.
@@ -32,7 +38,8 @@ the `WealthCore` package (backend contract) is started, the app target comes nex
 | Path | Role |
 |---|---|
 | `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS) |
-| `App/` | SwiftUI app target (to come, built on the Mac) |
+| `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
+| `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
 
 ## Features
@@ -56,11 +63,21 @@ cd WealthCore && swift test
 
 # Other checks, as CI runs them
 pre-commit run --all-files
+swift format lint --strict --recursive App WealthCore/Sources WealthCore/Tests WealthCore/Package.swift
+
+# App build (Mac, Xcode 16 or later), unsigned like CI
+xcodebuild build -project WealthManager.xcodeproj -scheme WealthManager \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
 
-Running it on your phone, once the app target lands: deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own),
-issue a client certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo), build the app
-from Xcode with your own team, enter your backend URL and import the `.p12` at first launch.
+Running it on your phone:
+
+1. Deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own) and issue a client
+   certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo).
+2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
+   file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
+3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
+4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6).
 
 ## Contributing
 

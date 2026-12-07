@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import WealthCore
 
 private func fixture(_ name: String) throws -> Data {
@@ -12,9 +13,10 @@ struct SummaryTests {
     @Test("decodes the backend summary, net worth per currency")
     func decodesSummary() throws {
         let summary = try Summary.decode(fixture("summary"))
-        #expect(summary.netWorth == [
-            "EUR": Decimal(string: "1234.57")!, "USD": 120, "?": Decimal(string: "0.07")!,
-        ])
+        #expect(
+            summary.netWorth == [
+                "EUR": Decimal(string: "1234.57")!, "USD": 120, "?": Decimal(string: "0.07")!,
+            ])
         #expect(summary.accounts == 4)
         #expect(summary.lastWebhookAt == "2026-12-06T22:15:03.123456+00:00")
         #expect(summary.connections.map(\.id) == [7, 8, 9])

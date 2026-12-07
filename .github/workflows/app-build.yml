@@ -1,0 +1,45 @@
+name: App build
+
+# The macOS build of the app, unsigned. Called by ci.yml (ready PRs, or drafts with the `ci: full` label) and by
+# ci-label.yml (the label set on a draft). Skipped when neither the app nor WealthCore changed; when the change
+# detection itself fails, it builds anyway (.harness/docs/LESSONS.md L49).
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  build:
+    # Xcode 27 image (macOS 27, Apple Silicon): the app targets iOS 27 (docs/DECISIONS.md › app.ios-target).
+    # https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available/
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CODE_SIGNING_ALLOWED: "NO"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Did the app or WealthCore change?
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ] && git fetch --quiet --no-tags --depth=1 origin "$BASE" \
+            && git diff --quiet "$BASE" HEAD -- App Support Config WealthCore WealthManager.xcodeproj \
+              .github/workflows/app-build.yml; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No change under App, Support, Config, WealthCore or the project: build skipped."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Xcode version
+        if: steps.changes.outputs.build == 'true'
+        run: xcodebuild -version
+      - name: Build the app (iOS Simulator, unsigned)
+        if: steps.changes.outputs.build == 'true'
+        run: >-
+          xcodebuild build -project WealthManager.xcodeproj -scheme WealthManager
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO

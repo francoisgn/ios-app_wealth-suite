@@ -1,12 +1,13 @@
 name: CI
 
-# Linux only, a few minutes per run: pre-commit hooks (safety net for --no-verify and web edits), the full-history
-# secret scan, and the tests of the WealthCore package. The macOS build of the app comes with the Xcode project,
-# on "Ready for review" only (.harness/docs/CI-BUDGET.md §2).
+# Linux, a few minutes per run: pre-commit hooks (safety net for --no-verify and web edits), the full-history secret
+# scan, swift-format and the tests of the WealthCore package. macOS (10x the minutes): the app build, on PRs that are
+# ready for review only, never on drafts (.harness/docs/CI-BUDGET.md §2).
 on:
   push:
-    branches: [main]
+    branches: [main, master]   # master until the operator renames the integration branch to main
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
@@ -52,6 +53,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: swift-format (docs/DECISIONS.md › app.format)
+        run: swift format lint --strict --recursive App WealthCore/Sources WealthCore/Tests WealthCore/Package.swift
       - name: swift test (WealthCore)
         working-directory: WealthCore
         run: swift test
+
+  app:
+    # Draft PRs: only with the `ci: full` label (set on a draft, ci-label.yml starts it at once). After the Linux jobs,
+    # so a red lint or test never starts a macOS runner (.harness/docs/CI-BUDGET.md §2).
+    needs: [pre-commit, wealthcore]
+    if: >-
+      github.event_name == 'pull_request' &&
+      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci: full'))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-build.yml  # zizmor: ignore[self-repository] (local reusable workflow, same commit)

@@ -64,7 +64,7 @@ public enum APIError: Error, Equatable, Sendable {
         case .timedOut:
             self = .timedOut
         case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
-             .serverCertificateNotYetValid:
+            .serverCertificateNotYetValid:
             self = .serverCertificateInvalid
         case .clientCertificateRejected, .clientCertificateRequired:
             self = .certificateRefused
@@ -73,8 +73,8 @@ public enum APIError: Error, Equatable, Sendable {
         case .cancelled:
             self = .cancelled
         case .badServerResponse, .httpTooManyRedirects, .redirectToNonExistentLocation,
-             .appTransportSecurityRequiresSecureConnection, .unsupportedURL, .badURL,
-             .cannotDecodeRawData, .cannotDecodeContentData, .cannotParseResponse:
+            .appTransportSecurityRequiresSecureConnection, .unsupportedURL, .badURL,
+            .cannotDecodeRawData, .cannotDecodeContentData, .cannotParseResponse:
             self = .protocolFailure
         default:
             self = .unreachable
@@ -89,8 +89,8 @@ public struct BackendURL: Equatable, Sendable {
 
     public init(_ text: String) throws(APIError) {
         guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
+            parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+            parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
         else { throw .invalidBaseURL }
         parts.scheme = "https"
         while parts.path.hasSuffix("/") { parts.path.removeLast() }

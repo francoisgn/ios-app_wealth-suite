@@ -51,5 +51,13 @@ repos:
         # Pinned Node LTS: nodeenv's "latest" picks a v27 alpha whose version string it cannot parse
         language_version: 26.13.1
 
-  # Swift: `swift test` in WealthCore/ runs in CI (job wealthcore) and locally where a toolchain exists; SwiftLint and
-  # swift-format come with the Xcode project (they need a Swift toolchain pre-commit cannot install).
+  # Swift: swift-format (`swift format lint --strict`) and `swift test` run in CI (job wealthcore) and locally where a
+  # toolchain exists; they need a Swift toolchain pre-commit cannot install. No SwiftLint (docs/DECISIONS.md).
+
+  - repo: local
+    hooks:
+      - id: no-team-in-project   # the team id lives in Config/Signing.local.xcconfig (git-ignored), not in the project
+        name: No DEVELOPMENT_TEAM in the Xcode project
+        language: pygrep
+        entry: DEVELOPMENT_TEAM
+        files: \.pbxproj$
