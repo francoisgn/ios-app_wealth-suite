@@ -56,6 +56,43 @@ Rules (operator, 2026-12-07):
 - Each ring is shaded like a polished pebble: lit top-left, darker bottom-right, a thin highlight on its upper-left
   edge.
 - The bark ring is the most transparent; the brass heart is fully opaque and the top of the stack.
+- **One shading, everywhere** (operator, 2026-12-07, issue #21): icon, in-app mark, README headers and social
+  previews all carry the same relief and the same reflection. Only the colours change with the background.
+
+### Shared pebble shading
+
+One definition: `Shading` in `docs/design/render-cerne.swift`, read by `drawMark`, which draws every PNG. `Rings` in
+`App/RootView.swift` mirrors the same numbers in SwiftUI. Lengths are in ring widths or design points, never in
+pixels, so the relief is the same at every size.
+
+| Part | Value |
+|---|---|
+| Light | linear gradient along the top-left → bottom-right diagonal of the ring's bounding square: ring colour + 35 % white at the start, plain ring colour at 45 %, ring colour + 22 % black at the end |
+| Reflection | white at 55 %, round caps, an 80° arc from just below 9 o'clock to just past noon (195° → 275°, clockwise from 3 o'clock), 0.22 ring width outside the ring's centre line, 0.2 ring width thick (1 px minimum), clipped to the ring |
+| Drop shadow | per unit of elevation: 0.6 pt right, 1.3 pt down; blur 1.5 pt + 2.2 pt per unit of elevation; colour and strength per background (below) |
+| Grouping | gradient, reflection and shadow are composed first, then the ring's opacity applies to the whole: the reflection fades with the ring (bright on the heart, faint on the bark) |
+
+| Background | Shadow |
+|---|---|
+| Forest green (icon light, app social preview) | `#06140D` at 80 % |
+| Dark (icon dark and tinted, header dark, in-app dark) | black at 80 to 85 % |
+| Paper (header light, backend social preview, in-app light) | ink `#17231B` at 35 % |
+
+Known, accepted differences between outputs:
+
+- **White rings** (icon light, app social preview): white + 35 % white is still white, and a white reflection
+  cannot show on a white ring. The rings get their relief from the darker bottom right and the shadow; the reflection
+  reads on the brass heart. On coloured rings (dark icon, headers, in-app) it reads on every ring.
+- **Tinted icon**: grey levels only. The heart is `#D2D2D2` (the luminance of the light icon's brass), not white, so
+  that the reflection is the brightest thing on the icon and survives the system tint.
+- **In-app brass** in light mode is `CerneBrass` `#9A7415` (contrast on paper, see Palette), darker than the header's
+  `#C9A13F`: same shading, darker heart.
+- **SwiftUI vs CoreGraphics** (`Rings` vs the script): the light is an overlay gradient of white and black on the
+  theme colour (the same pixels as mixing the colours, and it follows the asset catalog in light and dark); the
+  shadow is SwiftUI's `.shadow` filter with a radius of half the CoreGraphics blur, a close match but not the same
+  kernel. Geometry, gradient stops, reflection and opacities are the same numbers.
+- **Size**: nothing is scaled per output, so on a small rendering the reflection is thin: about 2 px on the 60 pt
+  home-screen icon at @3x, under 1 px on the 29 pt Settings icon, where it blends into the lit corner (no noise).
 
 Where it lives:
 
@@ -64,19 +101,19 @@ Where it lives:
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
 | README header, light / dark (2560 × 800) | `docs/design/header-light.png`, `header-dark.png`, rendered |
 | GitHub social previews (1280 × 640): app on forest green, backend inverted on sage paper | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
-| In-app mark | `Rings` in `App/RootView.swift` (theme colours, shadows, no pebble shading) |
+| In-app mark | `Rings` in `App/RootView.swift` (theme colours, the shared pebble shading in SwiftUI) |
 
 Rendered by `swift docs/design/render-cerne.swift` from the repository root (macOS, no dependency): change the
-geometry or colours there, rerun, commit the PNGs with it, and keep `Rings` in step. Icon colours: light = white
-rings and brass `#EBD38C` on forest green `#2F7A55` → `#123524`; dark = `#8FD3A8` rings and brass `#E3BC5A` on
-`#1A2B20` → `#070C09`; tinted = grey levels on near-black (the system tints by luminance). Header: paper
-background, accent rings, brass `#C9A13F` (light) or `#E3BC5A` (dark), title in New York, tagline "What grows
-slowly lasts long.".
+geometry, shading or colours there, rerun, commit the PNGs with it, keep `Rings` in step and retake the screenshots
+below. Icon colours: light = white rings and brass `#EBD38C` on forest green `#2F7A55` → `#123524`; dark = `#8FD3A8`
+rings and brass `#E3BC5A` on `#1A2B20` → `#070C09`; tinted = grey levels on near-black, rings `#D9D9D9`, heart
+`#D2D2D2` (the system tints by luminance). Header: paper background, accent rings, brass `#C9A13F` (light) or
+`#E3BC5A` (dark), title in New York, tagline "What grows slowly lasts long.".
 
-## Verified rendering (2026-12-07, iPhone 17 simulator, iOS 27.2)
+## Verified rendering (2026-12-07, iPhone 17 Pro simulator, iOS 27.2)
 
-Light and dark both checked: the four-ring mark, title "Wealth Manager SH", "No client certificate yet."; home screen shows
-the icon with "Wealth SH" in full.
+Light and dark both checked: the four-ring mark with its pebble shading and reflection, title "Wealth Manager SH",
+"No client certificate yet."; home screen shows the icon with "Wealth SH" in full.
 
 | Light | Dark |
 |---|---|
