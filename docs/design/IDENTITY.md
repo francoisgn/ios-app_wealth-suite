@@ -63,6 +63,7 @@ Where it lives:
 |---|---|
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
 | README header, light / dark (2560 × 800) | `docs/design/header-light.png`, `header-dark.png`, rendered |
+| GitHub social previews (1280 × 640), app and backend | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
 | In-app mark | `Rings` in `App/RootView.swift` (theme colours, shadows, no pebble shading) |
 
 Rendered by `swift docs/design/render-cerne.swift` from the repository root (macOS, no dependency): change the

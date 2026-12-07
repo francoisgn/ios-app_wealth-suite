@@ -1,6 +1,4 @@
-#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted) and the README header (light, dark).
-// Usage, from the repository root:  swift docs/design/render-cerne.swift
-// macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
+#!/usr/bin/env swift  // Renders the Cerne mark: the three app icons (light, dark, tinted) and the README header (light, dark).  // Usage, from the repository root:  swift docs/design/render-cerne.swift  // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -225,6 +223,54 @@ for header in headers {
             string: "What grows slowly lasts long.",
             attributes: [.font: serif(54, .regular), .foregroundColor: header.secondary])
         tagline.draw(at: CGPoint(x: 200, y: 470))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+// MARK: - GitHub social previews (1280 × 640, Settings › Social preview)
+
+struct SocialPreview {
+    let file: String
+    let kicker: String
+    let subtitle: String
+    let repository: String
+}
+
+let previews = [
+    SocialPreview(
+        file: "social-preview-app.png", kicker: "IPHONE APP", subtitle: "SwiftUI · mTLS client certificate · iOS 18",
+        repository: "francoisgn/ios-app_wealth-suite"),
+    SocialPreview(
+        file: "social-preview-backend.png", kicker: "BACKEND",
+        subtitle: "Powens webhooks · mTLS API · self-hosted",
+        repository: "francoisgn/ios-app_wealth-suite_backend"),
+]
+
+let iconPalette = iconVariants[0].palette
+
+for preview in previews {
+    render(width: 1280, height: 640, to: design.appendingPathComponent(preview.file)) { ctx in
+        verticalGradient(ctx, hex(0x2F7A55), hex(0x123524), height: 640)
+        let unit = 5.0
+        drawMark(ctx, origin: CGPoint(x: 1010 - 62 * unit, y: 320 - 63 * unit), unit: unit, palette: iconPalette)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        func draw(_ text: String, _ font: NSFont, _ color: NSColor, _ point: CGPoint, kern: Double = 0) {
+            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .kern: kern])
+                .draw(at: point)
+        }
+        draw(
+            preview.kicker, NSFont.systemFont(ofSize: 24, weight: .semibold), hex(0xEBD38C), CGPoint(x: 84, y: 176),
+            kern: 3)
+        draw("Wealth Manager SH", serif(72, .semibold), .white, CGPoint(x: 80, y: 210), kern: -1)
+        draw(
+            preview.subtitle, NSFont.systemFont(ofSize: 27, weight: .regular), hex(0xFFFFFF, 0.82),
+            CGPoint(x: 84, y: 316))
+        draw("What grows slowly lasts long.", serif(30, .regular), hex(0xFFFFFF, 0.62), CGPoint(x: 84, y: 366))
+        draw(
+            preview.repository, NSFont.monospacedSystemFont(ofSize: 20, weight: .regular), hex(0xFFFFFF, 0.55),
+            CGPoint(x: 84, y: 540))
         NSGraphicsContext.restoreGraphicsState()
     }
 }
