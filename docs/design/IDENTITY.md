@@ -58,20 +58,40 @@ Rules (operator, 2026-12-07):
   edge.
 - The bark ring is the most transparent; the brass heart is fully opaque and the top of the stack.
 - **One shading, everywhere** (operator, 2026-12-07, issue #21): icon, in-app mark, README headers and social
-  previews all carry the same relief and the same reflection. Only the colours change with the background.
+  previews all carry the same relief and the same reflection. Only the colours change with the background, and
+  the strength of the reflection with the appearance (dark, below).
 
 ### Shared pebble shading
 
 One definition: `Shading` in `docs/design/render-cerne.swift`, read by `drawMark`, which draws every PNG. `Rings` in
 `App/RootView.swift` holds a private mirror of that enum, with the same names and values: change both together.
-Lengths are in ring widths or design points, never in pixels, so the relief is the same at every size.
+Lengths are in ring widths or design points, never in pixels, so the relief is the same at every size. The
+definition carries two sets of reflection strengths, standard and dark; `Palette.dark` picks one in the script, the
+colour scheme does in SwiftUI.
 
 | Part | Value |
 |---|---|
 | Light | linear gradient along the top-left → bottom-right diagonal of the ring's bounding square: ring colour + 35 % white at the start, plain ring colour at 45 %, ring colour + 22 % black at the end |
-| Reflection | white at 55 %, round caps, an 80° arc from just above 9 o'clock to just past noon (195° → 275°, clockwise from 3 o'clock, y pointing down), 0.22 ring width outside the ring's centre line, 0.2 ring width thick, never thinner than 1 px of the PNG in the script and 1 pt (3 px at @3x) in SwiftUI, clipped to the ring |
+| Reflection | white at 55 % (`highlightAlpha`), round caps, an 80° arc from just above 9 o'clock to just past noon (195° → 275°, clockwise from 3 o'clock, y pointing down), 0.22 ring width outside the ring's centre line, 0.2 ring width thick, never thinner than 1 px of the PNG in the script and 1 pt (3 px at @3x) in SwiftUI, clipped to the ring |
 | Drop shadow | per unit of elevation: 0.6 pt right, 1.3 pt down; blur 1.5 pt + 2.2 pt per unit of elevation; colour and strength per background (below) |
 | Grouping | gradient, reflection and shadow are composed first, then the ring's opacity applies to the whole: the reflection fades with the ring (bright on the heart, faint on the bark) |
+| Reflection in dark | same arc, same thickness, but drawn **over** the finished ring (outside its opacity, clipped to it), white at `highlightAlphaDark` 95 % × min(1, `highlightGainDark` 1.15 × the ring's opacity): 17 % on the bark, 44 % on ring 2, 82 % on ring 3, 95 % on the heart |
+
+Why dark differs (operator, 2026-12-07, `app.mark-dark-reflection`): in dark the rings are mint `#8FD3A8`, a light
+colour, on near-black. White at 55 % inside the ring's opacity is then close to the ring itself, and on the two
+outer rings it nearly vanishes. Rule, measurable: **for each ring, the luminance contrast between the reflection and
+the ring body next to it (WCAG contrast ratio, sampled along the arc) is in each dark output at least that of the
+matching light output**. Measured on PR #22: dark 1.73 to 2.66 on the three rings and 1.60 on the heart, against
+1.13 to 2.09 and 1.54 in light. It stays a thin specular arc: no blur, no extra width, nothing outside the ring.
+
+Which set each output takes:
+
+| Output | Reflection | Why |
+|---|---|---|
+| Icon dark, header dark, in-app dark | dark | mint rings on near-black |
+| Icon light, app social preview | standard | forest green background, white rings: not the dark appearance |
+| Header light, backend social preview, in-app light | standard | paper |
+| Icon tinted | standard | grey levels for the system tint, validated on a device as it is; its heart was already darkened so that the reflection shows |
 
 | Background | Shadow |
 |---|---|
@@ -115,8 +135,8 @@ title leaves room for about 12 % more only.
 
 ## Verified rendering (2026-12-07, iPhone 17 Pro simulator, iOS 27.2)
 
-Light and dark both checked: the four-ring mark with its pebble shading and reflection, title "Wealth Manager SH",
-"No client certificate yet."; home screen shows the icon with "Wealth SH" in full.
+Light and dark both checked: the four-ring mark with its pebble shading and reflection (the stronger one in dark),
+title "Wealth Manager SH", "No client certificate yet."; home screen shows the icon with "Wealth SH" in full.
 
 | Light | Dark |
 |---|---|
