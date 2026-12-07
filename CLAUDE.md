@@ -22,11 +22,11 @@ mTLS with a client certificate it imports itself (`.p12`), and opens the Powens 
 never holds a bank credential, the Powens `client_secret` or the Powens user token. Details: README.md.
 
 ## Build and tests
-- Planned layout (bootstrap issue): `WealthCore/` Swift package (models, API client, decoding, mTLS identity
-  handling), tested with `swift test`; `App/` SwiftUI target, built with Xcode on the Mac.
+- `WealthCore/` Swift package (backend contract today; API client and mTLS identity next), tested with
+  `cd WealthCore && swift test`; `App/` SwiftUI target (to come), built with Xcode on the Mac.
 - Cloud session (Linux, no Xcode): only the package logic is checkable, and only where a Swift toolchain exists.
   Never say "compiles" without having seen it: the Mac build or the macOS CI decides (`.harness/docs/MAC-HANDOFF.md`).
-- `pre-commit run --all-files` = the Linux CI (ShellCheck, actionlint, zizmor, gitleaks, markdownlint).
+- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift test` in WealthCore.
 
 ## Project conventions
 - **API contract**: the backend README is the source of truth for `/api/*`. A field the app needs and the backend
@@ -42,7 +42,7 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 
 ## Branches and CI
 Model B: single integration branch `main` (protected, PR only, the operator merges). CI: `.github/workflows/ci.yml`
-(pre-commit + gitleaks full history); a macOS build job is added with the Xcode project, triggered on "Ready for
+(pre-commit, gitleaks full history, `wealthcore` = `swift test` in the Swift image); a macOS build job is added with the Xcode project, triggered on "Ready for
 review" only (CI-BUDGET.md §2).
 
 ## Project-specific labels

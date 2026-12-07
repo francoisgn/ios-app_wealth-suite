@@ -25,7 +25,7 @@ public struct Connection: Decodable, Equatable, Sendable, Identifiable {
     public let connector: String?
     /// Powens connection `state` and `error`, passed through by the backend. Both are null for a connection that
     /// synced normally; any value (e.g. `SCARequired`) means the user has to act in the Powens webview.
-    /// To confirm against docs.powens.com (Connections › state) on the first real data: tracked in an issue.
+    /// To confirm against docs.powens.com (Connections › state) on the first real data (issue #3).
     public let state: String?
     public let error: String?
     public let lastUpdate: String?
