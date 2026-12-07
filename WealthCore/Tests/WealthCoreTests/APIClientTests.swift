@@ -43,6 +43,18 @@ struct BackendURLTests {
     }
 }
 
+@Suite("Day date")
+struct DayDateTests {
+    // 2026-12-06 23:30 UTC = 2026-12-07 00:30 in Paris.
+    private let instant = Date(timeIntervalSince1970: 1_796_599_800)
+
+    @Test("Gregorian day in the given time zone")
+    func gregorian() throws {
+        #expect(DayDate(instant, timeZone: try #require(TimeZone(identifier: "UTC"))).text == "2026-12-06")
+        #expect(DayDate(instant, timeZone: try #require(TimeZone(identifier: "Europe/Paris"))).text == "2026-12-07")
+    }
+}
+
 @Suite("API client: requests")
 struct RequestTests {
     @Test("each route builds its method and path")
@@ -182,6 +194,7 @@ struct ErrorTests {
         #expect(APIError.server(route: "/api/sync", status: 502).isRetryable)
         #expect(!APIError.certificateRefused.isRetryable && !APIError.serverCertificateInvalid.isRetryable)
         #expect(!APIError.server(route: "/api/sync", status: 400).isRetryable)
+        #expect(!APIError.cancelled.isRetryable && !APIError.protocolFailure.isRetryable)
     }
 }
 
@@ -201,7 +214,11 @@ struct URLErrorMappingTests {
         (.clientCertificateRejected, .certificateRefused),
         (.clientCertificateRequired, .certificateRefused),
         (.secureConnectionFailed, .secureConnectionFailed),
-        (.badServerResponse, .unreachable),
+        (.badServerResponse, .protocolFailure),
+        (.httpTooManyRedirects, .protocolFailure),
+        (.appTransportSecurityRequiresSecureConnection, .protocolFailure),
+        (.cancelled, .cancelled),
+        (.unknown, .unreachable),
     ])
     func mapping(_ code: URLError.Code, _ expected: APIError) {
         #expect(APIError(URLError(code)) == expected)

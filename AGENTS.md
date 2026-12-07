@@ -12,7 +12,7 @@ Powens and keeps every secret; the phone holds a client certificate and shows th
 
 | Where | What | Read it when |
 |---|---|---|
-| `WealthCore/Sources/WealthCore/` | backend contract (Codable models), later API client and mTLS identity | touching data or networking |
+| `WealthCore/Sources/WealthCore/` | backend contract (Codable models), client certificate, API client (`APIClient`, `APIError`, iOS `URLSessionTransport`) | touching data or networking |
 | `WealthCore/Tests/WealthCoreTests/` | Swift Testing, fixtures = real backend shapes with synthetic values | always |
 | `App/` (to come) | SwiftUI screens, Keychain, app lifecycle | touching UI |
 | backend `README.md` › Endpoints | the API contract | before any API change |

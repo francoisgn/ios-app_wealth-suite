@@ -37,6 +37,11 @@ public enum APIError: Error, Equatable, Sendable {
     case serverCertificateInvalid
     /// The TLS handshake failed for another reason.
     case secureConnectionFailed
+    /// The caller cancelled (screen left, refresh replaced): show nothing, do not retry.
+    case cancelled
+    /// The exchange broke the HTTP rules (bad response, redirect loop, ATS refusal): a setup problem, not a
+    /// network one, so not retried.
+    case protocolFailure
     /// Any non-2xx status but 403, with the route (path only) it came from.
     case server(route: String, status: Int)
     /// A 2xx whose body is not the expected JSON.
@@ -65,6 +70,12 @@ public enum APIError: Error, Equatable, Sendable {
             self = .certificateRefused
         case .secureConnectionFailed:
             self = .secureConnectionFailed
+        case .cancelled:
+            self = .cancelled
+        case .badServerResponse, .httpTooManyRedirects, .redirectToNonExistentLocation,
+             .appTransportSecurityRequiresSecureConnection, .unsupportedURL, .badURL,
+             .cannotDecodeRawData, .cannotDecodeContentData, .cannotParseResponse:
+            self = .protocolFailure
         default:
             self = .unreachable
         }
@@ -98,7 +109,11 @@ public struct DayDate: Equatable, Sendable {
         self.day = day
     }
 
-    public init(_ date: Date, calendar: Calendar = .current) {
+    /// The day of `date` in `timeZone`, always in the Gregorian calendar the backend stores (`YYYY-MM-DD`),
+    /// whatever calendar the device uses (Buddhist, Japanese… would send another year).
+    public init(_ date: Date, timeZone: TimeZone = .current) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         self.init(year: c.year ?? 1970, month: c.month ?? 1, day: c.day ?? 1)
     }
@@ -137,7 +152,7 @@ public struct APIClient: Sendable {
 
     /// - Parameter limit: clamped to the backend's 1...1000; nil lets the backend apply its default (200).
     public func transactions(since: DayDate? = nil, account: Int? = nil, limit: Int? = nil)
-        async throws(APIError) -> [Transaction]
+        async throws(APIError) -> [BankTransaction]
     {
         var query: [URLQueryItem] = []
         if let since { query.append(URLQueryItem(name: "since", value: since.text)) }
@@ -205,7 +220,7 @@ public struct APIClient: Sendable {
 }
 
 private struct AccountList: Decodable { let accounts: [Account] }
-private struct TransactionList: Decodable { let transactions: [Transaction] }
+private struct TransactionList: Decodable { let transactions: [BankTransaction] }
 private struct InvestmentList: Decodable { let investments: [Investment] }
 private struct WebviewReply: Decodable { let url: String }
 private struct SyncReply: Decodable { let syncing: [Int] }

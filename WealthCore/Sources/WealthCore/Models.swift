@@ -38,7 +38,8 @@ public struct Account: Decodable, Equatable, Sendable, Identifiable {
 }
 
 /// `GET /api/transactions` row. `date` is the backend's `YYYY-MM-DD`; `value` is signed (debit < 0).
-public struct Transaction: Decodable, Equatable, Sendable, Identifiable {
+/// Named `BankTransaction`, not `Transaction`, to avoid a clash with `SwiftUI.Transaction` in the app.
+public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
     public let id: Int
     public let idAccount: Int?
     public let date: String?
