@@ -32,6 +32,9 @@ struct Palette {
     let brass: NSColor
     let shadow: NSColor
     let shadowAlpha: Double
+    /// Dark appearance (mint rings on near-black): takes the dark reflection of `Shading`. Not the tinted icon, which
+    /// is grey levels and keeps the standard one.
+    var dark = false
 }
 
 func hex(_ value: UInt32, _ alpha: Double = 1) -> NSColor {
@@ -63,6 +66,12 @@ enum Shading {
     static let midStop = 0.45
     /// The reflection: a white round-capped arc on the upper-left edge, inside the ring's own opacity.
     static let highlightAlpha = 0.55
+    /// The reflection in dark appearance (docs/DECISIONS.md › app.mark-dark-reflection): the rings are light there, so
+    /// white at `highlightAlpha` inside a ring's opacity hardly shows. It is drawn over the finished ring instead,
+    /// white at `highlightAlphaDark` × min(1, `highlightGainDark` × the ring's opacity): it still fades with the
+    /// ring, a little less than the ring does. Same arc, same thickness.
+    static let highlightAlphaDark = 0.95
+    static let highlightGainDark = 1.15
     /// Its distance outwards from the ring's centre line, and its thickness, in ring widths.
     static let highlightOffset = 0.22
     static let highlightWidth = 0.2
@@ -115,7 +124,7 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
         ctx.drawLinearGradient(
             gradient, start: CGPoint(x: c.x - outer, y: c.y - outer), end: CGPoint(x: c.x + outer, y: c.y + outer),
             options: [])
-        // Highlight along the upper-left edge of the ring.
+        // Highlight along the upper-left edge of the ring: inside the ring's opacity, or over the ring in dark.
         let highlight = CGMutablePath()
         let hr = (ring.r + ring.width * Shading.highlightOffset) * unit
         let steps = 48
@@ -124,13 +133,23 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
             let p = CGPoint(x: c.x + hr * cos(angle), y: c.y + hr * sin(angle))
             if step == 0 { highlight.move(to: p) } else { highlight.addLine(to: p) }
         }
-        ctx.addPath(highlight)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(Shading.highlightAlpha).cgColor)
-        ctx.setLineWidth(max(1, ring.width * Shading.highlightWidth * unit))
-        ctx.setLineCap(.round)
-        ctx.strokePath()
+        func reflect(_ alpha: Double) {
+            ctx.addPath(highlight)
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(alpha).cgColor)
+            ctx.setLineWidth(max(1, ring.width * Shading.highlightWidth * unit))
+            ctx.setLineCap(.round)
+            ctx.strokePath()
+        }
+        if !palette.dark { reflect(Shading.highlightAlpha) }
         ctx.endTransparencyLayer()
         ctx.restoreGState()
+        if palette.dark {
+            ctx.saveGState()
+            ctx.addPath(shape)
+            ctx.clip(using: .evenOdd)
+            reflect(Shading.highlightAlphaDark * min(1, Shading.highlightGainDark * ring.opacity))
+            ctx.restoreGState()
+        }
     }
 
     for ring in rings { pebble(ring, color: palette.ring) }
@@ -183,7 +202,8 @@ let iconVariants = [
         palette: Palette(ring: .white, brass: hex(0xEBD38C), shadow: hex(0x06140D), shadowAlpha: 0.8)),
     Icon(
         file: "AppIcon-Dark.png", top: hex(0x1A2B20), bottom: hex(0x070C09),
-        palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.85)),
+        palette: Palette(
+            ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.85, dark: true)),
     // Tinted: grey levels on black, the system applies the tint by luminance. The heart is the luminance of the light
     // icon's brass (#EBD38C, luma 0xD2), not pure white: a white highlight cannot show on a white heart.
     Icon(
@@ -217,7 +237,7 @@ let headers = [
     Header(
         file: "header-dark.png", background: hex(0x0F1712), text: hex(0xEEF2E9), secondary: hex(0xA4B1A5),
         accent: hex(0x8FD3A8),
-        palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.8)),
+        palette: Palette(ring: hex(0x8FD3A8), brass: hex(0xE3BC5A), shadow: .black, shadowAlpha: 0.8, dark: true)),
 ]
 
 func serif(_ size: Double, _ weight: NSFont.Weight) -> NSFont {

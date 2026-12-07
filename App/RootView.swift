@@ -54,6 +54,12 @@ private struct Rings: View {
         static let midStop = 0.45
         /// The reflection: a white round-capped arc on the upper-left edge, inside the ring's own opacity.
         static let highlightAlpha = 0.55
+        /// The reflection in dark appearance (docs/DECISIONS.md › app.mark-dark-reflection): the rings are light
+        /// there, so white at `highlightAlpha` inside a ring's opacity hardly shows. It is drawn over the finished
+        /// ring instead, white at `highlightAlphaDark` × min(1, `highlightGainDark` × the ring's opacity): it still
+        /// fades with the ring, a little less than the ring does. Same arc, same thickness.
+        static let highlightAlphaDark = 0.95
+        static let highlightGainDark = 1.15
         /// Its distance outwards from the ring's centre line, and its thickness, in ring widths.
         static let highlightOffset = 0.22
         static let highlightWidth = 0.2
@@ -84,9 +90,8 @@ private struct Rings: View {
     ])
 
     var body: some View {
-        let shadowColor =
-            colorScheme == .dark
-            ? Color.black.opacity(Self.darkShadowAlpha) : Theme.text.opacity(Self.paperShadowAlpha)
+        let dark = colorScheme == .dark
+        let shadowColor = dark ? Color.black.opacity(Self.darkShadowAlpha) : Theme.text.opacity(Self.paperShadowAlpha)
         Canvas { context, size in
             // The mark spans grid 17…109 on both axes.
             let unit = min(size.width, size.height) / 92
@@ -107,7 +112,8 @@ private struct Rings: View {
                 _ opacity: Double, _ elevation: Double
             ) {
                 let box = circle(x, y, r + width / 2).boundingRect
-                // The reflection: an arc from just above 9 o'clock to just past noon, towards the outer edge.
+                // The reflection: an arc from just above 9 o'clock to just past noon, towards the outer edge;
+                // inside the ring's opacity, or over the finished ring in dark.
                 var highlight = Path()
                 let radius = (r + width * Shading.highlightOffset) * unit
                 let steps = 48
@@ -117,6 +123,7 @@ private struct Rings: View {
                     let point = CGPoint(x: box.midX + radius * cos(angle), y: box.midY + radius * sin(angle))
                     if step == 0 { highlight.move(to: point) } else { highlight.addLine(to: point) }
                 }
+                let stroke = StrokeStyle(lineWidth: max(1, width * Shading.highlightWidth * unit), lineCap: .round)
                 var raised = context
                 raised.opacity = opacity
                 // SwiftUI's shadow radius is half the CoreGraphics blur of the script.
@@ -133,9 +140,15 @@ private struct Rings: View {
                         Path(box),
                         with: .linearGradient(
                             Self.pebbleLight, startPoint: box.origin, endPoint: CGPoint(x: box.maxX, y: box.maxY)))
-                    layer.stroke(
-                        highlight, with: .color(.white.opacity(Shading.highlightAlpha)),
-                        style: StrokeStyle(lineWidth: max(1, width * Shading.highlightWidth * unit), lineCap: .round))
+                    if !dark {
+                        layer.stroke(highlight, with: .color(.white.opacity(Shading.highlightAlpha)), style: stroke)
+                    }
+                }
+                if dark {
+                    var over = context
+                    over.clip(to: shape, style: FillStyle(eoFill: true))
+                    let alpha = Shading.highlightAlphaDark * min(1, Shading.highlightGainDark * opacity)
+                    over.stroke(highlight, with: .color(.white.opacity(alpha)), style: stroke)
                 }
             }
             for (x, y, r, width, opacity, elevation) in Self.rings {
