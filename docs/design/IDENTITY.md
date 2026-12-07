@@ -118,3 +118,8 @@ Light and dark both checked: the four-ring mark with its pebble shading and refl
 | Light | Dark |
 |---|---|
 | ![Root screen, light](root-light.png) | ![Root screen, dark](root-dark.png) |
+
+Every output side by side, cropped to the same part of the design grid and scaled to the same size, then the whole
+icon at 180, 120 and 58 px (issue #21):
+
+![Contact sheet of the Cerne mark on every output](contact-sheet.jpg)
