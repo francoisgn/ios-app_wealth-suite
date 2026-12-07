@@ -229,30 +229,47 @@ for header in headers {
 
 // MARK: - GitHub social previews (1280 × 640, Settings › Social preview)
 
+/// Colours of a social preview. The app keeps the icon's forest green; the backend inverts it on sage paper so the
+/// two repositories are told apart at a glance.
+struct PreviewStyle {
+    let top: NSColor
+    let bottom: NSColor
+    let kicker: NSColor
+    let title: NSColor
+    let body: NSColor
+    let palette: Palette
+}
+
+let forest = PreviewStyle(
+    top: hex(0x2F7A55), bottom: hex(0x123524), kicker: hex(0xEBD38C), title: .white, body: .white,
+    palette: iconVariants[0].palette)
+let paper = PreviewStyle(
+    top: hex(0xF6F7F1), bottom: hex(0xE6EADF), kicker: hex(0x9A7415), title: hex(0x17231B), body: hex(0x17231B),
+    palette: Palette(ring: hex(0x1E5B3F), brass: hex(0xC9A13F), shadow: hex(0x17231B), shadowAlpha: 0.35))
+
 struct SocialPreview {
     let file: String
     let kicker: String
     let subtitle: String
     let repository: String
+    let style: PreviewStyle
 }
 
 let previews = [
     SocialPreview(
-        file: "social-preview-app.png", kicker: "IPHONE APP", subtitle: "SwiftUI · mTLS client certificate · iOS 18",
-        repository: "francoisgn/ios-app_wealth-suite"),
+        file: "social-preview-app.png", kicker: "IPHONE APP", subtitle: "iOS 27 · iPhone Duo optimized · SwiftUI",
+        repository: "francoisgn/ios-app_wealth-suite", style: forest),
     SocialPreview(
-        file: "social-preview-backend.png", kicker: "BACKEND",
-        subtitle: "Powens webhooks · mTLS API · self-hosted",
-        repository: "francoisgn/ios-app_wealth-suite_backend"),
+        file: "social-preview-backend.png", kicker: "BACKEND", subtitle: "Powens webhooks · mTLS API · self-hosted",
+        repository: "francoisgn/ios-app_wealth-suite_backend", style: paper),
 ]
 
-let iconPalette = iconVariants[0].palette
-
 for preview in previews {
+    let style = preview.style
     render(width: 1280, height: 640, to: design.appendingPathComponent(preview.file)) { ctx in
-        verticalGradient(ctx, hex(0x2F7A55), hex(0x123524), height: 640)
+        verticalGradient(ctx, style.top, style.bottom, height: 640)
         let unit = 5.0
-        drawMark(ctx, origin: CGPoint(x: 1010 - 62 * unit, y: 320 - 63 * unit), unit: unit, palette: iconPalette)
+        drawMark(ctx, origin: CGPoint(x: 1010 - 62 * unit, y: 320 - 63 * unit), unit: unit, palette: style.palette)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -261,16 +278,18 @@ for preview in previews {
                 .draw(at: point)
         }
         draw(
-            preview.kicker, NSFont.systemFont(ofSize: 24, weight: .semibold), hex(0xEBD38C), CGPoint(x: 84, y: 176),
+            preview.kicker, NSFont.systemFont(ofSize: 24, weight: .semibold), style.kicker, CGPoint(x: 84, y: 176),
             kern: 3)
-        draw("Wealth Manager SH", serif(72, .semibold), .white, CGPoint(x: 80, y: 210), kern: -1)
+        draw("Wealth Manager SH", serif(72, .semibold), style.title, CGPoint(x: 80, y: 210), kern: -1)
         draw(
-            preview.subtitle, NSFont.systemFont(ofSize: 27, weight: .regular), hex(0xFFFFFF, 0.82),
+            preview.subtitle, NSFont.systemFont(ofSize: 27, weight: .regular), style.body.withAlphaComponent(0.82),
             CGPoint(x: 84, y: 316))
-        draw("What grows slowly lasts long.", serif(30, .regular), hex(0xFFFFFF, 0.62), CGPoint(x: 84, y: 366))
         draw(
-            preview.repository, NSFont.monospacedSystemFont(ofSize: 20, weight: .regular), hex(0xFFFFFF, 0.55),
-            CGPoint(x: 84, y: 540))
+            "What grows slowly lasts long.", serif(30, .regular), style.body.withAlphaComponent(0.62),
+            CGPoint(x: 84, y: 366))
+        draw(
+            preview.repository, NSFont.monospacedSystemFont(ofSize: 20, weight: .regular),
+            style.body.withAlphaComponent(0.55), CGPoint(x: 84, y: 540))
         NSGraphicsContext.restoreGraphicsState()
     }
 }
