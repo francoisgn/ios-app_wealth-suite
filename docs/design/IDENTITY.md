@@ -62,13 +62,13 @@ Rules (operator, 2026-12-07):
 ### Shared pebble shading
 
 One definition: `Shading` in `docs/design/render-cerne.swift`, read by `drawMark`, which draws every PNG. `Rings` in
-`App/RootView.swift` mirrors the same numbers in SwiftUI. Lengths are in ring widths or design points, never in
-pixels, so the relief is the same at every size.
+`App/RootView.swift` holds a private mirror of that enum, with the same names and values: change both together.
+Lengths are in ring widths or design points, never in pixels, so the relief is the same at every size.
 
 | Part | Value |
 |---|---|
 | Light | linear gradient along the top-left → bottom-right diagonal of the ring's bounding square: ring colour + 35 % white at the start, plain ring colour at 45 %, ring colour + 22 % black at the end |
-| Reflection | white at 55 %, round caps, an 80° arc from just below 9 o'clock to just past noon (195° → 275°, clockwise from 3 o'clock), 0.22 ring width outside the ring's centre line, 0.2 ring width thick (1 px minimum), clipped to the ring |
+| Reflection | white at 55 %, round caps, an 80° arc from just above 9 o'clock to just past noon (195° → 275°, clockwise from 3 o'clock, y pointing down), 0.22 ring width outside the ring's centre line, 0.2 ring width thick, never thinner than 1 px of the PNG in the script and 1 pt (3 px at @3x) in SwiftUI, clipped to the ring |
 | Drop shadow | per unit of elevation: 0.6 pt right, 1.3 pt down; blur 1.5 pt + 2.2 pt per unit of elevation; colour and strength per background (below) |
 | Grouping | gradient, reflection and shadow are composed first, then the ring's opacity applies to the whole: the reflection fades with the ring (bright on the heart, faint on the bark) |
 
@@ -118,8 +118,3 @@ Light and dark both checked: the four-ring mark with its pebble shading and refl
 | Light | Dark |
 |---|---|
 | ![Root screen, light](root-light.png) | ![Root screen, dark](root-dark.png) |
-
-Every output side by side, cropped to the same part of the design grid and scaled to the same size, then the whole
-icon at 180, 120 and 58 px (issue #21):
-
-![Contact sheet of the Cerne mark on every output](contact-sheet.jpg)

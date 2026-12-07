@@ -50,7 +50,8 @@ func mix(_ a: NSColor, _ b: NSColor, _ t: Double) -> NSColor {
 }
 
 /// The one shading definition of the mark: every output of this script goes through `drawMark`, which reads only
-/// these numbers, and `Rings` in `App/RootView.swift` mirrors them (docs/design/IDENTITY.md › Icon and mark).
+/// these numbers, and `Rings` in `App/RootView.swift` has a mirror of this enum, with the same names
+/// (docs/design/IDENTITY.md › Icon and mark): change both together.
 /// A ring is a polished pebble lit from the top left. Lengths are in ring widths or design points, never in pixels,
 /// so the relief is the same at every size.
 enum Shading {
@@ -65,7 +66,7 @@ enum Shading {
     /// Its distance outwards from the ring's centre line, and its thickness, in ring widths.
     static let highlightOffset = 0.22
     static let highlightWidth = 0.2
-    /// Its start and sweep, in degrees, clockwise from 3 o'clock (195° is just below 9 o'clock, 275° just past noon).
+    /// Its start and sweep, in degrees, clockwise from 3 o'clock (y points down: 195° is just above 9 o'clock, 275° just past noon).
     static let highlightStart = 195.0
     static let highlightSweep = 80.0
     /// Drop shadow per unit of elevation, in design points: offset right and down, and blur (base + per elevation).
