@@ -33,7 +33,7 @@ screens come next.
 | Path | Role |
 |---|---|
 | `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS) |
-| `App/` | SwiftUI app target "Wealth Manager SH" (`WealthManager.xcodeproj`, iOS 18, Cerne identity), built on the Mac |
+| `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 18, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
 
