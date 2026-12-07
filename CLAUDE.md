@@ -26,6 +26,9 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
   `cd WealthCore && swift test`; `App/` SwiftUI target (to come), built with Xcode on the Mac.
 - Cloud session (Linux, no Xcode): only the package logic is checkable, and only where a Swift toolchain exists.
   Never say "compiles" without having seen it: the Mac build or the macOS CI decides (`.harness/docs/MAC-HANDOFF.md`).
+- iOS-only code (`#if os(iOS)`, e.g. `KeychainIdentity.swift`) is compiled by neither `swift test` on Linux nor on
+  macOS. On the Mac: `cd WealthCore && xcodebuild build -scheme WealthCore -destination 'generic/platform=iOS Simulator'
+  CODE_SIGNING_ALLOWED=NO`.
 - Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift test` in WealthCore.
 
 ## Project conventions

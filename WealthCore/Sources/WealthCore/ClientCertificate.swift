@@ -6,20 +6,19 @@ public enum CertificateImportError: Error, Equatable, Sendable {
     case notPKCS12
     case noIdentity
     case unreadableCertificate
-    case expired
+    /// Refused: the backend would reject it anyway. Carries the date so the app can say when it expired.
+    case expired(notAfter: Date)
     case storeFailed
 }
 
 /// The identity (certificate + private key) taken from a `.p12`. `reference` is the platform object
-/// (`SecIdentity` on Apple platforms), opaque to the rest of WealthCore.
+/// (`SecIdentity` on Apple platforms, immutable and thread-safe), opaque to the rest of WealthCore.
 public struct ImportedIdentity: @unchecked Sendable {
     public let info: CertificateInfo
-    public let handle: Data
     public let reference: AnyObject?
 
-    public init(info: CertificateInfo, handle: Data = Data(), reference: AnyObject? = nil) {
+    public init(info: CertificateInfo, reference: AnyObject? = nil) {
         self.info = info
-        self.handle = handle
         self.reference = reference
     }
 }
@@ -52,13 +51,21 @@ public struct ClientCertificateManager: Sendable {
         self.now = now
     }
 
-    /// Nothing is stored unless the file opens, holds an identity and is not expired. A previous identity is replaced.
+    /// Nothing changes unless the file opens, holds an identity and is not expired. The previous identity is
+    /// replaced; if the new one cannot be saved, the previous one is put back and the error is reported.
+    /// The store is cleared even when the previous identity cannot be read (orphan item, unparsable certificate).
     public func importCertificate(_ pkcs12: Data, password: String) throws(CertificateImportError) -> CertificateImportResult {
         let identity = try importer.importIdentity(pkcs12: pkcs12, password: password)
         let status = identity.info.status(at: now())
-        if status == .expired { throw .expired }
-        if store.load() != nil { try store.delete() }
-        try store.save(identity)
+        if status == .expired { throw .expired(notAfter: identity.info.notAfter) }
+        let previous = store.load()
+        try store.delete()
+        do {
+            try store.save(identity)
+        } catch {
+            if let previous { try? store.save(previous) }
+            throw error
+        }
         return CertificateImportResult(info: identity.info, status: status)
     }
 

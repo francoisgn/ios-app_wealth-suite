@@ -28,34 +28,50 @@ public struct CertificateInfo: Equatable, Sendable {
         _ = try validity.readTime()                              // notBefore
         let notAfter = try validity.readTime()
         let subject = try tbs.read(tag: 0x30)
-        self.init(commonName: try Self.commonName(in: subject.children), notAfter: notAfter)
+        try Self.checkName(subject.children)
+        self.init(commonName: Self.subjectCommonName(in: subject.children), notAfter: notAfter)
     }
 
-    /// Name ::= SEQUENCE OF RelativeDistinguishedName (SET OF AttributeTypeAndValue); last CN wins, as displayed.
-    private static func commonName(in name: DERReader) throws(ParseError) -> String? {
+    /// The subject must be a well-formed Name even though only its CN is read.
+    private static func checkName(_ name: DERReader) throws(ParseError) {
         var name = name
-        var found: String?
         while !name.isAtEnd {
             var rdn = try name.read(tag: 0x31).children
             while !rdn.isAtEnd {
                 var atv = try rdn.read(tag: 0x30).children
-                let oid = try atv.read(tag: 0x06).value
-                let value = try atv.readAny()
-                if oid == [0x55, 0x04, 0x03] { found = try decodeString(tag: value.tag, bytes: value.value) }  // 2.5.4.3
+                _ = try atv.read(tag: 0x06)
+                _ = try atv.readAny()
+            }
+        }
+    }
+
+    /// Name ::= SEQUENCE OF RelativeDistinguishedName (SET OF AttributeTypeAndValue); the last CN wins, as most
+    /// tools display it. Display-only: a CN that cannot be decoded gives nil, it never rejects the certificate.
+    static func subjectCommonName(in name: DERReader) -> String? {
+        var name = name
+        var found: String?
+        while !name.isAtEnd {
+            guard var rdn = try? name.read(tag: 0x31).children else { return found }
+            while !rdn.isAtEnd {
+                guard var atv = try? rdn.read(tag: 0x30).children,
+                      let oid = try? atv.read(tag: 0x06).value, let value = try? atv.readAny()
+                else { return found }
+                if oid == [0x55, 0x04, 0x03] { found = decodeString(tag: value.tag, bytes: value.value) }  // 2.5.4.3
             }
         }
         return found
     }
 
-    private static func decodeString(tag: UInt8, bytes: [UInt8]) throws(ParseError) -> String {
-        let s: String?
+    /// X.520 DirectoryString types. UTF8String; PrintableString, IA5String and TeletexString read as Latin-1 (a
+    /// superset of their characters); BMPString UTF-16BE; UniversalString UTF-32BE. Anything else: nil.
+    static func decodeString(tag: UInt8, bytes: [UInt8]) -> String? {
         switch tag {
-        case 0x0C, 0x13, 0x16, 0x14: s = String(bytes: bytes, encoding: tag == 0x0C ? .utf8 : .isoLatin1)
-        case 0x1E: s = String(bytes: bytes, encoding: .utf16BigEndian)
-        default: s = nil
+        case 0x0C: return String(validating: bytes, as: UTF8.self)
+        case 0x13, 0x16, 0x14: return String(bytes: bytes, encoding: .isoLatin1)
+        case 0x1E: return bytes.count % 2 == 0 ? String(bytes: bytes, encoding: .utf16BigEndian) : nil
+        case 0x1C: return bytes.count % 4 == 0 ? String(bytes: bytes, encoding: .utf32BigEndian) : nil
+        default: return nil
         }
-        guard let s else { throw .malformed }
-        return s
     }
 }
 
@@ -63,7 +79,7 @@ public struct CertificateInfo: Equatable, Sendable {
 
 public enum CertificateStatus: Equatable, Sendable {
     case valid
-    /// 30 days or less before notAfter; whole days left, rounded down.
+    /// At most 30 whole days left before notAfter (remaining time rounded down to whole days).
     case expiringSoon(daysLeft: Int)
     case expired
 }
@@ -137,7 +153,12 @@ struct DERReader {
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
+        // Calendar normalises impossible values (Feb 30 → Mar 1): reject anything that does not round-trip.
         guard let date = calendar.date(from: c) else { throw .malformed }
+        let back = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        guard back.year == c.year, back.month == c.month, back.day == c.day, back.hour == c.hour,
+              back.minute == c.minute, back.second == c.second
+        else { throw .malformed }
         return date
     }
 }
