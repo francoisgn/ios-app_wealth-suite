@@ -26,15 +26,20 @@ struct RootView: View {
                 return SummaryModel(client: FixtureTransport.client())
             }
         #endif
+        let cache = FileSummaryCache(directory: URL.applicationSupportDirectory)
+        let store = KeychainIdentityStore()
+        // Bank data goes with the certificate: no certificate, no cached summary left on the phone.
+        guard store.load() != nil else {
+            cache.clear()
+            return nil
+        }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),
             let backend = try? BackendURL(text)
         else { return nil }
-        let store = KeychainIdentityStore()
-        guard store.load() != nil else { return nil }
         let client = APIClient(
             baseURL: backend, transport: URLSessionTransport(backend: backend, store: store),
             hasIdentity: { store.load() != nil })
-        return SummaryModel(client: client)
+        return SummaryModel(client: client, cache: cache)
     }
 }
 

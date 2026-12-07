@@ -13,6 +13,9 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-07 | app.offline-conflict | An edit made on the iPhone while offline wins over a backend change to the same item (rule or import) made meanwhile; the backend keeps a trace of what it overwrote. | chat with the operator, 2026-12-07 | in force |
+| 2026-12-07 | app.offline | The app works offline: everything is readable and categories, owner assignment, rules and budgets are editable; edits are queued and sent to the backend when the network is back. | chat with the operator, 2026-12-07 | in force |
+| 2026-12-07 | app.cache | The iPhone keeps a bounded on-device cache: totals, accounts and the last 13 months of transactions, in files protected by iOS Data Protection and excluded from backups; nothing older, so the disk footprint stays small. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.ios-target | The app targets iOS 27 (deployment target 27.0, built with Xcode 27); WealthCore keeps iOS 18 as its package minimum. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.mark | Four off-centre rings plus a brass heart; the further in, the higher (longer shadow, pebble-like stacking) and the more opaque; the outermost ring is the most transparent. | chat with the operator, 2026-12-07 | in force |
 | 2026-12-07 | app.format | Swift code is formatted with swift-format (toolchain's `swift format`, `.swift-format`); no SwiftLint. | chat with the operator, #4 | in force |

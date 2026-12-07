@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// State of the summary screen. The last values stay on screen when a refresh fails, with their age and the error
-/// for the banner. Held in memory only: no bank data is written to disk.
+/// for the banner; with a cache they also survive a relaunch (docs/DECISIONS.md › app.cache).
 @MainActor
 @Observable
 public final class SummaryModel {
@@ -15,13 +15,20 @@ public final class SummaryModel {
     public private(set) var syncMessage: String?
 
     private let client: APIClient
+    private let cache: (any SummaryCache)?
     private let locale: Locale
     private let now: @Sendable () -> Date
 
-    public init(client: APIClient, locale: Locale = .current, now: @escaping @Sendable () -> Date = Date.init) {
+    /// - Parameter cache: the last summary is shown from it at once, and every successful refresh is written to it.
+    public init(
+        client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
         self.client = client
+        self.cache = cache
         self.locale = locale
         self.now = now
+        presentation = cache?.load().map { SummaryPresentation($0.summary, locale: locale) }
     }
 
     /// Age of the data shown, from the backend's last webhook, now.
@@ -46,7 +53,9 @@ public final class SummaryModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            presentation = SummaryPresentation(try await client.summary(), locale: locale)
+            let summary = try await client.summary()
+            presentation = SummaryPresentation(summary, locale: locale)
+            cache?.save(CachedSummary(summary: summary, fetchedAt: now()))
             error = nil
             syncMessage = nil
         } catch .cancelled {
