@@ -1,0 +1,5 @@
+{"accounts": [
+  {"id": 11, "id_connection": 7, "name": "Compte courant", "type": "checking", "balance": 1234.57, "currency": "EUR", "iban": "FR7600000000000000000000000", "disabled": false, "last_update": "2026-12-06 22:15:00", "connector": "Banque Test"},
+  {"id": 12, "id_connection": 8, "name": "PEA", "type": "pea", "balance": 0.07, "currency": "EUR", "iban": null, "disabled": true, "last_update": null, "connector": null},
+  {"id": 13, "id_connection": null, "name": null, "type": null, "balance": null, "currency": null, "iban": null, "disabled": false, "last_update": null, "connector": null, "future_field": "x"}
+]}

@@ -1,0 +1,4 @@
+{"investments": [
+  {"id": 501, "id_account": 12, "label": "Fonds Test", "code": "FR0000000001", "quantity": 3.5, "unitvalue": 101.23, "valuation": 354.31, "diff": -1.07},
+  {"id": 502, "id_account": 12, "label": null, "code": null, "quantity": null, "unitvalue": null, "valuation": null, "diff": null}
+]}

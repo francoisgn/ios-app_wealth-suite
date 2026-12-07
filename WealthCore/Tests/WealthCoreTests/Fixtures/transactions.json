@@ -1,0 +1,4 @@
+{"transactions": [
+  {"id": 101, "id_account": 11, "date": "2026-12-05", "value": -42.1, "wording": "CB BOULANGERIE TEST"},
+  {"id": 100, "id_account": 11, "date": null, "value": null, "wording": null}
+]}
