@@ -1,0 +1,12 @@
+# Test fixtures
+
+Synthetic data only: no real account, no real certificate.
+
+| File | What |
+|---|---|
+| `summary.json` | shape of `GET /api/summary` (backend `store.py`), invented values |
+| `cert-utctime.der` | self-signed public certificate, CN `test-device`, notAfter 2028-12-06 13:04:14 UTC (UTCTime) |
+| `cert-generalizedtime.der` | CN `far-device` (after O), notAfter 2052-12-10 13:04:14 UTC (GeneralizedTime) |
+| `cert-no-cn.der` | subject without CN |
+
+Generated with `openssl req -x509` (OpenSSL 3.0); the private keys were discarded.
