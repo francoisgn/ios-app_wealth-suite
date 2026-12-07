@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/design/header-dark.png">
+  <img alt="Wealth Manager SH: what grows slowly lasts long" src="docs/design/header-light.png">
+</picture>
+
 # Personal wealth suite: iPhone app
 
 ![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
