@@ -1,6 +1,6 @@
 #!/usr/bin/env swift
-// Renders the Cerne mark: the three app icons (light, dark, tinted), the README header (light, dark) and the
-// GitHub social previews, all through one shading definition (`Shading`).
+// Renders the Cerne mark: the three app icons (light, dark, tinted), the README header (light, dark), the GitHub
+// social previews and the backend repository's README header, all through one shading definition (`Shading`).
 // Usage, from the repository root:  swift docs/design/render-cerne.swift
 // macOS only (AppKit + CoreGraphics), no dependency. Geometry and rules: docs/design/IDENTITY.md › Mark.
 import AppKit
@@ -90,8 +90,48 @@ enum Shading {
     static let shadowBlurPerElevation = 2.2
 }
 
+/// A linear gradient without CoreGraphics' dithering: `bands` flat stripes across the start → end axis, each of
+/// the colour `drawLinearGradient` interpolates at its middle (straight line between stops, in sRGB). The colours
+/// are the same to within the dither (one 8-bit level); what goes is the per-pixel noise, which a PNG cannot
+/// compress: a 2560 × 960 header on a paper gradient weighs 869 kB dithered. Fills the current clip, like
+/// `drawLinearGradient` with both extend options.
+func bandedGradient(
+    _ ctx: CGContext, _ stops: [(location: Double, color: NSColor)], start: CGPoint, end: CGPoint, bands: Int = 768
+) {
+    let axis = CGVector(dx: end.x - start.x, dy: end.y - start.y)
+    let length = (axis.dx * axis.dx + axis.dy * axis.dy).squareRoot()
+    // Half-length of a stripe, across the axis: longer than any canvas of this script.
+    let reach = 8192.0
+    let across = CGVector(dx: -axis.dy / length * reach, dy: axis.dx / length * reach)
+    func color(at t: Double) -> NSColor {
+        guard let next = stops.firstIndex(where: { $0.location >= t }) else { return stops[stops.count - 1].color }
+        guard next > 0 else { return stops[0].color }
+        let (a, b) = (stops[next - 1], stops[next])
+        return mix(a.color, b.color, (t - a.location) / (b.location - a.location))
+    }
+    func corner(_ t: Double, _ side: Double) -> CGPoint {
+        CGPoint(x: start.x + axis.dx * t + across.dx * side, y: start.y + axis.dy * t + across.dy * side)
+    }
+    // Each stripe is painted from its own start to far past the end of the axis, over the previous ones: its
+    // antialiased edge blends with the neighbouring stripe's colour, never with what is behind the gradient.
+    // All of it in one transparency layer, so that the clip's antialiased edge applies once to the finished
+    // gradient, not once per stripe (which would harden it).
+    let far = 1 + reach / length
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    for band in 0..<bands {
+        let from = band == 0 ? -reach / length : Double(band) / Double(bands)
+        ctx.setFillColor(color(at: (Double(band) + 0.5) / Double(bands)).cgColor)
+        ctx.beginPath()
+        ctx.addLines(between: [corner(from, -1), corner(far, -1), corner(far, 1), corner(from, 1)])
+        ctx.closePath()
+        ctx.fillPath()
+    }
+    ctx.endTransparencyLayer()
+}
+
 /// Draws the whole mark. `ctx` is y-down; `unit` = pixels per design point; `origin` = where grid (0, 0) lands.
-func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette) {
+/// `dithered: false` draws each ring's light with `bandedGradient` (same colours, no dither noise).
+func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette, dithered: Bool = true) {
     func point(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: origin.x + x * unit, y: origin.y + y * unit) }
 
     func annulus(_ ring: Ring) -> CGPath {
@@ -122,14 +162,17 @@ func drawMark(_ ctx: CGContext, origin: CGPoint, unit: Double, palette: Palette)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.addPath(shape)
         ctx.clip(using: .evenOdd)
-        let lit = mix(color, .white, Shading.lit).cgColor
-        let shade = mix(color, .black, Shading.shade).cgColor
-        let gradient = CGGradient(
-            colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [lit, color.cgColor, shade] as CFArray,
-            locations: [0, Shading.midStop, 1])!
-        ctx.drawLinearGradient(
-            gradient, start: CGPoint(x: c.x - outer, y: c.y - outer), end: CGPoint(x: c.x + outer, y: c.y + outer),
-            options: [])
+        let lit = mix(color, .white, Shading.lit)
+        let shade = mix(color, .black, Shading.shade)
+        let (start, end) = (CGPoint(x: c.x - outer, y: c.y - outer), CGPoint(x: c.x + outer, y: c.y + outer))
+        if dithered {
+            let gradient = CGGradient(
+                colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                colors: [lit.cgColor, color.cgColor, shade.cgColor] as CFArray, locations: [0, Shading.midStop, 1])!
+            ctx.drawLinearGradient(gradient, start: start, end: end, options: [])
+        } else {
+            bandedGradient(ctx, [(0, lit), (Shading.midStop, color), (1, shade)], start: start, end: end)
+        }
         // Highlight along the upper-left edge of the ring: inside the ring's opacity, or over the ring in dark.
         let highlight = CGMutablePath()
         let hr = (ring.r + ring.width * Shading.highlightOffset) * unit
@@ -228,7 +271,13 @@ for icon in iconVariants {
 
 struct Header {
     let file: String
+    var kicker = "PERSONAL WEALTH SUITE  ·  iOS"
+    var title = "Wealth Manager SH"
     let background: NSColor
+    /// Bottom of a vertical gradient that starts at `background`; nil = flat background.
+    var backgroundBottom: NSColor?
+    /// false = every gradient of the header is drawn with `bandedGradient`.
+    var dithered = true
     let text: NSColor
     let secondary: NSColor
     let accent: NSColor
@@ -254,26 +303,37 @@ func serif(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
 let headerWidth = 2560
 let headerHeight = 960
 
-for header in headers {
+func renderHeader(_ header: Header) {
     render(width: headerWidth, height: headerHeight, to: design.appendingPathComponent(header.file)) { ctx in
-        ctx.setFillColor(header.background.cgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: headerWidth, height: headerHeight))
+        if let bottom = header.backgroundBottom {
+            if header.dithered {
+                verticalGradient(ctx, header.background, bottom, height: Double(headerHeight))
+            } else {
+                bandedGradient(
+                    ctx, [(0, header.background), (1, bottom)], start: .zero,
+                    end: CGPoint(x: 0, y: Double(headerHeight)))
+            }
+        } else {
+            ctx.setFillColor(header.background.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: headerWidth, height: headerHeight))
+        }
         // The mark sits on the right and fills the height (docs/DECISIONS.md › app.mark-header-size): large enough
         // for the reflection to read when the README shows the header at a third of this size.
         let unit = 9.2
         drawMark(
-            ctx, origin: CGPoint(x: 2080 - 62 * unit, y: 480 - 63 * unit), unit: unit, palette: header.palette)
+            ctx, origin: CGPoint(x: 2080 - 62 * unit, y: 480 - 63 * unit), unit: unit, palette: header.palette,
+            dithered: header.dithered)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         let kicker = NSAttributedString(
-            string: "PERSONAL WEALTH SUITE  ·  iOS",
+            string: header.kicker,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 34, weight: .semibold), .foregroundColor: header.accent, .kern: 4,
             ])
         kicker.draw(at: CGPoint(x: 200, y: 330))
         let title = NSAttributedString(
-            string: "Wealth Manager SH",
+            string: header.title,
             attributes: [.font: serif(132, .semibold), .foregroundColor: header.text, .kern: -2])
         title.draw(at: CGPoint(x: 192, y: 380))
         let tagline = NSAttributedString(
@@ -283,6 +343,8 @@ for header in headers {
         NSGraphicsContext.restoreGraphicsState()
     }
 }
+
+for header in headers { renderHeader(header) }
 
 // MARK: - GitHub social previews (1280 × 640, Settings › Social preview)
 
@@ -350,3 +412,25 @@ for preview in previews {
         NSGraphicsContext.restoreGraphicsState()
     }
 }
+
+// MARK: - Backend README header
+
+// The header of the backend repository's README (francoisgn/ios-app_wealth-suite_backend, copied there as
+// docs/design/header-light.png and header-dark.png): the layout, mark and text colours of the app header. Light sits
+// on the sage paper of the backend social preview, dark is the app's dark header. The paper gradient makes the
+// light one too heavy for a README image when dithered (869 kB; the backend's pre-commit refuses a file over
+// 500 kB), so its gradients are banded: 459 kB. Dark has no background gradient and keeps the app header's pixels.
+let backendKicker = "PERSONAL WEALTH SUITE  ·  BACKEND"
+let backendTitle = "Wealth Suite Backend"
+let backendHeaders = [
+    Header(
+        file: "header-backend-light.png", kicker: backendKicker, title: backendTitle, background: paper.top,
+        backgroundBottom: paper.bottom, dithered: false, text: headers[0].text, secondary: headers[0].secondary,
+        accent: headers[0].accent, palette: paper.palette),
+    Header(
+        file: "header-backend-dark.png", kicker: backendKicker, title: backendTitle,
+        background: headers[1].background, text: headers[1].text, secondary: headers[1].secondary,
+        accent: headers[1].accent, palette: headers[1].palette),
+]
+
+for header in backendHeaders { renderHeader(header) }
