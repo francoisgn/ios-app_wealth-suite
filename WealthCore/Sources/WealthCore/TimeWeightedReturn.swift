@@ -24,7 +24,13 @@ import Foundation
 // a transfer between two members is -x for one and +x for the other, and cancels out. A member enters the group
 // with its first value, which comes in as a flow (it earns nothing on that day).
 //
-// Amounts are `Decimal` and all of one currency: the caller computes one currency at a time.
+// Amounts are `Decimal`. A figure is in one currency: every history names its own, and a group whose members are
+// in more than one gets a report without any figure (`ReturnReport.hasMixedCurrencies`), since the app has no
+// exchange rates. The caller computes one currency at a time, so the "global" figure is global per currency.
+//
+// A member can leave: an account that is disabled or whose connection is deleted (`DatedValue.excluded`), a position
+// that ends (`PositionSnapshot.deleted`). What it was worth leaves as a flow, never as a loss, and if it comes back
+// its value comes in as a flow again.
 
 /// The closing value of an account on a day.
 public struct DatedValue: Equatable, Sendable {
@@ -32,11 +38,16 @@ public struct DatedValue: Equatable, Sendable {
     public let day: LocalDay
     /// Value at the close of `day`, flows of the day included.
     public let value: Decimal
+    /// The account does not count from `day` on, until a later value that is not excluded: disabled in Powens (the
+    /// balance history's `disabled`) or its connection deleted. It is worth zero for the group from then on and what
+    /// it was worth leaves as a flow, not as a loss; `value` is not read on such a row.
+    public let excluded: Bool
 
     /// A closing value on a day.
-    public init(day: LocalDay, value: Decimal) {
+    public init(day: LocalDay, value: Decimal, excluded: Bool = false) {
         self.day = day
         self.value = value
+        self.excluded = excluded
     }
 }
 
@@ -62,14 +73,17 @@ public struct DatedTransaction: Equatable, Sendable {
 public struct AccountHistory: Equatable, Sendable {
     /// The backend's account id; reports name approximate accounts by it.
     public let id: Int
+    /// ISO code of the currency of every amount of this history, `nil` when the backend has none.
+    public let currency: String?
     /// Closing values on the days the account was observed.
     public let values: [DatedValue]
     /// Empty means the flows are unknown: the returns that include this account are marked approximate.
     public let transactions: [DatedTransaction]
 
     /// The history of one account.
-    public init(id: Int, values: [DatedValue], transactions: [DatedTransaction]) {
+    public init(id: Int, currency: String?, values: [DatedValue], transactions: [DatedTransaction]) {
         self.id = id
+        self.currency = currency
         self.values = values
         self.transactions = transactions
     }
@@ -105,12 +119,16 @@ public struct PositionSnapshot: Equatable, Sendable {
 public struct PositionHistory: Equatable, Sendable {
     /// The backend's investment id; reports name approximate positions by it.
     public let id: Int
+    /// ISO code of the currency of its valuations and unit values (the backend serves the account's), `nil` when
+    /// there is none.
+    public let currency: String?
     /// What was observed of the position, one snapshot per change.
     public let snapshots: [PositionSnapshot]
 
     /// The history of one position.
-    public init(id: Int, snapshots: [PositionSnapshot]) {
+    public init(id: Int, currency: String?, snapshots: [PositionSnapshot]) {
         self.id = id
+        self.currency = currency
         self.snapshots = snapshots
     }
 }
@@ -149,7 +167,8 @@ public struct PortfolioPosition<Class: Hashable & Sendable>: Sendable {
 
 /// The three levels of the Performance section, plus each account on its own.
 public struct PortfolioReturns<Class: Hashable & Sendable>: Sendable {
-    /// All accounts in scope together.
+    /// All accounts in scope together; without a figure when they are in more than one currency (call once per
+    /// currency).
     public let global: ReturnReport
     /// Each asset class: its positions, and the accounts counted as one line of it.
     public let perClass: [Class: ReturnReport]
@@ -177,7 +196,7 @@ public enum TimeWeightedReturn {
             // A deleted row marks the end of the position: whatever unit value it carries is not a price.
             if let unitValue = snapshot.unitValue, !snapshot.deleted { unitValues[snapshot.day] = unitValue }
         }
-        chain.add(values: unitValues, flows: [:])
+        chain.add(values: unitValues, flows: [:], currency: position.currency)
         return chain.report(approximateAccounts: [], approximatePositions: [])
     }
 
@@ -190,18 +209,13 @@ public enum TimeWeightedReturn {
         var approximateAccounts: Set<Int> = []
         var approximatePositions: Set<Int> = []
         for account in accounts {
-            var values: [LocalDay: Decimal] = [:]
-            for point in account.values { values[point.day] = point.value }
-            var flows: [LocalDay: Decimal] = [:]
-            for transaction in account.transactions where ExternalFlow.isExternalFlow(type: transaction.type) {
-                flows[transaction.day, default: 0] += transaction.value
-            }
-            let counted = chain.add(values: values, flows: flows)
+            let (values, flows) = valuesAndFlows(of: account, asOf: asOf)
+            let counted = chain.add(values: values, flows: flows, currency: account.currency)
             if counted && account.transactions.isEmpty { approximateAccounts.insert(account.id) }
         }
         for position in positions {
             let (values, flows, isApproximate) = valuesAndFlows(of: position, asOf: asOf)
-            let counted = chain.add(values: values, flows: flows)
+            let counted = chain.add(values: values, flows: flows, currency: position.currency)
             if counted && isApproximate { approximatePositions.insert(position.id) }
         }
         return chain.report(
@@ -236,6 +250,34 @@ public enum TimeWeightedReturn {
             perClass: perClass, perLine: perLine, perAccount: perAccount)
     }
 
+    /// The value of an account per day for the group (zero while it is excluded) and its flows per day.
+    private static func valuesAndFlows(
+        of account: AccountHistory, asOf: LocalDay
+    ) -> (values: [LocalDay: Decimal], flows: [LocalDay: Decimal]) {
+        // One value per day (the later one in the array wins), oldest first. An account is not in the group before
+        // its first value that counts.
+        var perDay: [LocalDay: DatedValue] = [:]
+        for point in account.values where point.day <= asOf { perDay[point.day] = point }
+        let ordered = Array(perDay.values.sorted { $0.day < $1.day }.drop { $0.excluded })
+        var values: [LocalDay: Decimal] = [:]
+        for point in ordered { values[point.day] = point.excluded ? 0 : point.value }
+        var flows: [LocalDay: Decimal] = [:]
+        for transaction in account.transactions where ExternalFlow.isExternalFlow(type: transaction.type) {
+            flows[transaction.day, default: 0] += transaction.value
+        }
+        for (index, point) in ordered.enumerated() where point.excluded {
+            // While the account is out, and on the day it comes back, its transactions say nothing the exit and
+            // the re-entry do not already say.
+            let back = index + 1 < ordered.count ? ordered[index + 1].day : nil
+            flows = flows.filter { day, _ in day <= point.day || (back.map { day > $0 } ?? false) }
+        }
+        for (previous, current) in zip(ordered, ordered.dropFirst()) where previous.excluded || current.excluded {
+            // Leaving and coming back are flows: the whole change, whatever is dated that day.
+            flows[current.day] = (values[current.day] ?? 0) - (values[previous.day] ?? 0)
+        }
+        return (values, flows)
+    }
+
     /// The valuation of a position per day and, per day, the part of its change that is a flow.
     private static func valuesAndFlows(
         of position: PositionHistory, asOf: LocalDay
@@ -251,7 +293,10 @@ public enum TimeWeightedReturn {
                 perDay[snapshot.day] = (quantity * unitValue, snapshot)
             }
         }
-        let ordered = perDay.values.sorted { $0.snapshot.day < $1.snapshot.day }
+        // A position is not in the class before its first live snapshot.
+        let ordered = perDay.values.sorted { $0.snapshot.day < $1.snapshot.day }.drop { $0.snapshot.deleted }
+        var values: [LocalDay: Decimal] = [:]
+        for point in ordered { values[point.snapshot.day] = point.value }
         var flows: [LocalDay: Decimal] = [:]
         var isApproximate = false
         for (previous, current) in zip(ordered, ordered.dropFirst()) {
@@ -274,7 +319,7 @@ public enum TimeWeightedReturn {
             // Never a made-up gain: what cannot be split is taken out of the return as a flow.
             flows[current.snapshot.day] = change
         }
-        return (perDay.mapValues(\.value), flows, isApproximate)
+        return (values, flows, isApproximate)
     }
 }
 
@@ -286,17 +331,21 @@ struct ChainBuilder {
     /// Gain of the group on a day: change of value minus flows, entries left out.
     private var gain: [LocalDay: Decimal] = [:]
     private var historyStart: LocalDay?
+    /// Currencies of the members that count, normalised.
+    private var currencies: Set<String> = []
 
     init(asOf: LocalDay) {
         self.asOf = asOf
     }
 
-    /// Adds one member: its closing value on the days it is known and its flows per day. Returns `false` when it has
-    /// no value up to `asOf` and so does not count.
+    /// Adds one member: its closing value on the days it is known, its flows per day and its currency. Returns
+    /// `false` when it has no value up to `asOf` and so does not count.
     @discardableResult
-    mutating func add(values: [LocalDay: Decimal], flows: [LocalDay: Decimal]) -> Bool {
+    mutating func add(values: [LocalDay: Decimal], flows: [LocalDay: Decimal], currency: String?) -> Bool {
         let days = values.keys.filter { $0 <= asOf }.sorted()
         guard let entry = days.first, var previous = values[entry] else { return false }
+        let code = (currency ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        currencies.insert(code.isEmpty ? "?" : code)
         historyStart = min(historyStart ?? entry, entry)
         // The first value comes in as a flow: it changes the group's value, not its gain.
         valueChange[entry, default: 0] += previous
@@ -317,6 +366,12 @@ struct ChainBuilder {
     /// whatever the starting value (nothing to divide); a gain or a loss on a zero or negative starting value has
     /// no return: the day is skipped and listed.
     func report(approximateAccounts: [Int], approximatePositions: [Int]) -> ReturnReport {
+        // Amounts of two currencies are never added up: no figure rather than a wrong one.
+        guard currencies.count <= 1 else {
+            return ReturnReport(
+                asOf: asOf, historyStart: nil, approximateAccounts: [], approximatePositions: [],
+                currencies: currencies.sorted(), links: [])
+        }
         var links: [DayLink] = []
         var closingValue: Decimal = 0
         for day in Set(valueChange.keys).union(gain.keys).sorted() {
@@ -327,6 +382,6 @@ struct ChainBuilder {
         }
         return ReturnReport(
             asOf: asOf, historyStart: historyStart, approximateAccounts: approximateAccounts,
-            approximatePositions: approximatePositions, links: links)
+            approximatePositions: approximatePositions, currencies: currencies.sorted(), links: links)
     }
 }

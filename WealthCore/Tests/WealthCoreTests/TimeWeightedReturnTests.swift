@@ -22,12 +22,17 @@ private func rounded(_ value: Decimal?, _ scale: Int) -> Decimal? {
 }
 
 private func account(
-    _ id: Int, _ values: [(String, Decimal)], flows: [(String, Decimal, String?)] = [("1990-01-01", 0, "deposit")]
+    _ id: Int, _ values: [(String, Decimal)], flows: [(String, Decimal, String?)] = [("1990-01-01", 0, "deposit")],
+    currency: String? = "EUR", excludedOn: Set<String> = []
 ) -> AccountHistory {
     AccountHistory(
-        id: id,
-        values: values.map { DatedValue(day: day($0.0), value: $0.1) },
+        id: id, currency: currency,
+        values: values.map { DatedValue(day: day($0.0), value: $0.1, excluded: excludedOn.contains($0.0)) },
         transactions: flows.map { DatedTransaction(day: day($0.0), value: $0.1, type: $0.2) })
+}
+
+private func position(_ id: Int, currency: String?, _ snapshots: [PositionSnapshot]) -> PositionHistory {
+    PositionHistory(id: id, currency: currency, snapshots: snapshots)
 }
 
 private func snapshot(_ iso: String, q: Decimal?, u: Decimal?, v: Decimal?) -> PositionSnapshot {
@@ -331,7 +336,7 @@ struct ReturnPeriodTests {
     func noData() {
         let empty = TimeWeightedReturn.accounts([], asOf: day(Self.asOf))
         let noValue = TimeWeightedReturn.accounts(
-            [AccountHistory(id: 1, values: [], transactions: [])], asOf: day(Self.asOf))
+            [AccountHistory(id: 1, currency: "EUR", values: [], transactions: [])], asOf: day(Self.asOf))
         for report in [empty, noValue] {
             #expect(report.historyStart == nil)
             for period in ReturnPeriod.allCases {
@@ -453,13 +458,24 @@ struct ReturnFlagTests {
         #expect(report[.sinceOrigin].skippedDays == [day("2026-01-02"), day("2026-12-01")])
     }
 
+    @Test("a day skipped on the anchor day of a period belongs to the time before it")
+    func skippedDayOnTheAnchor() {
+        // 8 November is the anchor of one month to 8 December: a gain on a zero value that very day.
+        let report = TimeWeightedReturn.accounts(
+            [account(1, [("2026-11-07", 0), ("2026-11-08", 10), ("2026-11-20", 11)])], asOf: day("2026-12-08"))
+        #expect(report[.oneMonth].start == day("2026-11-08"))
+        #expect(report[.oneMonth].value == dec("0.1"))
+        #expect(report[.oneMonth].skippedDays.isEmpty)
+        #expect(report[.sinceOrigin].skippedDays == [day("2026-11-08")])
+    }
+
     @Test("an account without any transaction makes the return approximate")
     func missingFlows() {
         let known = account(1, [("2026-12-01", 1000), ("2026-12-02", 1100)])
         let unknown = AccountHistory(
-            id: 7, values: [DatedValue(day: day("2026-12-01"), value: 500)], transactions: [])
+            id: 7, currency: "EUR", values: [DatedValue(day: day("2026-12-01"), value: 500)], transactions: [])
         let alsoUnknown = AccountHistory(
-            id: 3, values: [DatedValue(day: day("2026-12-01"), value: 500)], transactions: [])
+            id: 3, currency: "EUR", values: [DatedValue(day: day("2026-12-01"), value: 500)], transactions: [])
         let precise = TimeWeightedReturn.accounts([known], asOf: day("2026-12-08"))
         #expect(!precise.isApproximate)
         #expect(precise.approximateAccounts.isEmpty)
@@ -474,9 +490,216 @@ struct ReturnFlagTests {
     func accountWithoutValueIsNotCounted() {
         let known = account(1, [("2026-12-01", 1000), ("2026-12-02", 1100)])
         let later = AccountHistory(
-            id: 2, values: [DatedValue(day: day("2026-12-20"), value: 500)], transactions: [])
+            id: 2, currency: "EUR", values: [DatedValue(day: day("2026-12-20"), value: 500)], transactions: [])
         let report = TimeWeightedReturn.accounts([known, later], asOf: day("2026-12-08"))
         #expect(!report.isApproximate)
+    }
+}
+
+@Suite("Time-weighted return: an account that leaves the group")
+struct AccountExitTests {
+    private let steady = account(1, [("2026-11-01", 1000), ("2026-11-25", 1100)])
+
+    @Test(
+        "an account that is disabled or whose connection is deleted leaves as a flow, not as a loss",
+        arguments: [0, 1000] as [Decimal])
+    func exitIsAFlow(valueOnTheExitRow: Decimal) {
+        // Review round 1 probe: A = 1,000, B = 1,000, B gone on 15 November without a transaction.
+        let leaving = account(
+            2, [("2026-11-01", 1000), ("2026-11-15", valueOnTheExitRow)], excludedOn: ["2026-11-15"])
+        let group = TimeWeightedReturn.accounts([steady, leaving], asOf: day("2026-12-08"))
+        #expect(group.cumulativeReturn(from: day("2026-11-01"), through: day("2026-11-20")) == 0)
+        // After the exit only the 1,000 of the first account are invested: 100 on 1,000.
+        #expect(group[.sinceOrigin].value == dec("0.1"))
+        #expect(group.skippedDays.isEmpty)
+        #expect(!group.isApproximate)
+        let alone = TimeWeightedReturn.accounts([leaving], asOf: day("2026-12-08"))
+        #expect(alone[.sinceOrigin].value == 0)
+        #expect(alone.skippedDays.isEmpty)
+    }
+
+    @Test("transactions dated on the exit day or while the account is out are not counted on top of the exit")
+    func transactionsAroundTheExit() {
+        let leaving = account(
+            2, [("2026-11-01", 1000), ("2026-11-15", 0)],
+            flows: [("2026-11-15", -1000, "withdrawal"), ("2026-11-18", 300, "deposit"), ("2026-11-19", 5, "profit")],
+            excludedOn: ["2026-11-15"])
+        let group = TimeWeightedReturn.accounts([steady, leaving], asOf: day("2026-12-08"))
+        #expect(group[.sinceOrigin].value == dec("0.1"))
+        #expect(group.skippedDays.isEmpty)
+    }
+
+    @Test("an account that comes back enters again as a flow, and earns from the next day")
+    func reEntry() {
+        let returning = account(
+            2,
+            [
+                ("2026-11-01", 1000), ("2026-11-10", 0), ("2026-11-12", 0), ("2026-11-20", 3000),
+                ("2026-11-25", 3300),
+            ],
+            flows: [("2026-11-20", 500, "deposit")], excludedOn: ["2026-11-10", "2026-11-12"])
+        let group = TimeWeightedReturn.accounts([steady, returning], asOf: day("2026-12-08"))
+        // 20 Nov: 3,000 come back, no gain. 25 Nov: 100 + 300 on 1,000 + 3,000.
+        #expect(group.cumulativeReturn(from: day("2026-11-01"), through: day("2026-11-24")) == 0)
+        #expect(group[.sinceOrigin].value == dec("0.1"))
+        #expect(group.skippedDays.isEmpty)
+    }
+
+    @Test("an account is not in the group before its first value that counts")
+    func excludedFromTheStart() {
+        let lateStart = account(
+            2, [("2026-10-01", 700), ("2026-10-15", 800), ("2026-11-05", 2000), ("2026-11-25", 2200)],
+            excludedOn: ["2026-10-01", "2026-10-15"])
+        let group = TimeWeightedReturn.accounts([steady, lateStart], asOf: day("2026-12-08"))
+        #expect(group.historyStart == day("2026-11-01"))
+        #expect(group[.sinceOrigin].value == dec("0.1"))
+        let neverIn = AccountHistory(
+            id: 3, currency: "USD", values: [DatedValue(day: day("2026-11-01"), value: 50, excluded: true)],
+            transactions: [])
+        let alone = TimeWeightedReturn.accounts([neverIn], asOf: day("2026-12-08"))
+        #expect(alone.historyStart == nil)
+        #expect(!alone.isApproximate)
+        // It does not count, so neither do its missing transactions nor its currency.
+        let with = TimeWeightedReturn.accounts([steady, neverIn], asOf: day("2026-12-08"))
+        #expect(with == TimeWeightedReturn.accounts([steady], asOf: day("2026-12-08")))
+    }
+
+    @Test("an account counted as a line of a class leaves the class the same way")
+    func exitFromAClass() {
+        let leaving = account(2, [("2026-11-01", 1000), ("2026-11-15", 0)], excludedOn: ["2026-11-15"])
+        let report = TimeWeightedReturn.assetClass(
+            positions: [], accounts: [steady, leaving], asOf: day("2026-12-08"))
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+    }
+
+    @Test("a position whose first rows are deleted starts at its first live snapshot")
+    func positionDeletedFromTheStart() {
+        let line = position(
+            1, currency: "EUR",
+            [
+                PositionSnapshot(day: day("2026-10-01"), quantity: 1, unitValue: 5, valuation: 5, deleted: true),
+                snapshot("2026-11-01", q: 10, u: 100, v: 1000), snapshot("2026-11-02", q: 10, u: 110, v: 1100),
+            ])
+        let report = TimeWeightedReturn.assetClass(positions: [line], accounts: [], asOf: day("2026-12-08"))
+        #expect(report.historyStart == day("2026-11-01"))
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+        let onlyDeleted = position(
+            2, currency: "USD",
+            [PositionSnapshot(day: day("2026-10-01"), quantity: 1, unitValue: 5, valuation: 5, deleted: true)])
+        let alone = TimeWeightedReturn.assetClass(positions: [onlyDeleted], accounts: [], asOf: day("2026-12-08"))
+        #expect(alone.historyStart == nil)
+        #expect(alone.currencies.isEmpty)
+    }
+}
+
+@Suite("Time-weighted return: one currency per figure")
+struct CurrencyTests {
+    private let euros = account(1, [("2026-12-01", 1000), ("2026-12-02", 1100)])
+    private let dollars = account(2, [("2026-12-01", 1000), ("2026-12-02", 1000)], currency: "USD")
+
+    private func expectRefused(_ report: ReturnReport, currencies: [String]) {
+        #expect(report.hasMixedCurrencies)
+        #expect(report.currencies == currencies)
+        #expect(report.historyStart == nil)
+        for period in ReturnPeriod.allCases {
+            #expect(report[period].value == nil)
+        }
+        #expect(report.cumulativeReturn(from: day("2026-12-01"), through: day("2026-12-02")) == nil)
+        #expect(report.skippedDays.isEmpty)
+    }
+
+    @Test("accounts in two currencies are never added up: no figure, and the currencies found")
+    func mixedAccounts() {
+        expectRefused(
+            TimeWeightedReturn.accounts([euros, dollars], asOf: day("2026-12-08")), currencies: ["EUR", "USD"])
+        expectRefused(
+            TimeWeightedReturn.accounts([dollars, euros], asOf: day("2026-12-08")), currencies: ["EUR", "USD"])
+    }
+
+    @Test("one currency: the report names it")
+    func singleCurrency() {
+        let report = TimeWeightedReturn.accounts([euros], asOf: day("2026-12-08"))
+        #expect(report.currencies == ["EUR"])
+        #expect(!report.hasMixedCurrencies)
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+        #expect(TimeWeightedReturn.accounts([], asOf: day("2026-12-08")).currencies.isEmpty)
+    }
+
+    @Test("a currency code is compared without case or surrounding spaces")
+    func normalisedCode() {
+        let lower = account(3, [("2026-12-01", 1000), ("2026-12-02", 1100)], currency: " eur\n")
+        let report = TimeWeightedReturn.accounts([euros, lower], asOf: day("2026-12-08"))
+        #expect(report.currencies == ["EUR"])
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+    }
+
+    @Test("no currency is a currency of its own, \"?\" as in the backend's summary", arguments: [nil, "", "  "])
+    func unknownCurrency(code: String?) {
+        let unknown = account(3, [("2026-12-01", 1000), ("2026-12-02", 1100)], currency: code)
+        let other = account(4, [("2026-12-01", 1000), ("2026-12-02", 1100)], currency: nil)
+        let together = TimeWeightedReturn.accounts([unknown, other], asOf: day("2026-12-08"))
+        #expect(together.currencies == ["?"])
+        #expect(together[.sinceOrigin].value == dec("0.1"))
+        let mixed = TimeWeightedReturn.accounts([euros, unknown], asOf: day("2026-12-08"))
+        expectRefused(mixed, currencies: ["?", "EUR"])
+    }
+
+    @Test("a member without a value up to the as-of day does not bring its currency in")
+    func uncountedMember() {
+        let later = account(5, [("2026-12-20", 1000)], currency: "USD")
+        let report = TimeWeightedReturn.accounts([euros, later], asOf: day("2026-12-08"))
+        #expect(report.currencies == ["EUR"])
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+    }
+
+    @Test("a class with a position and an account in two currencies has no figure")
+    func mixedClass() {
+        let fund = position(
+            1, currency: "USD",
+            [snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100)])
+        expectRefused(
+            TimeWeightedReturn.assetClass(positions: [fund], accounts: [euros], asOf: day("2026-12-08")),
+            currencies: ["EUR", "USD"])
+        let twoFunds = TimeWeightedReturn.assetClass(
+            positions: [fund, position(2, currency: "CHF", [snapshot("2026-12-01", q: 1, u: 1, v: 1)])], accounts: [],
+            asOf: day("2026-12-08"))
+        expectRefused(twoFunds, currencies: ["CHF", "USD"])
+    }
+
+    @Test("a line is in its own currency")
+    func lineCurrency() {
+        let fund = position(
+            1, currency: "usd",
+            [snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100)])
+        let report = TimeWeightedReturn.line(fund, asOf: day("2026-12-08"))
+        #expect(report.currencies == ["USD"])
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+    }
+
+    @Test("a portfolio in two currencies: no global figure, each account and line keeps its own")
+    func mixedPortfolio() {
+        let fund = position(
+            1, currency: "USD",
+            [snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100)])
+        let returns = TimeWeightedReturn.portfolio(
+            accounts: [
+                PortfolioAccount(history: euros, inScope: true, lineOfClass: "cash"),
+                PortfolioAccount(history: dollars, inScope: true, lineOfClass: "cash"),
+            ],
+            positions: [PortfolioPosition(history: fund, assetClass: "equities")], asOf: day("2026-12-08"))
+        expectRefused(returns.global, currencies: ["EUR", "USD"])
+        expectRefused(returns.perClass["cash"]!, currencies: ["EUR", "USD"])
+        #expect(returns.perClass["equities"]?[.sinceOrigin].value == dec("0.1"))
+        #expect(returns.perAccount[1]?[.sinceOrigin].value == dec("0.1"))
+        #expect(returns.perAccount[2]?.currencies == ["USD"])
+        #expect(returns.perLine[1]?[.sinceOrigin].value == dec("0.1"))
+        // Out of scope, the other currency does not touch the global figure.
+        let scoped = TimeWeightedReturn.portfolio(
+            accounts: [
+                PortfolioAccount(history: euros, inScope: true, lineOfClass: String?.none),
+                PortfolioAccount(history: dollars, inScope: false, lineOfClass: nil),
+            ], positions: [], asOf: day("2026-12-08"))
+        #expect(scoped.global[.sinceOrigin].value == dec("0.1"))
     }
 }
 
@@ -485,7 +708,7 @@ struct LineReturnTests {
     @Test("the return of a line is the chain of its unit values, whatever is bought or sold")
     func unitValueChain() {
         let line = PositionHistory(
-            id: 501,
+            id: 501, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-03", q: 20, u: 110, v: 2200),
                 snapshot("2026-12-05", q: 5, u: 99, v: 495),
@@ -500,7 +723,7 @@ struct LineReturnTests {
     @Test("snapshots without a unit value are ignored; the history starts at the first unit value")
     func missingUnitValues() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-11-30", q: 10, u: nil, v: 900), snapshot("2026-12-01", q: 10, u: 100, v: 1000),
                 snapshot("2026-12-02", q: 10, u: nil, v: 5000), snapshot("2026-12-03", q: 10, u: 105, v: 1050),
@@ -513,7 +736,7 @@ struct LineReturnTests {
     @Test("a zero unit value: the next day is skipped and reported, no division by zero")
     func zeroUnitValue() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 1, u: 0, v: 0), snapshot("2026-12-02", q: 1, u: 50, v: 50),
                 snapshot("2026-12-03", q: 1, u: 55, v: 55),
@@ -526,7 +749,7 @@ struct LineReturnTests {
     @Test("the unit value of a deleted row is not a price: the chain stops at the last one before it")
     func deletedRowHasNoPrice() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
                 PositionSnapshot(day: day("2026-12-03"), quantity: 0, unitValue: 0, valuation: 0, deleted: true),
@@ -538,7 +761,7 @@ struct LineReturnTests {
 
     @Test("a line without any unit value has no figure")
     func noUnitValue() {
-        let line = PositionHistory(id: 1, snapshots: [snapshot("2026-12-01", q: nil, u: nil, v: 1000)])
+        let line = PositionHistory(id: 1, currency: "EUR", snapshots: [snapshot("2026-12-01", q: nil, u: nil, v: 1000)])
         let report = TimeWeightedReturn.line(line, asOf: day("2026-12-08"))
         #expect(report.historyStart == nil)
         #expect(report[.sinceOrigin].value == nil)
@@ -550,19 +773,19 @@ struct ClassReturnTests {
     @Test("a purchase, a new line and a full sale are flows; the class earns what its lines of the day before earn")
     func quantityChangesAreFlows() {
         let first = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000),
                 snapshot("2026-12-02", q: 20, u: 110, v: 2200),  // 10 more bought at 110: flow +1,100, gain 100
             ])
         let second = PositionHistory(
-            id: 2,
+            id: 2, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 5, u: 200, v: 1000),
                 snapshot("2026-12-04", q: 0, u: 210, v: 0),  // all sold at 210: flow -1,050, gain 50
             ])
         let third = PositionHistory(
-            id: 3,
+            id: 3, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-03", q: 1, u: 500, v: 500),  // new line: its value comes in as a flow
                 snapshot("2026-12-04", q: 1, u: 550, v: 550),  // gain 50
@@ -580,7 +803,7 @@ struct ClassReturnTests {
     @Test("without a valuation the value is quantity times unit value")
     func valuationFromQuantityAndUnitValue() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: nil), snapshot("2026-12-02", q: 10, u: 110, v: nil),
             ])
@@ -591,7 +814,7 @@ struct ClassReturnTests {
     @Test("an unchanged quantity needs no unit value: the change of valuation is the gain")
     func sameQuantityWithoutUnitValue() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: nil, v: 1000), snapshot("2026-12-02", q: 10, u: nil, v: 1100),
             ])
@@ -603,17 +826,17 @@ struct ClassReturnTests {
     @Test("a change that cannot be split into flow and gain counts as a flow and makes the class approximate")
     func unsplittableChange() {
         let noQuantity = PositionHistory(
-            id: 9,
+            id: 9, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: nil, u: nil, v: 1000), snapshot("2026-12-02", q: nil, u: nil, v: 1100),
             ])
         let noUnitValue = PositionHistory(
-            id: 4,
+            id: 4, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 20, u: nil, v: 2100),
             ])
         let fine = PositionHistory(
-            id: 5,
+            id: 5, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
             ])
@@ -631,7 +854,7 @@ struct ClassReturnTests {
             12, [("2026-12-01", 1000), ("2026-12-02", 1510)],
             flows: [("2026-12-02", 500, "deposit"), ("2026-12-02", 10, "profit")])
         let fund = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 103, v: 1030),
             ])
@@ -645,19 +868,19 @@ struct ClassReturnTests {
     @Test("a deleted row ends the position: its value leaves as a flow, whatever the row still carries")
     func deletedPosition() {
         let sold = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000),
                 PositionSnapshot(day: day("2026-12-03"), quantity: 10, unitValue: 100, valuation: 1000, deleted: true),
             ])
         let soldWithoutFields = PositionHistory(
-            id: 2,
+            id: 2, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: nil, u: nil, v: 1000),
                 PositionSnapshot(day: day("2026-12-03"), quantity: nil, unitValue: nil, valuation: nil, deleted: true),
             ])
         let kept = PositionHistory(
-            id: 3,
+            id: 3, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
                 snapshot("2026-12-04", q: 10, u: 121, v: 1210),
@@ -674,14 +897,14 @@ struct ClassReturnTests {
     @Test("a position bought again after a deleted row comes back in as a flow")
     func deletedThenBoughtAgain() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000),
                 PositionSnapshot(day: day("2026-12-02"), quantity: 10, unitValue: 100, valuation: 1000, deleted: true),
                 snapshot("2026-12-04", q: 10, u: 120, v: 1200), snapshot("2026-12-05", q: 10, u: 132, v: 1320),
             ])
         let other = PositionHistory(
-            id: 2,
+            id: 2, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 1, u: 1000, v: 1000), snapshot("2026-12-06", q: 1, u: 1100, v: 1100),
             ])
@@ -696,7 +919,7 @@ struct ClassReturnTests {
     @Test("unit values of the Powens backfill (no quantity, no valuation) feed the line, not the class")
     func backfilledUnitValues() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-11-01", q: nil, u: 80, v: nil), snapshot("2026-11-15", q: nil, u: 90, v: nil),
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
@@ -713,7 +936,7 @@ struct ClassReturnTests {
     @Test("a snapshot with nothing to value is ignored")
     func emptySnapshot() {
         let line = PositionHistory(
-            id: 1,
+            id: 1, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: nil, u: nil, v: nil),
                 snapshot("2026-12-03", q: 10, u: 110, v: 1100),
@@ -734,7 +957,7 @@ private enum SyntheticClass: Hashable, Sendable {
 struct PortfolioReturnTests {
     private func portfolio<Class: Hashable & Sendable>(cash: Class, equities: Class) -> PortfolioReturns<Class> {
         let checking = AccountHistory(
-            id: 11,
+            id: 11, currency: "EUR",
             values: [
                 DatedValue(day: day("2026-12-01"), value: 500), DatedValue(day: day("2026-12-02"), value: 5000),
             ], transactions: [])
@@ -744,12 +967,12 @@ struct PortfolioReturnTests {
             13, [("2026-12-01", 2000), ("2026-12-02", 2700)],
             flows: [("2026-12-02", 500, "deposit"), ("2026-12-02", -500, "market_order")])
         let etf = PositionHistory(
-            id: 501,
+            id: 501, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 10, u: 150, v: 1500), snapshot("2026-12-02", q: 13, u: 165, v: 2145),
             ])
         let fund = PositionHistory(
-            id: 502,
+            id: 502, currency: "EUR",
             snapshots: [
                 snapshot("2026-12-01", q: 5, u: 100, v: 500), snapshot("2026-12-02", q: 5, u: 101, v: 505),
             ])

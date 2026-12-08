@@ -67,8 +67,16 @@ public struct ReturnReport: Equatable, Sendable {
     /// Positions with a change of valuation that could not be split into flow and gain (no quantity, or a new
     /// quantity without a unit value), in ascending order: that change counts as a flow.
     public let approximatePositions: [Int]
+    /// The currencies of the members that count, as upper-case codes in ascending order, "?" for a member without
+    /// one (the key of the backend's summary). More than one: the report has no figure at all, the app has no
+    /// exchange rates and amounts of two currencies are never added up.
+    public let currencies: [String]
     /// Days with a gain or a loss, in ascending order; every other day has a return of zero.
     let links: [DayLink]
+
+    /// `true` when the members are in more than one currency: every period is without a figure and `historyStart` is
+    /// `nil`. Compute one currency at a time.
+    public var hasMixedCurrencies: Bool { currencies.count > 1 }
 
     /// `true` when a figure of this report rests on an assumption: show it as approximate.
     public var isApproximate: Bool { !approximateAccounts.isEmpty || !approximatePositions.isEmpty }
