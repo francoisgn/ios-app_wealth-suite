@@ -29,6 +29,7 @@ public enum ReturnPeriod: CaseIterable, Hashable, Sendable {
 
 /// The return over one period, or the reason there is none.
 public struct PeriodReturn: Equatable, Sendable {
+    /// The period this figure is for.
     public let period: ReturnPeriod
     /// Cumulative time-weighted return as a fraction (0.1 is 10 %), never annualised; `nil` when the history does
     /// not cover the period: show "—" and `historyStart`, never a figure.

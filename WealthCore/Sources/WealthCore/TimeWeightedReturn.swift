@@ -28,9 +28,12 @@ import Foundation
 
 /// The closing value of an account on a day.
 public struct DatedValue: Equatable, Sendable {
+    /// The day the value closes.
     public let day: LocalDay
+    /// Value at the close of `day`, flows of the day included.
     public let value: Decimal
 
+    /// A closing value on a day.
     public init(day: LocalDay, value: Decimal) {
         self.day = day
         self.value = value
@@ -39,11 +42,14 @@ public struct DatedValue: Equatable, Sendable {
 
 /// A transaction of an account: signed amount (money in > 0) and the Powens type that tells flows from performance.
 public struct DatedTransaction: Equatable, Sendable {
+    /// The day the transaction is posted to the account (the backend's `date`).
     public let day: LocalDay
+    /// Signed amount: money in is positive.
     public let value: Decimal
     /// Powens `type`, as served; `nil` or unknown counts as a flow (`ExternalFlow`).
     public let type: String?
 
+    /// A transaction on a day.
     public init(day: LocalDay, value: Decimal, type: String?) {
         self.day = day
         self.value = value
@@ -54,11 +60,14 @@ public struct DatedTransaction: Equatable, Sendable {
 /// What is known of one account: a value on the days it was observed (the last one is carried forward on the others)
 /// and its transactions. Order does not matter; of two values on the same day, the later one in the array wins.
 public struct AccountHistory: Equatable, Sendable {
+    /// The backend's account id; reports name approximate accounts by it.
     public let id: Int
+    /// Closing values on the days the account was observed.
     public let values: [DatedValue]
     /// Empty means the flows are unknown: the returns that include this account are marked approximate.
     public let transactions: [DatedTransaction]
 
+    /// The history of one account.
     public init(id: Int, values: [DatedValue], transactions: [DatedTransaction]) {
         self.id = id
         self.values = values
@@ -68,11 +77,16 @@ public struct AccountHistory: Equatable, Sendable {
 
 /// A position as observed on a day; each field may be missing, as in the backend's rows.
 public struct PositionSnapshot: Equatable, Sendable {
+    /// The day of the observation.
     public let day: LocalDay
+    /// Number of units held at the close of `day`.
     public let quantity: Decimal?
+    /// Value of one unit on `day` (the backend's `unitvalue`).
     public let unitValue: Decimal?
+    /// Value of the position; quantity times unit value stands in when it is missing.
     public let valuation: Decimal?
 
+    /// A position as observed on a day.
     public init(day: LocalDay, quantity: Decimal?, unitValue: Decimal?, valuation: Decimal?) {
         self.day = day
         self.quantity = quantity
@@ -84,9 +98,12 @@ public struct PositionSnapshot: Equatable, Sendable {
 /// The snapshots of one position (a line), in any order; the last one is carried forward between two of them. A
 /// position that is sold stays in the series with a quantity and a valuation of zero.
 public struct PositionHistory: Equatable, Sendable {
+    /// The backend's investment id; reports name approximate positions by it.
     public let id: Int
+    /// What was observed of the position, one snapshot per change.
     public let snapshots: [PositionSnapshot]
 
+    /// The history of one position.
     public init(id: Int, snapshots: [PositionSnapshot]) {
         self.id = id
         self.snapshots = snapshots
@@ -95,6 +112,7 @@ public struct PositionHistory: Equatable, Sendable {
 
 /// An account as the caller classified it. `Class` is the caller's asset-class type, opaque to the engine.
 public struct PortfolioAccount<Class: Hashable & Sendable>: Sendable {
+    /// Its values and transactions.
     public let history: AccountHistory
     /// Counts in the global figure (the caller leaves current accounts and debts out).
     public let inScope: Bool
@@ -102,6 +120,7 @@ public struct PortfolioAccount<Class: Hashable & Sendable>: Sendable {
     /// its positions carry the classes.
     public let lineOfClass: Class?
 
+    /// An account with the caller's classification.
     public init(history: AccountHistory, inScope: Bool, lineOfClass: Class?) {
         self.history = history
         self.inScope = inScope
@@ -111,9 +130,12 @@ public struct PortfolioAccount<Class: Hashable & Sendable>: Sendable {
 
 /// A position and the asset class the caller gave it.
 public struct PortfolioPosition<Class: Hashable & Sendable>: Sendable {
+    /// Its snapshots.
     public let history: PositionHistory
+    /// The caller's class for this position.
     public let assetClass: Class
 
+    /// A position with the caller's classification.
     public init(history: PositionHistory, assetClass: Class) {
         self.history = history
         self.assetClass = assetClass
@@ -124,6 +146,7 @@ public struct PortfolioPosition<Class: Hashable & Sendable>: Sendable {
 public struct PortfolioReturns<Class: Hashable & Sendable>: Sendable {
     /// All accounts in scope together.
     public let global: ReturnReport
+    /// Each asset class: its positions, and the accounts counted as one line of it.
     public let perClass: [Class: ReturnReport]
     /// Price return of each position, by position id.
     public let perLine: [Int: ReturnReport]

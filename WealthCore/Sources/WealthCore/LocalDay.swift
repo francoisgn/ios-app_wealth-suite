@@ -58,8 +58,11 @@ public struct LocalDay: Hashable, Comparable, Sendable, CustomStringConvertible 
         return calendar
     }
 
+    /// Gregorian year.
     public var year: Int { civil.year }
+    /// Month of the year, 1 to 12.
     public var month: Int { civil.month }
+    /// Day of the month, from 1.
     public var day: Int { civil.day }
 
     /// The day `days` later (earlier when negative).
@@ -83,6 +86,7 @@ public struct LocalDay: Hashable, Comparable, Sendable, CustomStringConvertible 
         other.daysSince1970 - daysSince1970
     }
 
+    /// Earlier days first.
     public static func < (lhs: LocalDay, rhs: LocalDay) -> Bool {
         lhs.daysSince1970 < rhs.daysSince1970
     }
