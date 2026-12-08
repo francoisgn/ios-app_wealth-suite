@@ -85,18 +85,23 @@ public struct PositionSnapshot: Equatable, Sendable {
     public let unitValue: Decimal?
     /// Value of the position; quantity times unit value stands in when it is missing.
     public let valuation: Decimal?
+    /// The backend's `deleted`: the position ended on `day`. It is worth zero from then on and what it was worth
+    /// leaves as a sale (a flow), not as a loss; the other fields of such a row are not read.
+    public let deleted: Bool
 
     /// A position as observed on a day.
-    public init(day: LocalDay, quantity: Decimal?, unitValue: Decimal?, valuation: Decimal?) {
+    public init(day: LocalDay, quantity: Decimal?, unitValue: Decimal?, valuation: Decimal?, deleted: Bool = false) {
         self.day = day
         self.quantity = quantity
         self.unitValue = unitValue
         self.valuation = valuation
+        self.deleted = deleted
     }
 }
 
 /// The snapshots of one position (a line), in any order; the last one is carried forward between two of them. A
-/// position that is sold stays in the series with a quantity and a valuation of zero.
+/// position that ended has a `deleted` snapshot (or one with a quantity and a valuation of zero). Snapshots that
+/// only carry a unit value (the Powens backfill) feed the line's return and are ignored by the class.
 public struct PositionHistory: Equatable, Sendable {
     /// The backend's investment id; reports name approximate positions by it.
     public let id: Int
@@ -169,7 +174,8 @@ public enum TimeWeightedReturn {
         var chain = ChainBuilder(asOf: asOf)
         var unitValues: [LocalDay: Decimal] = [:]
         for snapshot in position.snapshots {
-            if let unitValue = snapshot.unitValue { unitValues[snapshot.day] = unitValue }
+            // A deleted row marks the end of the position: whatever unit value it carries is not a price.
+            if let unitValue = snapshot.unitValue, !snapshot.deleted { unitValues[snapshot.day] = unitValue }
         }
         chain.add(values: unitValues, flows: [:])
         return chain.report(approximateAccounts: [], approximatePositions: [])
@@ -237,7 +243,9 @@ public enum TimeWeightedReturn {
         // One snapshot per day (the later one in the array wins), only those that can be valued, oldest first.
         var perDay: [LocalDay: (value: Decimal, snapshot: PositionSnapshot)] = [:]
         for snapshot in position.snapshots where snapshot.day <= asOf {
-            if let valuation = snapshot.valuation {
+            if snapshot.deleted {
+                perDay[snapshot.day] = (0, snapshot)
+            } else if let valuation = snapshot.valuation {
                 perDay[snapshot.day] = (valuation, snapshot)
             } else if let quantity = snapshot.quantity, let unitValue = snapshot.unitValue {
                 perDay[snapshot.day] = (quantity * unitValue, snapshot)
@@ -248,6 +256,11 @@ public enum TimeWeightedReturn {
         var isApproximate = false
         for (previous, current) in zip(ordered, ordered.dropFirst()) {
             let change = current.value - previous.value
+            if current.snapshot.deleted || previous.snapshot.deleted {
+                // The end of a position is a sale and what comes after it a new purchase (backend contract).
+                flows[current.snapshot.day] = change
+                continue
+            }
             if let before = previous.snapshot.quantity, let after = current.snapshot.quantity {
                 if after == before { continue }  // nothing bought or sold: the whole change is a gain
                 if let unitValue = current.snapshot.unitValue {

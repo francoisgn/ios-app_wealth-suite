@@ -523,6 +523,19 @@ struct LineReturnTests {
         #expect(report[.sinceOrigin].skippedDays == [day("2026-12-02")])
     }
 
+    @Test("the unit value of a deleted row is not a price: the chain stops at the last one before it")
+    func deletedRowHasNoPrice() {
+        let line = PositionHistory(
+            id: 1,
+            snapshots: [
+                snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
+                PositionSnapshot(day: day("2026-12-03"), quantity: 0, unitValue: 0, valuation: 0, deleted: true),
+            ])
+        let report = TimeWeightedReturn.line(line, asOf: day("2026-12-08"))
+        #expect(report[.sinceOrigin].value == dec("0.1"))
+        #expect(report.skippedDays.isEmpty)
+    }
+
     @Test("a line without any unit value has no figure")
     func noUnitValue() {
         let line = PositionHistory(id: 1, snapshots: [snapshot("2026-12-01", q: nil, u: nil, v: 1000)])
@@ -625,6 +638,76 @@ struct ClassReturnTests {
         let report = TimeWeightedReturn.assetClass(positions: [fund], accounts: [passbook], asOf: day("2026-12-08"))
         #expect(report[.sinceOrigin].value == dec("0.02"))
         #expect(!report.isApproximate)
+    }
+
+    // Backend contract (ios-app_wealth-suite_backend, draft PR #20 at 56cddb7, README): a `deleted` row of
+    // `/api/investments/history` ends the position, valuation 0 from then on; the final change is a sale, not a loss.
+    @Test("a deleted row ends the position: its value leaves as a flow, whatever the row still carries")
+    func deletedPosition() {
+        let sold = PositionHistory(
+            id: 1,
+            snapshots: [
+                snapshot("2026-12-01", q: 10, u: 100, v: 1000),
+                PositionSnapshot(day: day("2026-12-03"), quantity: 10, unitValue: 100, valuation: 1000, deleted: true),
+            ])
+        let soldWithoutFields = PositionHistory(
+            id: 2,
+            snapshots: [
+                snapshot("2026-12-01", q: nil, u: nil, v: 1000),
+                PositionSnapshot(day: day("2026-12-03"), quantity: nil, unitValue: nil, valuation: nil, deleted: true),
+            ])
+        let kept = PositionHistory(
+            id: 3,
+            snapshots: [
+                snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
+                snapshot("2026-12-04", q: 10, u: 121, v: 1210),
+            ])
+        let report = TimeWeightedReturn.assetClass(
+            positions: [sold, soldWithoutFields, kept], accounts: [], asOf: day("2026-12-08"))
+        // 2 Dec: 100 on 3,000. 3 Dec: 2,000 leave, no gain. 4 Dec: 110 on the 1,100 that remain.
+        let expected = (1 + Decimal(100) / 3000) * (1 + Decimal(110) / 1100) - 1
+        #expect(rounded(report[.sinceOrigin].value, 20) == rounded(expected, 20))
+        #expect(!report.isApproximate)
+        #expect(report.skippedDays.isEmpty)
+    }
+
+    @Test("a position bought again after a deleted row comes back in as a flow")
+    func deletedThenBoughtAgain() {
+        let line = PositionHistory(
+            id: 1,
+            snapshots: [
+                snapshot("2026-12-01", q: 10, u: 100, v: 1000),
+                PositionSnapshot(day: day("2026-12-02"), quantity: 10, unitValue: 100, valuation: 1000, deleted: true),
+                snapshot("2026-12-04", q: 10, u: 120, v: 1200), snapshot("2026-12-05", q: 10, u: 132, v: 1320),
+            ])
+        let other = PositionHistory(
+            id: 2,
+            snapshots: [
+                snapshot("2026-12-01", q: 1, u: 1000, v: 1000), snapshot("2026-12-06", q: 1, u: 1100, v: 1100),
+            ])
+        let report = TimeWeightedReturn.assetClass(positions: [line, other], accounts: [], asOf: day("2026-12-08"))
+        // The 1,200 of the 4th are a purchase, though the quantity equals the one of the deleted row. Then 120 on
+        // 2,200 on the 5th and 100 on 2,320 on the 6th.
+        let expected = (1 + Decimal(120) / 2200) * (1 + Decimal(100) / 2320) - 1
+        #expect(rounded(report[.sinceOrigin].value, 20) == rounded(expected, 20))
+        #expect(!report.isApproximate)
+    }
+
+    @Test("unit values of the Powens backfill (no quantity, no valuation) feed the line, not the class")
+    func backfilledUnitValues() {
+        let line = PositionHistory(
+            id: 1,
+            snapshots: [
+                snapshot("2026-11-01", q: nil, u: 80, v: nil), snapshot("2026-11-15", q: nil, u: 90, v: nil),
+                snapshot("2026-12-01", q: 10, u: 100, v: 1000), snapshot("2026-12-02", q: 10, u: 110, v: 1100),
+            ])
+        let classReport = TimeWeightedReturn.assetClass(positions: [line], accounts: [], asOf: day("2026-12-08"))
+        #expect(classReport.historyStart == day("2026-12-01"))
+        #expect(classReport[.sinceOrigin].value == dec("0.1"))
+        #expect(!classReport.isApproximate)
+        let lineReport = TimeWeightedReturn.line(line, asOf: day("2026-12-08"))
+        #expect(lineReport.historyStart == day("2026-11-01"))
+        #expect(rounded(lineReport[.sinceOrigin].value, 20) == dec("0.375"))
     }
 
     @Test("a snapshot with nothing to value is ignored")
