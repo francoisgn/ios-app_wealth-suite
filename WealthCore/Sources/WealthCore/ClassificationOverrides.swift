@@ -8,19 +8,18 @@ import Foundation
 /// `{"version": 1, "envelopes": {"<account id>": "<Envelope raw value>"},
 ///   "assetClasses": {"<investment id>": "<AssetClass raw value>"},
 ///   "accountAssetClasses": {"<account id>": "<AssetClass raw value>"}}`.
-/// Reading is tolerant: a missing or unreadable map is empty, unknown keys are ignored. Values are kept as text, so
-/// a value this version does not know (written by a later one) is ignored when classifying and still there after
-/// the next save. An override for an account or a position that no longer exists stays stored and has no effect.
+/// Reading is tolerant: a missing or unreadable map is empty, an entry that is not text is skipped, unknown keys are
+/// ignored. Values are kept as text, so a value this version does not know (written by a later one) is ignored when
+/// classifying and still there after the next save. This version always writes `"version": 1`: it writes only the
+/// three maps it knows, so it must not pass its file off as a later version's. An override for an account or a position that no longer exists stays stored and has no effect.
 public struct ClassificationOverrides: Codable, Equatable, Sendable {
     static let currentVersion = 1
 
-    private var version: Int
     private var envelopes: [String: String]
     private var assetClasses: [String: String]
     private var accountAssetClasses: [String: String]
 
     public init() {
-        version = Self.currentVersion
         envelopes = [:]
         assetClasses = [:]
         accountAssetClasses = [:]
@@ -32,11 +31,29 @@ public struct ClassificationOverrides: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // A file of a later version keeps its number when this version writes it back.
-        version = max((try? c.decodeIfPresent(Int.self, forKey: .version)) ?? Self.currentVersion, Self.currentVersion)
-        envelopes = (try? c.decodeIfPresent([String: String].self, forKey: .envelopes)) ?? [:]
-        assetClasses = (try? c.decodeIfPresent([String: String].self, forKey: .assetClasses)) ?? [:]
-        accountAssetClasses = (try? c.decodeIfPresent([String: String].self, forKey: .accountAssetClasses)) ?? [:]
+        envelopes = Self.map(c, .envelopes)
+        assetClasses = Self.map(c, .assetClasses)
+        accountAssetClasses = Self.map(c, .accountAssetClasses)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(Self.currentVersion, forKey: .version)
+        try c.encode(envelopes, forKey: .envelopes)
+        try c.encode(assetClasses, forKey: .assetClasses)
+        try c.encode(accountAssetClasses, forKey: .accountAssetClasses)
+    }
+
+    /// A text value, or nothing for any other JSON value: one odd entry must not lose its whole map.
+    private struct LenientText: Decodable {
+        let text: String?
+        init(from decoder: any Decoder) throws {
+            text = try? decoder.singleValueContainer().decode(String.self)
+        }
+    }
+
+    private static func map(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [String: String] {
+        ((try? c.decodeIfPresent([String: LenientText].self, forKey: key)) ?? [:]).compactMapValues(\.text)
     }
 
     /// The envelope the user chose for this account, if any.
@@ -102,13 +119,17 @@ public struct Classifier: Sendable {
 }
 
 public protocol ClassificationStore: Sendable {
-    func load() -> ClassificationOverrides
+    /// The stored overrides; none stored yet gives empty overrides.
+    /// - Returns: nil when something is stored and could not be read (I/O error, protected data not available yet):
+    ///   the caller must not save over it.
+    func load() -> ClassificationOverrides?
     /// - Returns: false when the overrides could not be written.
     func save(_ overrides: ClassificationOverrides) -> Bool
 }
 
 /// One JSON file. Unlike a cache it holds the user's own input: it is part of the backups, and a file that cannot
-/// be read is renamed (`classification-overrides.unreadable.json`), never deleted. It holds ids and class names, no
+/// be decoded is renamed (`classification-overrides.unreadable.json`), never deleted, and a file that cannot be read
+/// at all is left alone (`load` answers nil). It holds ids and class names, no
 /// amount. On iOS it is protected until the first unlock after a restart, not "complete": a file that is unreadable
 /// while the phone is locked would load as "no override", and the next save would then erase the user's choices.
 public struct FileClassificationStore: ClassificationStore {
@@ -118,8 +139,9 @@ public struct FileClassificationStore: ClassificationStore {
         fileURL = directory.appendingPathComponent("classification-overrides.json")
     }
 
-    public func load() -> ClassificationOverrides {
-        guard let data = try? Data(contentsOf: fileURL) else { return ClassificationOverrides() }
+    public func load() -> ClassificationOverrides? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return ClassificationOverrides() }
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
         guard let overrides = try? JSONDecoder().decode(ClassificationOverrides.self, from: data) else {
             let aside = fileURL.deletingLastPathComponent()
                 .appendingPathComponent("classification-overrides.unreadable.json")

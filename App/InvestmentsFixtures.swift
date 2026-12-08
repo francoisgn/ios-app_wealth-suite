@@ -36,7 +36,7 @@
             }
         }
 
-        func load() -> ClassificationOverrides { lock.withLock { overrides } }
+        func load() -> ClassificationOverrides? { lock.withLock { overrides } }
 
         func save(_ overrides: ClassificationOverrides) -> Bool {
             lock.withLock { self.overrides = overrides }

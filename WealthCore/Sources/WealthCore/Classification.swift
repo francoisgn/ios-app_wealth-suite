@@ -135,11 +135,18 @@ public enum AssetClass: String, Codable, CaseIterable, Sendable {
             case word(String)
             /// The beginning of a word (a stem: "obligat" finds "obligations" and "obligataire").
             case stem(String)
+            /// These whole words, one after the other ("fonds", "en", "euros").
+            case phrase([String])
 
             func matches(_ words: [String]) -> Bool {
                 switch self {
                 case .word(let text): words.contains(text)
                 case .stem(let text): words.contains { $0.hasPrefix(text) }
+                case .phrase(let phrase):
+                    phrase.count <= words.count
+                        && (0...(words.count - phrase.count)).contains { start in
+                            Array(words[start..<(start + phrase.count)]) == phrase
+                        }
                 }
             }
         }
@@ -154,15 +161,20 @@ public enum AssetClass: String, Codable, CaseIterable, Sendable {
 
     /// The matching table, French and English, first match wins. The order is the precedence: a rule sits above the
     /// more generic words its labels may contain (a euro fund is "invested in bonds", an SCPI has "parts et
-    /// actions", listed real estate is sold as "actions immobilières"). These are the app's own rules, written
+    /// actions", listed real estate is sold as "actions immobilières"). A euro fund is recognised by the phrase
+    /// only ("fonds en euros", "euro fund"): "euro" elsewhere in a fund's name ("fonds actions zone euro") is a
+    /// currency or a region, not a capital guarantee. These are the app's own rules, written
     /// against the two examples Powens gives; a real value that lands in "to classify" is a row to add here.
     /// Terms are compared with the words of the category in lower case, without diacritics.
     static let categoryRules: [CategoryRule] = [
         CategoryRule(
             assetClass: .euroFund,
-            anyOf: ["fonds", "fond", "fund", "funds", "support", "supports"].flatMap { noun in
-                [[.word(noun), .word("euro")], [.word(noun), .word("euros")]]
-            }),
+            anyOf: ["fonds", "fond", "support", "supports"].flatMap { noun -> [[CategoryRule.Term]] in
+                ["euro", "euros"].flatMap { euro in [[.phrase([noun, euro])], [.phrase([noun, "en", euro])]] }
+            } + [
+                [.phrase(["euro", "fund"])], [.phrase(["euro", "funds"])], [.phrase(["euros", "fund"])],
+                [.phrase(["euros", "funds"])],
+            ]),
         CategoryRule(
             assetClass: .moneyMarket,
             anyOf: [[.stem("monetaire")], [.word("money"), .word("market")]]),

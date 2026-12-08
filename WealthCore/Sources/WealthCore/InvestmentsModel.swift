@@ -16,13 +16,21 @@ public final class InvestmentsModel {
     private let client: APIClient
     private let store: any ClassificationStore
     private var overrides: ClassificationOverrides
+    /// False while the stored overrides exist and could not be read: nothing is saved over them. The changes made
+    /// meanwhile are kept in `unsaved` and merged into the stored overrides once they can be read.
+    private var storeWasRead: Bool
+    private var unsaved: [@MainActor (inout ClassificationOverrides) -> Void] = []
+    /// Number of the refresh started last: an older one that answers late changes nothing.
+    private var generation = 0
     private var accounts: [Account] = []
     private var investments: [Investment] = []
 
     public init(client: APIClient, store: any ClassificationStore) {
         self.client = client
         self.store = store
-        overrides = store.load()
+        let stored = store.load()
+        overrides = stored ?? ClassificationOverrides()
+        storeWasRead = stored != nil
     }
 
     /// Banner text: the classification change that was not saved, else the last refresh error. It promises the last
@@ -36,12 +44,16 @@ public final class InvestmentsModel {
     }
 
     /// Reads the accounts and the positions. The portfolio changes only when both arrived: never half of it.
+    /// When two refreshes overlap, only the one started last changes the state.
     public func refresh() async {
+        generation += 1
+        let mine = generation
         isLoading = true
-        defer { isLoading = false }
+        defer { if mine == generation { isLoading = false } }
         do {
             let accounts = try await client.accounts()
             let investments = try await client.investments()
+            guard mine == generation else { return }
             self.accounts = accounts
             self.investments = investments
             rebuild()
@@ -49,6 +61,7 @@ public final class InvestmentsModel {
         } catch .cancelled {
             return
         } catch {
+            guard mine == generation else { return }
             self.error = error
         }
     }
@@ -56,21 +69,34 @@ public final class InvestmentsModel {
     /// Sets the envelope of an account; nil goes back to the default. The unknown account has none to set.
     public func setEnvelope(_ envelope: Envelope?, for account: PortfolioAccount) {
         guard let id = account.accountID else { return }
-        overrides.setEnvelope(envelope, forAccount: id)
-        commit()
+        commit { $0.setEnvelope(envelope, forAccount: id) }
     }
 
     /// Sets the asset class of a line; nil goes back to the default.
     public func setAssetClass(_ assetClass: AssetClass?, for line: PortfolioLine) {
         switch line.source {
-        case .position(let id): overrides.setAssetClass(assetClass, forInvestment: id)
-        case .account(let id): overrides.setAssetClass(assetClass, forAccount: id)
+        case .position(let id): commit { $0.setAssetClass(assetClass, forInvestment: id) }
+        case .account(let id): commit { $0.setAssetClass(assetClass, forAccount: id) }
         }
-        commit()
     }
 
-    private func commit() {
-        saveFailed = !store.save(overrides)
+    /// Applies a change and saves. While the stored overrides cannot be read, the change only applies in memory:
+    /// saving would erase the choices already on the phone.
+    private func commit(_ change: @escaping @MainActor (inout ClassificationOverrides) -> Void) {
+        if !storeWasRead, var stored = store.load() {
+            // Readable again: the stored choices first, then this session's changes in order.
+            for earlier in unsaved { earlier(&stored) }
+            overrides = stored
+            unsaved = []
+            storeWasRead = true
+        }
+        change(&overrides)
+        if storeWasRead {
+            saveFailed = !store.save(overrides)
+        } else {
+            unsaved.append(change)
+            saveFailed = true
+        }
         if portfolio != nil { rebuild() }
     }
 

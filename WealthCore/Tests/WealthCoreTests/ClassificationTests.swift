@@ -121,6 +121,19 @@ struct AssetCategoryTests {
     }
 
     @Test(
+        "a euro fund is the phrase, not a fund that has 'euro' somewhere in its name",
+        arguments: [
+            ("Fonds actions zone euro", AssetClass.equities), ("Fund Euro Equity", .equities),
+            ("Fonds monétaire euro", .moneyMarket), ("Fonds obligataire euro", .bonds), ("Euro bonds fund", .bonds),
+            ("Fonds immobilier euro", .realEstate), ("Fonds diversifié euro", .toClassify),
+            ("Fonds en euro", .euroFund), ("Supports euros", .euroFund), ("Euro funds", .euroFund),
+            ("Contrat : fonds en euros garanti", .euroFund),
+        ])
+    func euroFundPhrase(_ category: String, _ expected: AssetClass) {
+        #expect(AssetClass(category: category) == expected)
+    }
+
+    @Test(
         "a word that only contains a keyword does not match",
         arguments: ["Transactions", "Fractions", "Scientifique", "Vagabonds", "Cashmere", "Eurofins"])
     func wholeWords(_ category: String) {

@@ -61,6 +61,21 @@ struct ClassificationOverridesTests {
         #expect(overrides.assetClass(ofInvestment: 501) == .bonds)
     }
 
+    @Test("one entry that is not text does not lose the other entries of its map")
+    func partialMap() throws {
+        let overrides = try decode(#"{"envelopes": {"1": "pea", "2": null, "3": 7, "4": "debts"}}"#)
+        #expect(overrides.envelope(ofAccount: 1) == .pea && overrides.envelope(ofAccount: 4) == .debts)
+        #expect(overrides.envelope(ofAccount: 2) == nil && overrides.envelope(ofAccount: 3) == nil)
+    }
+
+    @Test("this version always writes its own version number, whatever it read")
+    func writtenVersion() throws {
+        let overrides = try decode(#"{"version": 2, "envelopes": {"1": "pea"}, "somethingNew": {"a": "b"}}"#)
+        let data = try JSONEncoder().encode(overrides)
+        let any = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(any["version"] as? Int == 1 && any["somethingNew"] == nil)
+    }
+
     @Test("a value written by a later version is ignored, and still there after the next save")
     func unknownValues() throws {
         var overrides = try decode(
@@ -119,6 +134,17 @@ struct FileClassificationStoreTests {
         var overrides = ClassificationOverrides()
         overrides.setEnvelope(.pea, forAccount: 1)
         #expect(store.save(overrides) && store.load() == overrides)
+    }
+
+    @Test("a file that exists and cannot be read is not 'no override': the store says it could not read")
+    func unreadable() throws {
+        // A directory where the file should be: it exists, and reading it fails.
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileClassificationStore(directory: dir)
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        #expect(store.load() == nil)
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
     @Test("a save that cannot be written says so")

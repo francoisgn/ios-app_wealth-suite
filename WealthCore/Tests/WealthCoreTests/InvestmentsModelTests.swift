@@ -23,10 +23,65 @@ private final class MemoryStore: ClassificationStore, @unchecked Sendable {
     var saved: ClassificationOverrides
     var accepts = true
     init(_ initial: ClassificationOverrides = ClassificationOverrides()) { saved = initial }
-    func load() -> ClassificationOverrides { saved }
+    /// False: the stored overrides exist and cannot be read.
+    var readable = true
+    func load() -> ClassificationOverrides? { readable ? saved : nil }
     func save(_ overrides: ClassificationOverrides) -> Bool {
         if accepts { saved = overrides }
         return accepts
+    }
+}
+
+/// Holds its very first call until `release()`, then answers it with empty lists; every later call is answered at
+/// once with the full fixtures.
+private final class GatedTransport: Transport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private var held: CheckedContinuation<Void, Never>?
+    private var heldWaiter: CheckedContinuation<Void, Never>?
+    private var isHeld = false
+
+    func waitForHeldCall() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if isHeld {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                heldWaiter = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        let continuation = held
+        held = nil
+        lock.unlock()
+        continuation?.resume()
+    }
+
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        let isFirst = lock.withLock {
+            calls += 1
+            return calls == 1
+        }
+        let key = request.url.path == "/api/accounts" ? "accounts" : "investments"
+        if isFirst {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                held = continuation
+                isHeld = true
+                let waiter = heldWaiter
+                heldWaiter = nil
+                lock.unlock()
+                waiter?.resume()
+            }
+            return HTTPReply(status: 200, body: Data(#"{"\#(key)": []}"#.utf8))
+        }
+        let array = key == "accounts" ? portfolioAccountsJSON : portfolioInvestmentsJSON
+        return HTTPReply(status: 200, body: Data(#"{"\#(key)": \#(array)}"#.utf8))
     }
 }
 
@@ -160,6 +215,52 @@ struct InvestmentsModelTests {
         store.accepts = true
         m.setAssetClass(.equities, for: line)
         #expect(!m.saveFailed && m.banner == nil && store.saved.assetClass(ofInvestment: 32) == .equities)
+    }
+
+    @Test("stored overrides that cannot be read are never overwritten; changes are saved once they can be read")
+    func unreadableStore() async throws {
+        var stored = ClassificationOverrides()
+        stored.setEnvelope(.realEstate, forAccount: 6)
+        let store = MemoryStore(stored)
+        store.readable = false
+        let m = try model(
+            RoutedTransport(["/api/accounts": [accountsOK], "/api/investments": [investmentsOK]]), store: store)
+        await m.refresh()
+        let line = try #require(m.portfolio?.linesToClassify.first { $0.id == "i32" })
+        m.setAssetClass(.equities, for: line)
+        // Applied for the session, reported, and the stored choices are untouched.
+        #expect(m.portfolio?.linesToClassify.contains { $0.id == "i32" } == false)
+        #expect(m.saveFailed && store.saved == stored)
+
+        // The store becomes readable: the next change is merged into what was stored, with the earlier one.
+        store.readable = true
+        let other = try #require(m.portfolio?.linesToClassify.first { $0.id == "i34" })
+        m.setAssetClass(.bonds, for: other)
+        #expect(!m.saveFailed)
+        #expect(store.saved.envelope(ofAccount: 6) == .realEstate)
+        #expect(store.saved.assetClass(ofInvestment: 32) == .equities)
+        #expect(store.saved.assetClass(ofInvestment: 34) == .bonds)
+        #expect(m.portfolio?.accountsToClassify.isEmpty == true)
+    }
+
+    @Test("two refreshes at once: the one started last decides, even when the first one answers last")
+    func overlappingRefreshes() async throws {
+        let transport = GatedTransport()
+        let m = InvestmentsModel(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"), transport: transport, hasIdentity: { true }),
+            store: MemoryStore())
+        // First refresh: held at its first call.
+        let first = Task { await m.refresh() }
+        await transport.waitForHeldCall()
+        // Second refresh: answered at once with the full data.
+        await m.refresh()
+        #expect(m.portfolio?.allocations.first?.total == 23700)
+        // The first one is released with older, empty data: it must not replace the newer portfolio.
+        transport.release()
+        await first.value
+        #expect(m.portfolio?.allocations.first?.total == 23700)
+        #expect(!m.isLoading && m.error == nil)
     }
 
     @Test("the unknown account has no envelope to set")
