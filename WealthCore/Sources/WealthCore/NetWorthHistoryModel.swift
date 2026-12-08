@@ -1,0 +1,97 @@
+import Foundation
+import Observation
+
+/// State of the net worth history screen (issue #16). The rows kept on the phone are shown at once; a refresh
+/// pulls what is new, and when it fails the screen keeps what it has, with the error for a banner.
+@MainActor
+@Observable
+public final class NetWorthHistoryModel {
+    /// The span of the chart.
+    public var range: HistoryRange = .quarter
+    /// The currency the user chose; nil, or a currency that left the history, shows the first of `currencies`.
+    public var currency: String?
+    /// False once the backend answered that it does not have the endpoint (a version from before it): the app
+    /// hides the screen. A later refresh that succeeds brings it back.
+    public private(set) var isAvailable = true
+    /// The last refresh error, nil after a successful one. A cancelled refresh leaves it as it was.
+    public private(set) var error: APIError?
+    public private(set) var isLoading = false
+    /// Whether a refresh reached the backend since the screen opened: tells "nothing yet" from "not asked yet".
+    public private(set) var hasSynced = false
+
+    private var series: [String: [NetWorthPoint]] = [:]
+    private let client: APIClient
+    private let store: any BalanceHistoryStore
+    private let timeZone: TimeZone
+    private let now: @Sendable () -> Date
+
+    public init(
+        client: APIClient, store: any BalanceHistoryStore, timeZone: TimeZone = .current,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
+        self.client = client
+        self.store = store
+        self.timeZone = timeZone
+        self.now = now
+        series = NetWorthSeries.daily(store.load().rows, through: now(), timeZone: timeZone)
+    }
+
+    /// The currencies of the history, the unknown one last.
+    public var currencies: [String] { NetWorthSeries.ordered(series.keys) }
+
+    /// What to draw: the chosen currency over the chosen range; nil while the phone holds no observation.
+    public var history: NetWorthHistory? {
+        let listed = currencies
+        guard let shown = currency.flatMap({ listed.contains($0) ? $0 : nil }) ?? listed.first else { return nil }
+        return NetWorthHistory(
+            currency: shown, series: series[shown] ?? [], range: range, now: now(), timeZone: timeZone)
+    }
+
+    /// One sentence for the last error. It never carries a host or a body, and promises the stored history only
+    /// when there is one. Nothing for a backend without the endpoint: the screen is hidden instead.
+    public var banner: String? {
+        guard let error, isAvailable else { return nil }
+        let kept = !series.isEmpty
+        switch error {
+        case .unreachable, .timedOut:
+            return kept
+                ? "Backend unreachable. Showing the history kept on this iPhone."
+                : "Backend unreachable. No history on this iPhone yet."
+        case .certificateRequired, .certificateRefused:
+            return "This iPhone's client certificate is missing or refused. The history was not updated."
+        default:
+            return kept
+                ? "The history could not be updated. Showing the one kept on this iPhone."
+                : "The history could not be loaded."
+        }
+    }
+
+    /// Pulls the observations the phone does not have yet, keeps them and redraws.
+    public func refresh() async {
+        isLoading = true
+        defer { isLoading = false }
+        let before = store.load()
+        var state = before
+        var failure: APIError?
+        do {
+            try await BalanceHistorySync.pull(client, into: &state)
+        } catch {
+            failure = error
+        }
+        // Pages pulled before a failure are kept too: the next refresh resumes after them.
+        if state != before { store.save(state) }
+        series = NetWorthSeries.daily(state.rows, through: now(), timeZone: timeZone)
+        switch failure {
+        case nil:
+            error = nil
+            isAvailable = true
+            hasSynced = true
+        case .cancelled:
+            return
+        case .server(BalanceHistorySync.route, 404):
+            isAvailable = false
+        case .some(let failure):
+            error = failure
+        }
+    }
+}
