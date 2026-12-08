@@ -101,6 +101,25 @@ struct InvestmentDecodingTests {
     }
 }
 
+@Suite("Transaction decoding")
+struct TransactionTypeDecodingTests {
+    private func decode(_ json: String) throws -> [BankTransaction] {
+        try JSONDecoder().decode([BankTransaction].self, from: Data(json.utf8))
+    }
+
+    @Test("`type` (backend #18) is read as received; absent, null or of another type, it is nil and the row stays")
+    func type() throws {
+        let rows = try decode(
+            #"""
+            [{"id": 1, "id_account": 11, "date": "2026-12-05", "value": -42.1, "wording": "CB", "type": "card"},
+             {"id": 2, "type": "some_new_powens_type"}, {"id": 3, "type": null}, {"id": 4}, {"id": 5, "type": 7}]
+            """#)
+        #expect(rows.map(\.type) == ["card", "some_new_powens_type", nil, nil, nil])
+        #expect(rows[0].value == amount("-42.1") && rows[0].date == "2026-12-05" && rows[0].idAccount == 11)
+        #expect(rows[0].wording == "CB" && rows[4].id == 5)
+    }
+}
+
 @Suite("Classifier: override, then Powens data, then envelope")
 struct ClassifierTests {
     private let account = try! decodeAccounts(#"[{"id": 3, "type": "pea"}, {"id": 2, "type": "livret_a"}]"#)

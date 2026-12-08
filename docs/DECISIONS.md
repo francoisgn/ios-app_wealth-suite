@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-08 | app.classification | Two levels of classification: a tax envelope per account and an asset class per position; defaults come from the Powens data and the user can override them. | chat with the operator, 2026-12-08 (issue #25) | in force |
 | 2026-12-07 | app.mark-dark-reflection | In dark appearance (dark icon, dark README header, in-app mark in dark) the reflection of the mark is more marked: for each ring, its luminance contrast against the ring body is at least that of the matching light output; it stays a thin specular arc, never a glow, and the light outputs and the tinted icon do not change. | chat with the operator, 2026-12-07 (PR #22) | in force |
 | 2026-12-07 | app.mark-brass | The in-app mark has its own brass, asset `CerneMarkBrass` (`#C9A13F` light, `#E3BC5A` dark), used by the mark only; `CerneBrass` (`#9A7415` in light) stays for interface elements, where it carries meaning and needs contrast. | chat with the operator, 2026-12-07 (PR #22) | in force |
 | 2026-12-07 | app.mark-header-size | In the README headers the mark is enlarged so that its reflection reads at README size; the shading and the app icon (the reference) stay as they are. | chat with the operator, 2026-12-07 (PR #22) | in force |

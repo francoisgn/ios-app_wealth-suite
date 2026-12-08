@@ -48,11 +48,24 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
     public let date: String?
     public let value: Decimal?
     public let wording: String?
+    /// The Powens transaction type as received (`deposit`, `transfer`, `market_order`…; Powens may add values). Comes
+    /// with backend #18: nil from an older backend, and read leniently (an unexpected type gives nil, not a failure).
+    public let type: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case idAccount = "id_account"
-        case date, value, wording
+        case date, value, wording, type
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        idAccount = try c.decodeIfPresent(Int.self, forKey: .idAccount)
+        date = try c.decodeIfPresent(String.self, forKey: .date)
+        value = try c.decodeIfPresent(Decimal.self, forKey: .value)
+        wording = try c.decodeIfPresent(String.self, forKey: .wording)
+        type = try? c.decodeIfPresent(String.self, forKey: .type)
     }
 }
 
@@ -77,9 +90,10 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
     public let unitPrice: Decimal?
     /// Value date (Powens `vdate`), as the backend gives it.
     public let valueDate: String?
-    /// Position that no longer exists (Powens `deleted`: "Deletion date for investments that no longer exist (`null`
-    /// if still present)", https://docs.powens.com/api-reference/products/wealth-aggregation/investments). True for
-    /// a date text, `true` or a non-zero number, whichever the backend serves.
+    /// Position that no longer exists: the backend serves `deleted: true` "when Powens still lists the position with a
+    /// deletion date" (backend README, draft PR #20). A date text or a non-zero number is read as true as well, should
+    /// the raw Powens value ("Deletion date for investments that no longer exist (`null` if still present)",
+    /// https://docs.powens.com/api-reference/products/wealth-aggregation/investments) ever come through.
     public let isDeleted: Bool
 
     enum CodingKeys: String, CodingKey {
