@@ -112,7 +112,7 @@ Known, accepted differences between outputs:
   kernel. Geometry, gradient stops, reflection and opacities are the same numbers.
 - **Backend header, light**: its gradients (paper background, light of each ring) are drawn without CoreGraphics'
   dithering (`bandedGradient` in the script: flat stripes of the interpolated colour). Dithered, the paper gradient
-  under a 2560 × 960 canvas makes an 869 kB PNG, over the 500 kB the backend's pre-commit accepts; banded, 459 kB.
+  under a 2560 × 960 canvas makes an 869 kB PNG, over the 500 kB the backend's pre-commit accepts; banded, 458 kB.
   Same `Shading` numbers; measured on the app's light header drawn both ways, no pixel of the mark differs by more
   than one 8-bit level per channel. The other outputs keep the dithered gradient, byte for byte.
 - **Size**: nothing is scaled per output, so on a small rendering the reflection is thin: about 2 px on the 60 pt
@@ -124,7 +124,7 @@ Where it lives:
 |---|---|
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
 | README header, light / dark (2560 × 960) | `docs/design/header-light.png`, `header-dark.png`, rendered |
-| Backend README header, light / dark (2560 × 960): the app header's layout and mark, eyebrow "PERSONAL WEALTH SUITE · BACKEND", title "Wealth Suite Backend"; light on the sage paper gradient of the backend social preview, dark on the app header's dark | `docs/design/header-backend-light.png`, `header-backend-dark.png`, rendered; copied by hand to the backend repository as `docs/design/header-light.png`, `header-dark.png` (its PR quotes the commit of this repository that rendered them) |
+| Backend README header, light / dark (2560 × 960): the app header's layout and mark, eyebrow "PERSONAL WEALTH SUITE · BACKEND", title "Wealth SH : Backend" (`app.backend-header-title`); light on the sage paper gradient of the backend social preview, dark on the app header's dark | `docs/design/header-backend-light.png`, `header-backend-dark.png`, rendered; copied by hand to the backend repository as `docs/design/header-light.png`, `header-dark.png` (its PR quotes the commit of this repository that rendered them) |
 | GitHub social previews (1280 × 640): app on forest green, backend inverted on sage paper | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
 | In-app mark | `Rings` in `App/RootView.swift` (accent rings, `CerneMarkBrass` heart, the shared pebble shading in SwiftUI) |
 

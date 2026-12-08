@@ -93,8 +93,10 @@ enum Shading {
 /// A linear gradient without CoreGraphics' dithering: `bands` flat stripes across the start → end axis, each of
 /// the colour `drawLinearGradient` interpolates at its middle (straight line between stops, in sRGB). The colours
 /// are the same to within the dither (one 8-bit level); what goes is the per-pixel noise, which a PNG cannot
-/// compress: a 2560 × 960 header on a paper gradient weighs 869 kB dithered. Fills the current clip, like
-/// `drawLinearGradient` with both extend options.
+/// compress: a 2560 × 960 header on a paper gradient weighs 869 kB dithered. Fills the whole clip: the
+/// first and last colours run on past the ends of the axis, like `drawLinearGradient` with both extend options. The
+/// dithered calls of this script pass `options: []` and paint nothing past the ends; the two agree only because
+/// every clip drawn here lies within the axis (a ring covers about 0.15 to 0.85 of it).
 func bandedGradient(
     _ ctx: CGContext, _ stops: [(location: Double, color: NSColor)], start: CGPoint, end: CGPoint, bands: Int = 768
 ) {
@@ -419,9 +421,10 @@ for preview in previews {
 // docs/design/header-light.png and header-dark.png): the layout, mark and text colours of the app header. Light sits
 // on the sage paper of the backend social preview, dark is the app's dark header. The paper gradient makes the
 // light one too heavy for a README image when dithered (869 kB; the backend's pre-commit refuses a file over
-// 500 kB), so its gradients are banded: 459 kB. Dark has no background gradient and keeps the app header's pixels.
+// 500 kB), so its gradients are banded: 458 kB. Dark has no background gradient and keeps the app header's pixels.
 let backendKicker = "PERSONAL WEALTH SUITE  ·  BACKEND"
-let backendTitle = "Wealth Suite Backend"
+// The operator's wording, space before the colon included (docs/DECISIONS.md › app.backend-header-title).
+let backendTitle = "Wealth SH : Backend"
 let backendHeaders = [
     Header(
         file: "header-backend-light.png", kicker: backendKicker, title: backendTitle, background: paper.top,
