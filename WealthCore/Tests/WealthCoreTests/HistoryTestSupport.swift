@@ -3,7 +3,7 @@ import Foundation
 @testable import WealthCore
 
 /// Answers each request with the next reply of a script and records the requests.
-final class ScriptedTransport: Transport, @unchecked Sendable {
+final class HistoryTransport: Transport, @unchecked Sendable {
     private(set) var requests: [URLRequestSpec] = []
     private var replies: [Result<HTTPReply, APIError>]
 

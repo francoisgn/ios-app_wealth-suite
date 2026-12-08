@@ -20,7 +20,7 @@ struct BalanceHistoryRouteTests {
     @Test("after and limit go in the query; limit is clamped to 1...5000 and a negative cursor to 0")
     func query() async throws {
         let empty = historyPage([], next: 0)
-        let transport = ScriptedTransport([empty, empty, empty])
+        let transport = HistoryTransport([empty, empty, empty])
         let client = transport.client()
         _ = try await client.balanceHistory(after: 42, limit: 1000)
         _ = try await client.balanceHistory(after: -3, limit: 9000)
@@ -35,7 +35,7 @@ struct BalanceHistoryRouteTests {
 
     @Test("decodes rows, cursor, more and latest; null columns and unknown fields are tolerated")
     func decoding() async throws {
-        let transport = ScriptedTransport([.success(HTTPReply(status: 200, body: try fixture("balance-history")))])
+        let transport = HistoryTransport([.success(HTTPReply(status: 200, body: try fixture("balance-history")))])
         let page = try await transport.client().balanceHistory(after: 0, limit: 1000)
         #expect(page.next == 3 && page.more && page.latest == 7)
         #expect(page.rows.map(\.seq) == [1, 2, 3])
@@ -49,14 +49,14 @@ struct BalanceHistoryRouteTests {
     @Test("a backend from before `latest` still decodes; a row without `disabled` counts as enabled")
     func olderBackend() async throws {
         let body = #"{"rows": [{"seq": 1, "id_account": 4, "observed_at": "\#(day1)"}], "next": 1, "more": false}"#
-        let transport = ScriptedTransport([.success(HTTPReply(status: 200, body: Data(body.utf8)))])
+        let transport = HistoryTransport([.success(HTTPReply(status: 200, body: Data(body.utf8)))])
         let page = try await transport.client().balanceHistory(after: 0, limit: 10)
         #expect(page.latest == nil && page.rows.first?.disabled == false)
     }
 
     @Test("a backend without the endpoint answers 404, typed with the route")
     func missingEndpoint() async {
-        let transport = ScriptedTransport([.success(HTTPReply(status: 404, body: Data("Not Found".utf8)))])
+        let transport = HistoryTransport([.success(HTTPReply(status: 404, body: Data("Not Found".utf8)))])
         await #expect(throws: APIError.server(route: "/api/balances/history", status: 404)) {
             try await transport.client().balanceHistory(after: 0, limit: 10)
         }
@@ -71,7 +71,7 @@ struct BalanceHistorySyncTests {
 
     @Test("the first pull starts at 0 and follows `more` page by page with the cursor of each reply")
     func pages() async throws {
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             historyPage([a, b], next: 2, more: true, latest: 3), historyPage([c], next: 3, latest: 3),
         ])
         var state = StoredBalanceHistory.empty
@@ -82,7 +82,7 @@ struct BalanceHistorySyncTests {
 
     @Test("a later pull asks only for what is above the stored cursor and appends it")
     func incremental() async throws {
-        let transport = ScriptedTransport([historyPage([c], next: 3, latest: 3)])
+        let transport = HistoryTransport([historyPage([c], next: 3, latest: 3)])
         var state = stored(cursor: 2, [a, b])
         try await BalanceHistorySync.pull(transport.client(), into: &state)
         #expect(transport.queries == ["after=2&limit=1000"])
@@ -91,7 +91,7 @@ struct BalanceHistorySyncTests {
 
     @Test("nothing new: rows and cursor stay as they are")
     func nothingNew() async throws {
-        let transport = ScriptedTransport([historyPage([], next: 2, latest: 2)])
+        let transport = HistoryTransport([historyPage([], next: 2, latest: 2)])
         var state = stored(cursor: 2, [a, b])
         try await BalanceHistorySync.pull(transport.client(), into: &state)
         #expect(state == stored(cursor: 2, [a, b]))
@@ -100,7 +100,7 @@ struct BalanceHistorySyncTests {
     @Test("a cursor above `latest` means a restored database: the rows are replaced by a pull from 0")
     func restoredDatabase() async throws {
         let restored = observation(1, at: day1, 999)
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             historyPage([], next: 3, latest: 1), historyPage([restored], next: 1, latest: 1),
         ])
         var state = stored(cursor: 3, [a, b, c])
@@ -111,7 +111,7 @@ struct BalanceHistorySyncTests {
 
     @Test("a restored and empty database empties the phone too")
     func restoredEmpty() async throws {
-        let transport = ScriptedTransport([historyPage([], next: 3, latest: 0), historyPage([], next: 0, latest: 0)])
+        let transport = HistoryTransport([historyPage([], next: 3, latest: 0), historyPage([], next: 0, latest: 0)])
         var state = stored(cursor: 3, [a, b, c])
         try await BalanceHistorySync.pull(transport.client(), into: &state)
         #expect(state == .empty)
@@ -119,7 +119,7 @@ struct BalanceHistorySyncTests {
 
     @Test("a restored database whose new pull fails keeps the rows of the phone until a pull from 0 succeeds")
     func restoredThenUnreachable() async {
-        let transport = ScriptedTransport([historyPage([], next: 3, latest: 1), .failure(.unreachable)])
+        let transport = HistoryTransport([historyPage([], next: 3, latest: 1), .failure(.unreachable)])
         var state = stored(cursor: 3, [a, b, c])
         await #expect(throws: APIError.unreachable) {
             try await BalanceHistorySync.pull(transport.client(), into: &state)
@@ -130,7 +130,7 @@ struct BalanceHistorySyncTests {
     @Test("a restored database whose new pull fails after a first page shows no half history: the rows stay")
     func restoredThenFailureMidway() async {
         let restored = observation(1, at: day1, 999)
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             historyPage([], next: 3, latest: 2), historyPage([restored], next: 1, more: true, latest: 2),
             .failure(.unreachable),
         ])
@@ -143,7 +143,7 @@ struct BalanceHistorySyncTests {
 
     @Test("a failure in the middle keeps the pages already pulled, so the next pull resumes there")
     func failureMidway() async {
-        let transport = ScriptedTransport([historyPage([a, b], next: 2, more: true, latest: 3), .failure(.timedOut)])
+        let transport = HistoryTransport([historyPage([a, b], next: 2, more: true, latest: 3), .failure(.timedOut)])
         var state = StoredBalanceHistory.empty
         await #expect(throws: APIError.timedOut) {
             try await BalanceHistorySync.pull(transport.client(), into: &state, pageSize: 2)
@@ -153,7 +153,7 @@ struct BalanceHistorySyncTests {
 
     @Test("rows at or below the cursor are not stored twice")
     func duplicates() async throws {
-        let transport = ScriptedTransport([historyPage([b, c], next: 3, latest: 3)])
+        let transport = HistoryTransport([historyPage([b, c], next: 3, latest: 3)])
         var state = stored(cursor: 2, [a, b])
         try await BalanceHistorySync.pull(transport.client(), into: &state)
         #expect(state.rows.map(\.seq) == [1, 2, 3])
@@ -162,7 +162,7 @@ struct BalanceHistorySyncTests {
     @Test("`more` without a cursor that moves is a bad response, not an endless loop")
     func stuckCursor() async {
         let stuck = historyPage([], next: 2, more: true, latest: 9)
-        let transport = ScriptedTransport([stuck, stuck, stuck])
+        let transport = HistoryTransport([stuck, stuck, stuck])
         var state = stored(cursor: 2, [a, b])
         await #expect(throws: APIError.badResponse(route: "/api/balances/history")) {
             try await BalanceHistorySync.pull(transport.client(), into: &state)
@@ -174,7 +174,7 @@ struct BalanceHistorySyncTests {
     @Test("a restored database that still claims a `latest` below 0 is a bad response, not an endless loop")
     func restartOnce() async {
         let odd = historyPage([], next: 0, latest: -1)
-        let transport = ScriptedTransport([odd, odd, odd])
+        let transport = HistoryTransport([odd, odd, odd])
         var state = stored(cursor: 2, [a, b])
         await #expect(throws: APIError.badResponse(route: "/api/balances/history")) {
             try await BalanceHistorySync.pull(transport.client(), into: &state)

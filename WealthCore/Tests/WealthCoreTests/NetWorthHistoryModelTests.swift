@@ -11,7 +11,7 @@ private let dollars = observation(4, account: 2, at: "2026-12-08T08:00:00+00:00"
 private let route = "/api/balances/history"
 
 @MainActor
-private func model(_ transport: ScriptedTransport, _ store: InMemoryBalanceHistoryStore) -> NetWorthHistoryModel {
+private func model(_ transport: HistoryTransport, _ store: InMemoryBalanceHistoryStore) -> NetWorthHistoryModel {
     NetWorthHistoryModel(
         client: transport.client(), store: store, timeZone: timeZone("UTC"), now: { instant(now) })
 }
@@ -21,7 +21,7 @@ private func model(_ transport: ScriptedTransport, _ store: InMemoryBalanceHisto
 struct NetWorthHistoryModelTests {
     @Test("the rows kept on the phone are on screen before any request")
     func startsFromTheStore() {
-        let transport = ScriptedTransport([])
+        let transport = HistoryTransport([])
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
         let m = model(transport, store)
         #expect(transport.requests.isEmpty)
@@ -32,7 +32,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("a refresh pulls what is new, shows it and keeps it on the phone")
     func refresh() async {
-        let transport = ScriptedTransport([historyPage([c], next: 3, latest: 3)])
+        let transport = HistoryTransport([historyPage([c], next: 3, latest: 3)])
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
         let m = model(transport, store)
         await m.refresh()
@@ -44,7 +44,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("backend unreachable: the chart stays, drawn from the rows on the phone, and a banner says so")
     func unreachable() async {
-        let transport = ScriptedTransport([.failure(.unreachable)])
+        let transport = HistoryTransport([.failure(.unreachable)])
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
         let m = model(transport, store)
         await m.refresh()
@@ -56,7 +56,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("backend unreachable and nothing on the phone: the banner does not promise a history")
     func unreachableAndEmpty() async {
-        let transport = ScriptedTransport([.failure(.timedOut)])
+        let transport = HistoryTransport([.failure(.timedOut)])
         let m = model(transport, InMemoryBalanceHistoryStore())
         await m.refresh()
         #expect(m.history == nil && !m.hasSynced)
@@ -65,7 +65,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("pages pulled before a failure are kept and shown")
     func partialPull() async {
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             historyPage([a, b], next: 2, more: true, latest: 3), .failure(.unreachable),
         ])
         let store = InMemoryBalanceHistoryStore()
@@ -77,7 +77,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("a backend without the endpoint (404) hides the screen; the rows on the phone are not touched")
     func olderBackend() async {
-        let transport = ScriptedTransport([.success(HTTPReply(status: 404, body: Data()))])
+        let transport = HistoryTransport([.success(HTTPReply(status: 404, body: Data()))])
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
         let m = model(transport, store)
         await m.refresh()
@@ -87,7 +87,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("the screen comes back when the backend serves the endpoint again")
     func endpointBack() async {
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             .success(HTTPReply(status: 404, body: Data())), historyPage([a], next: 1, latest: 1),
         ])
         let m = model(transport, InMemoryBalanceHistoryStore())
@@ -99,7 +99,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("another server error keeps the screen and says the history is not up to date")
     func serverError() async {
-        let transport = ScriptedTransport([.success(HTTPReply(status: 500, body: Data()))])
+        let transport = HistoryTransport([.success(HTTPReply(status: 500, body: Data()))])
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
         let m = model(transport, store)
         await m.refresh()
@@ -109,7 +109,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("a cancelled refresh changes nothing")
     func cancelled() async {
-        let transport = ScriptedTransport([.failure(.unreachable), .failure(.cancelled)])
+        let transport = HistoryTransport([.failure(.unreachable), .failure(.cancelled)])
         let m = model(transport, InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b])))
         await m.refresh()
         await m.refresh()
@@ -117,9 +117,22 @@ struct NetWorthHistoryModelTests {
         #expect(m.history?.latest?.netWorth == 1500)
     }
 
+    @Test("two refreshes asked at the same time make one pull")
+    func oneRefreshAtATime() async {
+        let transport = HistoryTransport([historyPage([c], next: 3, latest: 3)])
+        let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b]))
+        let m = model(transport, store)
+        async let first: Void = m.refresh()
+        async let second: Void = m.refresh()
+        _ = await (first, second)
+        #expect(transport.requests.count == 1)
+        #expect(m.error == nil && !m.isLoading)
+        #expect(store.load() == StoredBalanceHistory(cursor: 3, rows: [a, b, c]))
+    }
+
     @Test("a successful refresh clears the error")
     func errorCleared() async {
-        let transport = ScriptedTransport([.failure(.unreachable), historyPage([], next: 2, latest: 2)])
+        let transport = HistoryTransport([.failure(.unreachable), historyPage([], next: 2, latest: 2)])
         let m = model(transport, InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [a, b])))
         await m.refresh()
         await m.refresh()
@@ -128,7 +141,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("history that starts today: current values, no chart")
     func startsToday() async {
-        let transport = ScriptedTransport([historyPage([c], next: 3, latest: 3)])
+        let transport = HistoryTransport([historyPage([c], next: 3, latest: 3)])
         let m = model(transport, InMemoryBalanceHistoryStore())
         await m.refresh()
         #expect(m.history?.hasChart == false && m.history?.latest?.netWorth == 1800)
@@ -136,7 +149,7 @@ struct NetWorthHistoryModelTests {
 
     @Test("a backend with no observation yet: synced, nothing to show")
     func emptyBackend() async {
-        let transport = ScriptedTransport([historyPage([], next: 0, latest: 0)])
+        let transport = HistoryTransport([historyPage([], next: 0, latest: 0)])
         let m = model(transport, InMemoryBalanceHistoryStore())
         await m.refresh()
         #expect(m.history == nil && m.hasSynced && m.error == nil)
@@ -146,7 +159,7 @@ struct NetWorthHistoryModelTests {
     func currencies() {
         let unknown = observation(5, account: 3, at: "2026-12-08T08:00:00+00:00", 7, currency: nil)
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 5, rows: [a, dollars, unknown]))
-        let m = model(ScriptedTransport([]), store)
+        let m = model(HistoryTransport([]), store)
         #expect(m.currencies == ["EUR", "USD", "?"])
         #expect(m.history?.currency == "EUR")
         m.currency = "USD"
@@ -156,7 +169,7 @@ struct NetWorthHistoryModelTests {
     @Test("a chosen currency that is no longer in the history falls back to the first one")
     func currencyGone() async {
         let restored = observation(1, at: "2026-12-08T08:00:00+00:00", 5)
-        let transport = ScriptedTransport([
+        let transport = HistoryTransport([
             historyPage([], next: 4, latest: 1), historyPage([restored], next: 1, latest: 1),
         ])
         let m = model(transport, InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 4, rows: [a, dollars])))
@@ -169,7 +182,7 @@ struct NetWorthHistoryModelTests {
     func range() {
         let old = observation(1, at: "2026-06-01T08:00:00+00:00", 400)
         let m = model(
-            ScriptedTransport([]), InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 3, rows: [old, b, c])))
+            HistoryTransport([]), InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 3, rows: [old, b, c])))
         m.range = .month
         #expect(m.history?.points.first?.day.text == "2026-11-08" && m.history?.change == 1400)
         m.range = .all

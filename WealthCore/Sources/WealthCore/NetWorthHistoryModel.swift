@@ -66,14 +66,17 @@ public final class NetWorthHistoryModel {
         }
     }
 
-    /// Pulls the observations the phone does not have yet, keeps them and redraws.
+    /// Pulls the observations the phone does not have yet, keeps them and redraws. A call made while another is
+    /// running does nothing (the screen asks at launch, on return to the foreground and on pull to refresh): two
+    /// pulls from the same cursor would write the same rows twice over each other.
     public func refresh() async {
+        guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         let before = store.load()
         var state = before
         var failure: APIError?
-        do {
+        do throws(APIError) {
             try await BalanceHistorySync.pull(client, into: &state)
         } catch {
             failure = error

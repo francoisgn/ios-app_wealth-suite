@@ -54,6 +54,11 @@ screens come next.
 | Refresh now | `POST /api/sync` | ⚪ to do |
 | Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
+| Net worth over time: chart over 1M / 3M / 1Y / all, assets, liabilities, liquid net worth, debt-to-assets | `GET /api/balances/history` | 🔵 computed on the phone from the balance observations it keeps (Linux-tested), screen built and captured on the simulator; opened with the launch argument `-screen history` until the summary screen links to it |
+
+The net worth history without a backend (Debug builds only): launch with `-fixtures -screen history`, and optionally
+`-fixtureScenario` followed by `history` (default), `startsToday`, `empty`, `unreachable` or `noEndpoint`; all values
+are invented, e.g. `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -screen history`.
 
 ## Quick start
 
