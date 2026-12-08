@@ -68,6 +68,19 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
     public let valuation: Decimal?
     /// Gain or loss as Powens gives it.
     public let diff: Decimal?
+    // The four fields below come with backend #18 (ios-app_wealth-suite_backend); an older backend does not send
+    // them. They are read leniently: absent, null or of an unexpected type gives nil (false for `isDeleted`), never
+    // a decoding failure of the whole list.
+    /// Powens `details.asset_category`: free text ("Actions", "Obligations"…), see `AssetClass.init(category:)`.
+    public let assetCategory: String?
+    /// Buy price of one unit (Powens `unitprice`).
+    public let unitPrice: Decimal?
+    /// Value date (Powens `vdate`), as the backend gives it.
+    public let valueDate: String?
+    /// Position that no longer exists (Powens `deleted`: "Deletion date for investments that no longer exist (`null`
+    /// if still present)", https://docs.powens.com/api-reference/products/wealth-aggregation/investments). True for
+    /// a date text, `true` or a non-zero number, whichever the backend serves.
+    public let isDeleted: Bool
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -75,5 +88,33 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
         case label, code, quantity
         case unitValue = "unitvalue"
         case valuation, diff
+        case assetCategory = "asset_category"
+        case unitPrice = "unitprice"
+        case valueDate = "vdate"
+        case deleted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        idAccount = try c.decodeIfPresent(Int.self, forKey: .idAccount)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        code = try c.decodeIfPresent(String.self, forKey: .code)
+        quantity = try c.decodeIfPresent(Decimal.self, forKey: .quantity)
+        unitValue = try c.decodeIfPresent(Decimal.self, forKey: .unitValue)
+        valuation = try c.decodeIfPresent(Decimal.self, forKey: .valuation)
+        diff = try c.decodeIfPresent(Decimal.self, forKey: .diff)
+        assetCategory = try? c.decodeIfPresent(String.self, forKey: .assetCategory)
+        unitPrice = try? c.decodeIfPresent(Decimal.self, forKey: .unitPrice)
+        valueDate = try? c.decodeIfPresent(String.self, forKey: .valueDate)
+        if let flag = try? c.decodeIfPresent(Bool.self, forKey: .deleted) {
+            isDeleted = flag
+        } else if let text = try? c.decodeIfPresent(String.self, forKey: .deleted) {
+            isDeleted = !["", "0", "false"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        } else if let number = try? c.decodeIfPresent(Double.self, forKey: .deleted) {
+            isDeleted = number != 0
+        } else {
+            isDeleted = false
+        }
     }
 }
