@@ -54,6 +54,7 @@ screens come next.
 | Refresh now | `POST /api/sync` | ⚪ to do |
 | Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
+| Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
 
 ## Quick start
 
