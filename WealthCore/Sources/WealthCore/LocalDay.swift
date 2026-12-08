@@ -71,7 +71,7 @@ public struct LocalDay: Hashable, Comparable, Sendable, CustomStringConvertible 
     }
 
     /// The same day number `months` later (earlier when negative), or the last day of that month when it is shorter:
-    /// one month before 31 March is 28 or 29 February. Same rule as Foundation's `Calendar.date(byAdding: .month)`.
+    /// one month before 31 March is 28 or 29 February.
     public func adding(months: Int) -> LocalDay {
         let (year, month, day) = civil
         let index = year * 12 + (month - 1) + months
