@@ -26,7 +26,9 @@ public enum PowensCallback {
     public static func parse(_ url: URL) -> Outcome {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
             parts.scheme?.lowercased() == scheme, parts.host?.lowercased() == host,
-            parts.path.isEmpty || parts.path == "/"
+            parts.path.isEmpty || parts.path == "/",
+            // Exactly `patrimoine://powens-callback`: no user, password or port in front of the host.
+            parts.user == nil, parts.password == nil, parts.port == nil
         else { return .failed(code: nil) }
         let items = parts.queryItems ?? []
         if let error = items.first(where: { $0.name == "error" }) {
@@ -34,7 +36,10 @@ public enum PowensCallback {
             if code == "access_denied" { return .cancelled }
             return .failed(code: isPowensCode(code) ? code : nil)
         }
-        let id = items.first(where: { $0.name == "connection_id" })?.value.flatMap { Int($0) }
+        // Powens ids are positive integers written with digits only ("+3", "0", "-5" are not ids).
+        let id = items.first(where: { $0.name == "connection_id" })?.value
+            .flatMap { value in value.allSatisfy(\.isASCII) && value.allSatisfy(\.isNumber) ? Int(value) : nil }
+            .flatMap { $0 > 0 ? $0 : nil }
         return .completed(connectionID: id)
     }
 
@@ -100,7 +105,8 @@ public final class BankConnectionsModel {
 
     /// Reloads the connections. On failure the last list stays and the notice says why.
     public func load() async {
-        if let error = await reload() { notice = .error(Self.message(for: error)) }
+        // A load that succeeds leaves nothing to say: an earlier load error would describe a list that is gone.
+        if let error = await reload() { notice = .error(Self.message(for: error)) } else { notice = nil }
     }
 
     /// Runs one webview flow. Ignored while another flow runs, so two sessions never overlap.
@@ -179,10 +185,14 @@ public final class BankConnectionsModel {
         case .secureConnectionFailed: "Secure connection to the backend failed."
         case .cancelled: "Cancelled."
         case .protocolFailure: "The backend answered in a way the app does not understand."
-        case .server(_, let status) where status == 502 || status == 503:
+        case .server(_, 502):
             // The backend answers 502 when its Powens call fails (ios-app_wealth-suite_backend
-            // `app/powens_webhook/server.py` › `api_webview`, `api_sync`, at 88fa113); 503 gets the same message (issue #34).
-            "The backend could not reach Powens (HTTP \(status)). Try again later."
+            // `app/powens_webhook/server.py` › `api_webview`, `api_sync`, at 88fa113).
+            "The backend could not reach Powens (HTTP 502). Try again later."
+        case .server(_, 503):
+            // Issue #34 › error behaviours: 503 is "Powens not configured" on the backend. These routes do not send it
+            // at 5be1333; a later backend may.
+            "Powens is not configured on the backend yet (HTTP 503)."
         case .server(_, let status): "The backend returned an error (HTTP \(status))."
         case .badResponse: "The backend's answer could not be read. Is the app up to date?"
         case .invalidBaseURL: "The backend address must start with https://."

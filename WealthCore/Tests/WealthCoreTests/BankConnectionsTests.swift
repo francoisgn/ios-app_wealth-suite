@@ -26,6 +26,11 @@ struct PowensCallbackTests {
         #expect(try parse("patrimoine://powens-callback?connection_id=x1") == .completed(connectionID: nil))
     }
 
+    @Test("a connection id that is zero or negative is dropped", arguments: ["0", "-5", "+3"])
+    func nonPositiveConnectionID(_ id: String) throws {
+        #expect(try parse("patrimoine://powens-callback?connection_id=\(id)") == .completed(connectionID: nil))
+    }
+
     @Test("access_denied is the user cancelling, not an error")
     func accessDenied() throws {
         #expect(try parse("patrimoine://powens-callback?error=access_denied&error_description=Cancelled") == .cancelled)
@@ -59,6 +64,8 @@ struct PowensCallbackTests {
         arguments: [
             "https://powens-callback?connection_id=1", "patrimoine://other?connection_id=1",
             "patrimoine://powens-callback/extra?connection_id=1", "other://powens-callback",
+            "patrimoine://evil@powens-callback?connection_id=1", "patrimoine://u:p@powens-callback?connection_id=1",
+            "patrimoine://powens-callback:99?connection_id=1",
         ])
     func notOurs(_ text: String) throws {
         #expect(try parse(text) == .failed(code: nil))
@@ -69,13 +76,21 @@ struct PowensCallbackTests {
 private final class RouteTransport: Transport, @unchecked Sendable {
     var requests: [String] = []
     var replies: [String: Result<HTTPReply, APIError>]
+    /// Called before each reply, with the path: lets a test see the model's state while a request is in flight.
+    var onSend: (@Sendable (String) async -> Void)?
     init(_ replies: [String: Result<HTTPReply, APIError>]) { self.replies = replies }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         let path = request.url.path
         requests.append("\(request.method) \(path)")
+        if let onSend { await onSend(path) }
         guard let reply = replies[path] else { return HTTPReply(status: 404, body: Data()) }
         return try reply.get()
     }
+}
+
+private final class PhaseLog: @unchecked Sendable {
+    private(set) var entries: [String: BankConnectionsModel.Phase] = [:]
+    func append(_ path: String, _ phase: BankConnectionsModel.Phase) { entries[path] = phase }
 }
 
 private let webviewURL = "https://webview.example.com/en/connect?code=SINGLEUSE123&client_id=1"
@@ -126,6 +141,43 @@ struct BankConnectionsModelTests {
         await m.load()
         #expect(m.connections.map(\.id) == [7, 8, 9])
         #expect(m.notice == .error("Backend unreachable. Check the network and try again."))
+    }
+
+    @Test("a load that succeeds after a failed one clears its message")
+    func loadRecovers() async throws {
+        let t = try transport()
+        let m = try model(t)
+        t.replies["/api/summary"] = .failure(.unreachable)
+        await m.load()
+        #expect(m.notice != nil)
+        t.replies["/api/summary"] = .success(HTTPReply(status: 200, body: try summaryFixture()))
+        await m.load()
+        #expect(m.notice == nil)
+        #expect(m.connections.map(\.id) == [7, 8, 9])
+    }
+
+    @Test("a cancelled load shows nothing")
+    func loadCancelled() async throws {
+        let t = try transport()
+        t.replies["/api/summary"] = .failure(.cancelled)
+        let m = try model(t)
+        await m.load()
+        #expect(m.notice == nil)
+    }
+
+    @Test("the phase follows the flow: preparing while the URL is asked, syncing while the sync runs")
+    func phases() async throws {
+        let t = try transport()
+        let m = try model(t)
+        let seen = PhaseLog()
+        t.onSend = { path in
+            let phase = await MainActor.run { m.phase }
+            seen.append(path, phase)
+        }
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?connection_id=10")!) }
+        #expect(seen.entries["/api/webview/connect"] == .preparing(.connect))
+        #expect(seen.entries["/api/sync"] == .syncing)
+        #expect(m.phase == .idle)
     }
 
     @Test("connect: webview URL, session, sync, then the list is reloaded")
@@ -210,7 +262,7 @@ struct BankConnectionsModelTests {
                 json(#"{"error": "Powens call failed"}"#, status: 502),
                 "The backend could not reach Powens (HTTP 502). Try again later."
             ),
-            (json("", status: 503), "The backend could not reach Powens (HTTP 503). Try again later."),
+            (json("", status: 503), "Powens is not configured on the backend yet (HTTP 503)."),
             (.failure(.unreachable), "Backend unreachable. Check the network and try again."),
             (.failure(.timedOut), "The backend did not answer in time. Try again."),
             (json("{}", status: 403), "The backend refused this iPhone's certificate. Import a valid .p12."),
