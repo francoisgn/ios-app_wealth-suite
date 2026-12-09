@@ -48,11 +48,40 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
     public let date: String?
     public let value: Decimal?
     public let wording: String?
+    /// Powens TransactionType (`card`, `deferred_card`, `summary_card`…; unknown values kept as they come), from the
+    /// transaction feed (backend #37); nil when the backend does not send it.
+    public var type: String? = nil
+    /// Not yet posted to the account (Powens `coming`); nil when the backend does not send it.
+    public var coming: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
         case idAccount = "id_account"
-        case date, value, wording
+        case date, value, wording, type, coming
+    }
+
+    public init(
+        id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, type: String? = nil,
+        coming: Bool? = nil
+    ) {
+        self.id = id
+        self.idAccount = idAccount
+        self.date = date
+        self.value = value
+        self.wording = wording
+        self.type = type
+        self.coming = coming
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        idAccount = try c.decodeIfPresent(Int.self, forKey: .idAccount)
+        date = try c.decodeIfPresent(String.self, forKey: .date)
+        value = try c.decodeIfPresent(Decimal.self, forKey: .value)
+        wording = try c.decodeIfPresent(String.self, forKey: .wording)
+        type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? nil
+        coming = (try? c.decodeIfPresent(Bool.self, forKey: .coming)) ?? nil
     }
 }
 

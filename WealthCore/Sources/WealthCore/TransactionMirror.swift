@@ -1,7 +1,8 @@
 import Foundation
 
 /// A row of `GET /api/transactions/feed` (ios-app_wealth-suite_backend README; `store.py` › `transactions_feed`): a
-/// transaction at its last change. A deleted one has `deleted` true and no date, value or wording.
+/// transaction at its last change. A deleted one has `deleted` true and no date, value or wording. `type` and `coming`
+/// (backend #37) are optional: a value of the wrong kind reads as absent.
 public struct TransactionChange: Decodable, Equatable, Sendable {
     public let seq: Int
     public let id: Int
@@ -9,15 +10,20 @@ public struct TransactionChange: Decodable, Equatable, Sendable {
     public let date: String?
     public let value: Decimal?
     public let wording: String?
+    /// Powens TransactionType, e.g. `summary_card` (the monthly debit of a deferred card).
+    public let type: String?
+    /// Not yet posted to the account; nil when the backend does not send it.
+    public let coming: Bool?
     public let deleted: Bool
 
     enum CodingKeys: String, CodingKey {
-        case seq, id, date, value, wording, deleted
+        case seq, id, date, value, wording, type, coming, deleted
         case idAccount = "id_account"
     }
 
     public init(
-        seq: Int, id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, deleted: Bool
+        seq: Int, id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, type: String? = nil,
+        coming: Bool? = nil, deleted: Bool
     ) {
         self.seq = seq
         self.id = id
@@ -25,6 +31,8 @@ public struct TransactionChange: Decodable, Equatable, Sendable {
         self.date = date
         self.value = value
         self.wording = wording
+        self.type = type
+        self.coming = coming
         self.deleted = deleted
     }
 
@@ -36,6 +44,8 @@ public struct TransactionChange: Decodable, Equatable, Sendable {
         date = try c.decodeIfPresent(String.self, forKey: .date)
         value = try c.decodeIfPresent(Decimal.self, forKey: .value)
         wording = try c.decodeIfPresent(String.self, forKey: .wording)
+        type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? nil
+        coming = (try? c.decodeIfPresent(Bool.self, forKey: .coming)) ?? nil
         deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
     }
 }
@@ -140,7 +150,8 @@ public struct TransactionMirror: Equatable, Sendable {
             return
         }
         byID[row.id] = BankTransaction(
-            id: row.id, idAccount: row.idAccount, date: row.date, value: row.value, wording: row.wording)
+            id: row.id, idAccount: row.idAccount, date: row.date, value: row.value, wording: row.wording,
+            type: row.type, coming: row.coming)
     }
 
     /// Undated rows are kept: nothing says they are outside the window.
