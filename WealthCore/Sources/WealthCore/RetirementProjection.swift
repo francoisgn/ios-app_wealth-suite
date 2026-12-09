@@ -88,6 +88,8 @@ public enum RetirementInputIssue: Hashable, Sendable {
     case horizonNotAfterCurrentAge
     /// Negative, or not a number.
     case negativeAmount(Amount)
+    /// Above `RetirementProjection.maxAmount`.
+    case amountTooLarge(Amount)
     /// Outside `RetirementProjection.rateRange`, or not a number.
     case rateOutOfRange(Rate)
     /// The weaker return is above the expected one, or the stronger one below it.
@@ -138,6 +140,12 @@ public enum RetirementProjection {
     /// Yearly rates accepted: above −100 % (a factor of zero or less has no meaning), at most +100 % (keeps
     /// `Decimal` far from its overflow over 150 years).
     public static let rateRange: ClosedRange<Decimal> = Decimal(-99) / 100...1
+    /// Yearly inflation accepted, −20 % to +100 %: with a collapse to −90 % the real factor reaches 10^150 over 150
+    /// years and `Decimal` overflows into a plausible but wrong result.
+    public static let inflationRange: ClosedRange<Decimal> = Decimal(-20) / 100...1
+    /// Largest starting balance, monthly saving or monthly spending accepted (10^12): with the widest rates, the
+    /// balance stays far below the `Decimal` overflow (about 10^126) over 150 years.
+    public static let maxAmount: Decimal = Decimal(sign: .plus, exponent: 12, significand: 1)
 
     /// Every reason the inputs are refused, in a stable order; empty when they are accepted.
     public static func validate(_ inputs: RetirementInputs) -> [RetirementInputIssue] {
@@ -160,12 +168,16 @@ public enum RetirementProjection {
         ]
         // `!(x >= 0)` rather than `x < 0`: NaN is refused too.
         issues += amounts.filter { $0.1.isNaN || !($0.1 >= 0) }.map { .negativeAmount($0.0) }
+        issues += amounts.filter { $0.1 > maxAmount }.map { .amountTooLarge($0.0) }
         let rates: [(RetirementInputIssue.Rate, Decimal)] = [
             (.yearlySavingsIncrease, inputs.yearlySavingsIncrease), (.inflation, inputs.inflation),
             (.expectedReturn, inputs.expectedReturn), (.weakerReturn, inputs.weakerReturn),
             (.strongerReturn, inputs.strongerReturn),
         ]
         issues += rates.filter { $0.1.isNaN || !rateRange.contains($0.1) }.map { .rateOutOfRange($0.0) }
+        if !inputs.inflation.isNaN, rateRange.contains(inputs.inflation), !inflationRange.contains(inputs.inflation) {
+            issues.append(.rateOutOfRange(.inflation))
+        }
         if inputs.weakerReturn > inputs.expectedReturn || inputs.strongerReturn < inputs.expectedReturn {
             issues.append(.bandsOutOfOrder)
         }
@@ -216,7 +228,7 @@ public enum RetirementProjection {
             }
             if (month + 1) % 12 == 0 {
                 balances.append(cents(balance))
-                savings *= savingsFactor
+                if month < monthsToRetirement { savings *= savingsFactor }
             }
             if month + 1 == monthsToRetirement {
                 balanceAtRetirement = cents(balance)

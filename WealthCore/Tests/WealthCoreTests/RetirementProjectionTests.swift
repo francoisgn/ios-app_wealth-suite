@@ -185,6 +185,46 @@ struct RetirementProjectionTests {
         }
     }
 
+    @Test("inflation is bounded: a collapse to -90% would overflow Decimal into a silently wrong result")
+    func inflationIsBounded() {
+        let extreme = inputs(
+            age: 0, retire: 150, horizon: 150, increase: 0, basis: .nominal, inflation: "-0.9", expected: "1.0",
+            weaker: "1.0", stronger: "1.0")
+        #expect(RetirementProjection.validate(extreme) == [.rateOutOfRange(.inflation)])
+        #expect(throws: RetirementInputError(issues: [.rateOutOfRange(.inflation)])) {
+            try RetirementProjection.project(extreme)
+        }
+        #expect(
+            RetirementProjection.validate(inputs(inflation: "-0.21", expected: "0", weaker: "0", stronger: "0")) == [
+                .rateOutOfRange(.inflation)
+            ])
+        #expect(
+            RetirementProjection.validate(inputs(inflation: "1.01", expected: "0", weaker: "0", stronger: "0")) == [
+                .rateOutOfRange(.inflation)
+            ])
+        #expect(
+            RetirementProjection.validate(inputs(inflation: "-0.2", expected: "0", weaker: "0", stronger: "0")).isEmpty)
+        #expect(
+            RetirementProjection.validate(inputs(inflation: "1", expected: "0", weaker: "0", stronger: "0")).isEmpty)
+    }
+
+    @Test("amounts are capped: the largest accepted ones, with the extreme rates, stay finite")
+    func amountsAreCapped() {
+        let cap = RetirementProjection.maxAmount
+        #expect(RetirementProjection.validate(inputs(start: cap)).isEmpty)
+        #expect(RetirementProjection.validate(inputs(start: cap + 1)) == [.amountTooLarge(.startingBalance)])
+        #expect(RetirementProjection.validate(inputs(savings: cap + 1)) == [.amountTooLarge(.monthlySavings)])
+        #expect(RetirementProjection.validate(inputs(spending: cap + 1)) == [.amountTooLarge(.monthlySpending)])
+        let worst = project(
+            inputs(
+                start: cap, age: 0, retire: 150, horizon: 150, savings: cap, increase: 1, basis: .nominal,
+                inflation: "-0.2", expected: "1", weaker: "1", stronger: "1"))
+        #expect(
+            worst.expected.balances.allSatisfy {
+                !$0.isNaN && $0 >= 0 && $0 < Decimal(sign: .plus, exponent: 120, significand: 1)
+            })
+    }
+
     @Test("the largest accepted inputs stay finite")
     func limits() {
         let report = project(
