@@ -162,21 +162,49 @@ struct MonthlyBalanceTests {
         #expect(r.averagePerMonth == 2000)
     }
 
-    @Test("an account silent between two months with transactions marks a gap")
-    func gap() throws {
-        let r = report(
-            [
-                tx(1, 1, "2026-09-01", 100), tx(2, 2, "2026-09-02", -10),
-                tx(3, 1, "2026-10-01", 100),
-                tx(4, 1, "2026-11-01", 100), tx(5, 2, "2026-11-02", -10),
-            ], from: "2026-09", through: "2026-11")
-        #expect(try #require(row(r, "2026-10")).status == .gap(accounts: [2]))
-        #expect(try #require(row(r, "2026-09")).status == .complete)
-        #expect(r.countedMonths == 2)
-        let dormant = report(
-            [tx(1, 1, "2026-09-01", 100), tx(2, 2, "2026-09-02", -10), tx(3, 1, "2026-10-01", 100)],
-            from: "2026-09", through: "2026-11")
-        #expect(try #require(row(dormant, "2026-10")).status == .complete)
+    /// One transaction per listed month (day 5) on `account`, ids from `base`.
+    private func monthly(_ account: Int, _ months: [Int], base: Int) -> [BankTransaction] {
+        months.map { tx(base + $0, account, "2026-\($0 < 10 ? "0" : "")\($0)-05", -10) }
+    }
+
+    @Test("a regular account silent for several months marks each of them as a gap")
+    func multiMonthGap() throws {
+        let data = monthly(1, Array(1...11), base: 100) + monthly(2, [1, 2, 3, 4, 5, 6, 9, 10, 11], base: 200)
+        let r = report(data, from: "2026-01", through: "2026-11")
+        #expect(try #require(row(r, "2026-07")).status == .gap(accounts: [2]))
+        #expect(try #require(row(r, "2026-08")).status == .gap(accounts: [2]))
+        #expect(try #require(row(r, "2026-06")).status == .complete)
+        #expect(r.countedMonths == 9)
+    }
+
+    @Test("a regular account silent up to now marks the last full months as gaps")
+    func trailingGap() throws {
+        let data = monthly(1, Array(1...11), base: 100) + monthly(2, Array(1...8), base: 200)
+        let r = report(data, from: "2026-01", through: "2026-12")
+        #expect(r.months.filter { $0.status == .gap(accounts: [2]) }.map(\.month.month) == [9, 10, 11])
+        #expect(try #require(row(r, "2026-12")).status == .partial)
+    }
+
+    @Test("a sporadic or young account never marks a gap; nor does a month before an account's first")
+    func notRegular() throws {
+        let sporadic = monthly(1, Array(1...11), base: 100) + monthly(2, [1, 5, 9], base: 200)
+        #expect(report(sporadic, from: "2026-01", through: "2026-11").countedMonths == 11)
+        let young = monthly(1, Array(1...11), base: 100) + monthly(2, [3, 4], base: 200)
+        #expect(report(young, from: "2026-01", through: "2026-11").countedMonths == 11)
+        let late = monthly(1, Array(1...11), base: 100) + monthly(2, Array(6...11), base: 200)
+        #expect(report(late, from: "2026-01", through: "2026-11").countedMonths == 11)
+    }
+
+    @Test("pairing looks only at the window: many same-amount legs far apart stay fast")
+    func pairingIsLinear() {
+        let debits = (0..<20_000).map { tx($0, 1, "2020-01-15", -10) }
+        let credits = (0..<20_000).map { tx(100_000 + $0, 2, "2021-05-15", 10) }
+        let start = ContinuousClock.now
+        let r = MonthlyBalance.report(
+            transactions: debits + credits, accounts: [1, 2], from: month("2020-01"), through: month("2020-01"),
+            today: today)
+        #expect(r.transferIDs.isEmpty)
+        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
     @Test("a month whose only movements are transfers still has data, at zero")

@@ -58,7 +58,8 @@ public struct MonthBalance: Equatable, Sendable {
         case partial
         /// No transaction at all in the scope (backend off, or before the first data): not zero spending.
         case noData
-        /// These accounts had transactions the month before and the month after, none in this one: a data gap.
+        /// These regular accounts (see `MonthlyBalance.report`) have no transaction this month, after their first
+        /// one: a data gap (connection broken, backend off), not zero spending.
         case gap(accounts: [Int])
     }
 
@@ -125,6 +126,8 @@ public enum MonthlyBalance {
             activity[row.month, default: []].insert(row.account)
         }
 
+        let regular = regularAccounts(rows)
+
         var months: [MonthBalance] = []
         var cursor: MonthKey? = from
         while let month = cursor, month <= last {
@@ -138,10 +141,8 @@ public enum MonthlyBalance {
             } else if inMonth.isEmpty {
                 status = .noData
             } else {
-                let before = month.previous.flatMap { activity[$0] } ?? []
-                let after = month.next.flatMap { activity[$0] } ?? []
                 let here = activity[month] ?? []
-                let silent = before.intersection(after).subtracting(here).sorted()
+                let silent = regular.filter { $0.value < month && !here.contains($0.key) }.map(\.key).sorted()
                 status = silent.isEmpty ? .complete : .gap(accounts: silent)
             }
             months.append(
@@ -150,6 +151,26 @@ public enum MonthlyBalance {
             cursor = month.next
         }
         return MonthlyBalanceReport(months: months, transferIDs: transfers.sorted())
+    }
+
+    /// An account is regular when it has transactions in at least 3 months and in at least two thirds of the months
+    /// from its first to its last one: a current account, not a savings account moved twice a year. Only a regular
+    /// account's silence marks a gap. Value: the account's first month with a transaction.
+    private static func regularAccounts(_ rows: [Row]) -> [Int: MonthKey] {
+        var active: [Int: Set<MonthKey>] = [:]
+        for row in rows { active[row.account, default: []].insert(row.month) }
+        var regular: [Int: MonthKey] = [:]
+        for (account, months) in active {
+            guard months.count >= 3, let first = months.min(), let last = months.max() else { continue }
+            let span = (last.year * 12 + last.month) - (first.year * 12 + first.month) + 1
+            if months.count * 3 >= span * 2 { regular[account] = first }
+        }
+        return regular
+    }
+
+    private struct AmountDay: Hashable {
+        let amount: Decimal
+        let day: LocalDay
     }
 
     /// A usable transaction of the scope.
@@ -173,18 +194,24 @@ public enum MonthlyBalance {
     }
 
     /// Pairs debits and credits of the same amount, on two different accounts, at most `transferWindowDays` apart,
-    /// one to one: the closest in time first, then the earlier debit, then the lower ids.
+    /// one to one: the closest in time first, then the earlier debit, then the lower ids. Greedy, so deterministic
+    /// but not a maximum matching: in a chain of same-amount legs a few days apart, a leg can stay unpaired.
     private static func pairTransfers(_ rows: [Row]) -> Set<Int> {
         let debits = rows.filter { $0.value < 0 }
         let credits = rows.filter { $0.value > 0 }
-        var creditsByAmount: [Decimal: [Row]] = [:]
-        for credit in credits { creditsByAmount[credit.value, default: []].append(credit) }
+        var creditsByKey: [AmountDay: [Row]] = [:]
+        for credit in credits {
+            creditsByKey[AmountDay(amount: credit.value, day: credit.day), default: []].append(credit)
+        }
 
+        // only the days of the window are looked at: linear in the number of transactions, whatever the amounts
         var candidates: [(gap: Int, debit: Row, credit: Row)] = []
         for debit in debits {
-            for credit in creditsByAmount[-debit.value] ?? [] where credit.account != debit.account {
-                let gap = abs(debit.day.days(to: credit.day))
-                if gap <= transferWindowDays { candidates.append((gap, debit, credit)) }
+            for offset in -transferWindowDays...transferWindowDays {
+                let key = AmountDay(amount: -debit.value, day: debit.day.adding(days: offset))
+                for credit in creditsByKey[key] ?? [] where credit.account != debit.account {
+                    candidates.append((abs(offset), debit, credit))
+                }
             }
         }
         candidates.sort {
