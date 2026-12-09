@@ -529,6 +529,29 @@ struct AccountExitTests {
         #expect(group.skippedDays.isEmpty)
     }
 
+    // Review round 2 probes: A = 1,000 steady, B out on 10 October and back on 20 October.
+    @Test("a deposit dated while the account is out is not read: the account is worth nothing to the group then")
+    func depositWhileOut() {
+        let flat = account(1, [("2026-10-01", 1000)])
+        let returning = account(
+            2, [("2026-10-01", 1000), ("2026-10-10", 0), ("2026-10-20", 1000)],
+            flows: [("2026-10-15", 500, "deposit")], excludedOn: ["2026-10-10"])
+        let group = TimeWeightedReturn.accounts([flat, returning], asOf: day("2026-12-08"))
+        #expect(group[.sinceOrigin].value == 0)
+        #expect(group.skippedDays.isEmpty)
+    }
+
+    @Test("a deposit dated after the account is back is a flow again")
+    func depositAfterReEntry() {
+        let flat = account(1, [("2026-10-01", 1000)])
+        let returning = account(
+            2, [("2026-10-01", 1000), ("2026-10-10", 0), ("2026-10-20", 1000), ("2026-11-01", 1500)],
+            flows: [("2026-11-01", 500, "deposit")], excludedOn: ["2026-10-10"])
+        let group = TimeWeightedReturn.accounts([flat, returning], asOf: day("2026-12-08"))
+        #expect(group[.sinceOrigin].value == 0)
+        #expect(group.skippedDays.isEmpty)
+    }
+
     @Test("an account that comes back enters again as a flow, and earns from the next day")
     func reEntry() {
         let returning = account(
