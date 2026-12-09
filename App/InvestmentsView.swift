@@ -3,14 +3,12 @@ import SwiftUI
 import WealthCore
 
 /// Savings and investments (#25): what is left to classify, the allocation by asset class or by envelope, and the
-/// positions per envelope. One column in compact width (iPhone, iPhone Duo closed); in regular width (iPhone Duo
-/// open) the positions and the allocation sit side by side.
+/// positions per envelope. Always one column: on an iPhone Duo open the app is list + detail (#35) and this screen
+/// gets the detail width.
 struct InvestmentsView: View {
     let model: InvestmentsModel
     /// Screenshot state (set by the fixtures only): open scrolled to the positions.
     private let startsAtPositions: Bool
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editor: EditorScope?
 
     /// - Parameters: the two flags are screenshot states, set by the fixtures only (a simulator screenshot cannot
@@ -25,9 +23,6 @@ struct InvestmentsView: View {
         case toClassify, everything
         var id: String { rawValue }
     }
-
-    /// Side by side in regular width, except at accessibility text sizes, where amounts need the whole width.
-    private var sideBySide: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
 
     var body: some View {
         NavigationStack {
@@ -56,37 +51,25 @@ struct InvestmentsView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let portfolio = model.portfolio, !portfolio.envelopes.isEmpty, sideBySide {
-            HStack(alignment: .top, spacing: 0) {
-                column {
-                    header(portfolio)
+        column {
+            if let portfolio = model.portfolio {
+                header(portfolio)
+                if portfolio.envelopes.isEmpty {
+                    InvestmentsEmptyState(
+                        title: "No savings or investment yet",
+                        text: "Savings accounts, PEA, securities accounts, life insurance and retirement plans "
+                            + "appear here once a bank that holds them is connected.")
+                } else {
+                    AllocationCard(allocations: portfolio.allocations)
                     PositionsList(portfolio: portfolio, model: model)
                 }
-                column {
-                    AllocationCard(allocations: portfolio.allocations)
-                }
-            }
-        } else {
-            column {
-                if let portfolio = model.portfolio {
-                    header(portfolio)
-                    if portfolio.envelopes.isEmpty {
-                        InvestmentsEmptyState(
-                            title: "No savings or investment yet",
-                            text: "Savings accounts, PEA, securities accounts, life insurance and retirement plans "
-                                + "appear here once a bank that holds them is connected.")
-                    } else {
-                        AllocationCard(allocations: portfolio.allocations)
-                        PositionsList(portfolio: portfolio, model: model)
-                    }
+            } else {
+                banner
+                if model.isLoading {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else {
-                    banner
-                    if model.isLoading {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-                    } else {
-                        // Never a blank screen: no data yet, whether the first load failed or was cancelled.
-                        InvestmentsEmptyState(title: "No data yet", text: "Pull down to load your investments.")
-                    }
+                    // Never a blank screen: no data yet, whether the first load failed or was cancelled.
+                    InvestmentsEmptyState(title: "No data yet", text: "Pull down to load your investments.")
                 }
             }
         }
