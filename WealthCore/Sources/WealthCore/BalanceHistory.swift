@@ -137,8 +137,9 @@ public protocol BalanceHistoryStore: Sendable {
 extension BalanceHistoryStore {
     /// Bank data goes with the certificate: the history is removed when the Keychain says there is no client
     /// certificate, and only then. When the Keychain gives no answer (`.unknown`: phone locked, error) the history
-    /// stays: after a restore of the backend database the rows on the phone are the only copy of what the restore
-    /// lost.
+    /// stays: the certificate may well be there, and a history removed by mistake comes back only as far as the
+    /// backend still has it (after a restore of its database, the rows it lost would be gone from the phone too,
+    /// before the app had a chance to see the restore).
     public func clearIfNoCertificate(_ presence: IdentityPresence) {
         if presence == .absent { clear() }
     }

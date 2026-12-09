@@ -197,12 +197,25 @@ struct SplitTests {
         #expect(AccountKind.investedTypes.isDisjoint(with: AccountKind.liabilityTypes.union(AccountKind.liquidTypes)))
     }
 
-    @Test("loans, credits and cards are liabilities (docs/DECISIONS.md, networth.liabilities)")
+    @Test("loans and credits are the liabilities, and nothing else (docs/DECISIONS.md, networth.liabilities)")
     func liabilities() {
-        #expect(AccountKind.liabilityTypes == ["loan", "consumercredit", "revolvingcredit", "card"])
-        for type in ["loan", "consumercredit", "revolvingcredit", "card"] {
+        #expect(AccountKind.liabilityTypes == ["loan", "consumercredit", "revolvingcredit"])
+        for type in ["loan", "consumercredit", "revolvingcredit"] {
             #expect(AccountKind(powensType: type) == .liability)
         }
+    }
+
+    @Test("a card is neither liquid nor a liability: an asset account, as in the Current envelope of issue #25")
+    func card() {
+        #expect(AccountKind(powensType: "card") == .invested)
+    }
+
+    @Test("the type name is read as issue #25 reads it: surrounding spaces and case do not count")
+    func typeNameAsWritten() {
+        #expect(AccountKind(powensType: " Livret_A ") == .liquid)
+        #expect(AccountKind(powensType: "LOAN") == .liability)
+        #expect(AccountKind(powensType: "Checking\n") == .liquid)
+        #expect(AccountKind(powensType: "") == .invested)
     }
 
     @Test("the ten liquid types of the operator's decision, and no other (docs/DECISIONS.md, networth.liquid)")
@@ -218,7 +231,9 @@ struct SplitTests {
 
     @Test("the rest is an asset that is not liquid; `joint` is to classify, as in issue #25")
     func invested() {
-        for type in ["market", "pea", "lifeinsurance", "per", "real_estate", "crowdlending", "joint", "unknown"] {
+        for type in [
+            "market", "pea", "lifeinsurance", "per", "real_estate", "crowdlending", "joint", "unknown", "card",
+        ] {
             #expect(AccountKind(powensType: type) == .invested)
         }
     }
@@ -241,27 +256,45 @@ struct SplitTests {
             observation(6, account: 6, at: at, -700, type: "revolvingcredit"),
         ]
         let point = try #require(daily(rows, now: "2026-12-01T09:00:00+00:00")["EUR"]?.first)
-        #expect(point.assets == 26000)
-        #expect(point.liabilities == 151_000)
+        #expect(point.assets == 25700)
+        #expect(point.liabilities == 150_700)
         #expect(point.liquidAssets == 6000)
         #expect(point.netWorth == -125_000)
         #expect(point.liquidNetWorth == 6000)
-        #expect(point.debtToAssets == Decimal(151_000) / Decimal(26000))
+        #expect(point.debtToAssets == Decimal(150_700) / Decimal(25700))
     }
 
-    @Test("a liability counts at its absolute value, whatever the sign Powens gives its balance")
-    func liabilitiesAtAbsoluteValue() throws {
+    @Test(
+        "a loan counts at its absolute value, whatever the sign Powens gives its balance",
+        arguments: ["loan", "consumercredit", "revolvingcredit"])
+    func liabilitiesAtAbsoluteValue(_ type: String) throws {
         let at = "2026-12-01T08:00:00+00:00"
-        for (loan, card) in [(Decimal(-150_000), Decimal(-300)), (150_000, 300), (-150_000, 300), (150_000, -300)] {
+        for (first, second) in [(Decimal(-150_000), Decimal(-300)), (150_000, 300), (-150_000, 300), (150_000, -300)] {
             let rows = [
                 observation(1, account: 1, at: at, 1000, type: "checking"),
-                observation(2, account: 2, at: at, loan, type: "loan"),
-                observation(3, account: 3, at: at, card, type: "card"),
+                observation(2, account: 2, at: at, first, type: type),
+                observation(3, account: 3, at: at, second, type: "loan"),
             ]
             let point = try #require(daily(rows, now: at)["EUR"]?.first)
             #expect(point.liabilities == 150_300)
             #expect(point.assets == 1000 && point.liquidAssets == 1000)
             #expect(point.netWorth == -149_300)
+        }
+    }
+
+    @Test("a card counts with the sign of its balance, in the assets and out of the liquid part")
+    func cardBalance() throws {
+        let at = "2026-12-01T08:00:00+00:00"
+        for (card, assets) in [(Decimal(-300), Decimal(700)), (300, 1300), (0, 1000)] {
+            let rows = [
+                observation(1, account: 1, at: at, 1000, type: "checking"),
+                observation(2, account: 2, at: at, card, type: "card"),
+            ]
+            let point = try #require(daily(rows, now: at)["EUR"]?.first)
+            #expect(point.assets == assets && point.liabilities == 0)
+            #expect(point.liquidAssets == 1000 && point.liquidNetWorth == 1000)
+            // The same figure as the summary's plain sum of the balances.
+            #expect(point.netWorth == 1000 + card)
         }
     }
 

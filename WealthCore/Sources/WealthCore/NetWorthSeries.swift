@@ -5,9 +5,11 @@ import Foundation
 /// Source of the names: docs.powens.com, "Bank account types" › AccountTypeName values, 29 values read on
 /// 2026-12-08 (https://docs.powens.com/api-reference/products/data-aggregation/bank-account-types#accounttypename-values).
 /// The page lists the names with a one-line description and says nothing of assets, liabilities or liquidity: the
-/// grouping is the operator's (docs/DECISIONS.md › networth.liquid, networth.liabilities), each name placed
-/// explicitly. It ignores the envelope a user may give an account in the investments screen (issue #25): one table
-/// shared by both screens is issue #33.
+/// liquid types and the rule for loans are the operator's (docs/DECISIONS.md › networth.liquid,
+/// networth.liabilities), each name placed explicitly. The investments screen (issue #25) maps the same names to
+/// envelopes: the two tables agree (its "Debts" are the liabilities here, its "Current" and "To classify" are assets
+/// here), but this one ignores the envelope a user may give an account there. One table for both screens, driven by
+/// that envelope, is issue #33.
 public enum AccountKind: Equatable, Sendable {
     /// Money owed.
     case liability
@@ -16,35 +18,36 @@ public enum AccountKind: Equatable, Sendable {
     /// Any other asset: invested, locked or of unknown nature.
     case invested
 
-    /// Loans and credits ("Loan.", "Consumer credit account or personal loan.", "Revolving credit account / line of
-    /// credit"), and the card ("Card."): its balance is taken as the deferred-debit spending not yet paid
-    /// (docs/DECISIONS.md › networth.liabilities, the card being a proposal the operator has still to confirm).
-    static let liabilityTypes: Set<String> = ["loan", "consumercredit", "revolvingcredit", "card"]
+    /// Loans and credits: "Loan.", "Consumer credit account or personal loan.", "Revolving credit account / line of
+    /// credit" (the "Debts" envelope of issue #25).
+    static let liabilityTypes: Set<String> = ["loan", "consumercredit", "revolvingcredit"]
 
     /// The ten types of docs/DECISIONS.md › networth.liquid: current and deposit accounts, savings books, and the
-    /// home savings and term accounts (`cel`, `pel`, `cat`).
+    /// home savings and term accounts (`cel`, `pel`, `cat`). In the envelopes of issue #25: "Passbook savings", and
+    /// "Current accounts" without the card.
     static let liquidTypes: Set<String> = [
         "checking", "deposit", "savings", "livret_a", "livret_b", "ldds", "csl", "cel", "pel", "cat",
     ]
 
-    /// Securities, insurance and retirement contracts, employee savings, real estate, crowdlending, and what is
-    /// still to classify: Powens' own "Unknown account type." and the deprecated "Joint account.", which says who
-    /// holds the account and not what it is (issue #25 puts both under "To classify").
+    /// Securities, insurance and retirement contracts, employee savings, real estate, crowdlending; what is still to
+    /// classify: Powens' own "Unknown account type." and the deprecated "Joint account.", which says who holds the
+    /// account and not what it is (issue #25 puts both under "To classify"); and the card ("Card."), which the
+    /// operator's decision leaves out of the liquid accounts and issue #25 puts in the "Current" envelope: its
+    /// balance counts with its sign, so spending not yet debited (a balance below zero) lowers the assets. Whether
+    /// a card should rather be a liability is not decided (issue #33).
     static let investedTypes: Set<String> = [
         "market", "pea", "lifeinsurance", "capitalisation", "per", "perp", "perco", "pee", "rsp", "madelin",
-        "article83", "real_estate", "crowdlending", "joint", "unknown",
+        "article83", "real_estate", "crowdlending", "joint", "unknown", "card",
     ]
 
+    /// The name is read as issue #25 reads it (`Envelope(powensType:)`): surrounding spaces and case do not count.
     /// No type, or a name Powens adds after this list was read, counts as an asset that is not liquid: it stays in
     /// the net worth without inflating the liquid part.
     public init(powensType: String?) {
-        guard let powensType else {
-            self = .invested
-            return
-        }
-        if Self.liabilityTypes.contains(powensType) {
+        let name = (powensType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if Self.liabilityTypes.contains(name) {
             self = .liability
-        } else if Self.liquidTypes.contains(powensType) {
+        } else if Self.liquidTypes.contains(name) {
             self = .liquid
         } else {
             self = .invested
@@ -57,7 +60,8 @@ public struct NetWorthPoint: Equatable, Sendable, Identifiable {
     public let day: DayDate
     /// Start of that day in the time zone the series was computed for.
     public let date: Date
-    /// Sum of the balances of the accounts that are not liabilities (an overdrawn account lowers it).
+    /// Sum of the balances of the accounts that are not liabilities (an overdrawn account or a card with spending
+    /// not yet debited lowers it).
     public let assets: Decimal
     /// Debt as a positive figure: the sum of the absolute values of the balances of the liability accounts
     /// (docs/DECISIONS.md › networth.liabilities). The Powens documentation does not give the sign of a loan's
@@ -67,9 +71,9 @@ public struct NetWorthPoint: Equatable, Sendable, Identifiable {
     public let liquidAssets: Decimal
 
     public var id: Date { date }
-    /// Assets minus liabilities. With every debt reported below zero this is the plain sum of the balances, the
-    /// `net_worth` of `GET /api/summary`; a debt reported above zero is still subtracted here and added there, so
-    /// the two figures then differ (issue #33).
+    /// Assets minus liabilities. With every loan reported below zero this is the plain sum of the balances, the
+    /// `net_worth` of `GET /api/summary`; a loan reported above zero is still subtracted here and added there, so
+    /// the two figures then differ (one definition for both screens: issue #33).
     public var netWorth: Decimal { assets - liabilities }
     /// The liquid assets alone: no debt is subtracted (docs/DECISIONS.md › networth.liquid-net-worth).
     public var liquidNetWorth: Decimal { liquidAssets }
