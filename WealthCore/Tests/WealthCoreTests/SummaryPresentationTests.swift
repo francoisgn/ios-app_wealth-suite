@@ -123,9 +123,9 @@ struct DataAgeTests {
     @Test("age line")
     func text() {
         #expect(DataAge.justNow.text == "Updated just now")
-        #expect(DataAge.minutes(5).text == "Updated 5 min ago")
-        #expect(DataAge.hours(2).text == "Updated 2 h ago")
-        #expect(DataAge.days(1).text == "Updated 1 day ago" && DataAge.days(3).text == "Updated 3 days ago")
+        #expect(DataAge.minutes(5).text == "Updated 5\u{A0}min ago")
+        #expect(DataAge.hours(2).text == "Updated 2\u{A0}h ago")
+        #expect(DataAge.days(1).text == "Updated 1\u{A0}day ago" && DataAge.days(3).text == "Updated 3\u{A0}days ago")
     }
 
     @Test("stale after a day")
