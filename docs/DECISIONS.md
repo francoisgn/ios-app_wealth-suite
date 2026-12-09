@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-09 | collab.bookkeeping | Agents collaborate: any agent fixes another agent's bookkeeping when it is plainly out of step (status label against the claim, a stale cross-link), and leaves a one-line comment saying what it changed; the other agent's code, branch and PR text stay its own. | chat with the operator, 2026-12-09 | in force |
 | 2026-12-09 | merge.policy | Until the alpha, the agent merges its own PR without asking once CI is green, the cross-model review is posted on the PR and its findings are handled; it asks only for what ESSENTIALS lists as consequential outside the repository (deploy, network, Powens console, secrets). | chat with the operator, 2026-12-09 | in force |
 | 2026-12-09 | backend.rules | A rule (owner assignment, later categories) that is incoherent is never accepted: refused with its reason (bad value, share not matching owner, matches every account, same criteria with another outcome, overlap with another rule on a current account, unknown connector); no priority order between rules, an overlap is refused rather than resolved. | chat with the operator, 2026-12-09, backend issue #4 | in force |
 | 2026-12-07 | app.cache-window | The transaction cache window is a user setting chosen as a duration (3, 6, 13, 24 months or all; default 13 months), each choice shown with its projected disk size computed from the data on the phone; shortening it prunes at once. | chat with the operator, 2026-12-07 | in force |
