@@ -54,13 +54,32 @@ struct ManualItemTests {
     @Test(
         "refuses a value that is not a manual item",
         arguments: [
-            #"{"type":"other","label":"Car","currency":"EUR","value":1,"owner":"me","share":100,"as_of":"2026-01-02"}"#,
             #"{"type":"asset","label":"Car","currency":"EUR","value":1,"owner":"me","share":100,"as_of":"2026-02-30"}"#,
             #"{"type":"asset","label":"Car","currency":"EUR","value":1,"owner":"me","share":100}"#,
-            #"{"type":"asset","label":"Car","currency":"EUR","value":1,"owner":"us","share":100,"as_of":"2026-01-02"}"#,
         ])
     func refusesMalformed(json: String) {
         #expect(throws: (any Error).self) { try JSONDecoder().decode(ManualItem.self, from: Data(json.utf8)) }
+    }
+
+    @Test("an unknown kind or owner of a later backend still decodes, is kept as sent and cannot be sent back")
+    func unknownKindAndOwner() throws {
+        let json = """
+            [{"type":"crypto","label":"Coins","currency":"EUR","value":1,"owner":"me","share":100,"as_of":"2026-01-02"},
+             {"type":"asset","label":"Car","currency":"EUR","value":9,"owner":"trust","share":100,"as_of":"2026-01-02"},
+             {"type":"asset","label":"Bike","currency":"EUR","value":5,"owner":"me","share":100,"as_of":"2026-01-02"}]
+            """
+        let items = try JSONDecoder().decode([ManualItem].self, from: Data(json.utf8))
+        #expect(items.count == 3)
+        #expect(items[0].type == .unknown("crypto"))
+        #expect(items[1].owner == .unknown("trust"))
+        #expect(items[2].type == .asset)
+        let today = day("2026-06-01")
+        #expect(items[0].problems(todayUTC: today) == [.type])
+        #expect(items[1].problems(todayUTC: today) == [.owner])
+        #expect(items[2].problems(todayUTC: today).isEmpty)
+        let back = String(decoding: try JSONEncoder().encode(items[0]), as: UTF8.self)
+        #expect(back.contains(#""type":"crypto""#))
+        #expect(items[0].estimatedValue(on: today) == 1)
     }
 
     @Test("encodes exactly the contract's keys, written whole, numbers as written")

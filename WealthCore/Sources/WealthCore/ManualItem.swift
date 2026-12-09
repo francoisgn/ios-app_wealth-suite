@@ -5,13 +5,58 @@ import Foundation
 /// `POST /api/edits`: `{type, label, currency, value, owner, share, as_of, mortgage?}`).
 public struct ManualItem: Codable, Equatable, Sendable {
     /// Which side of the net worth it counts on.
-    public enum Kind: String, Codable, Sendable, CaseIterable {
+    /// A value a later backend adds decodes as `unknown` (kept as sent) instead of failing the whole list; such an
+    /// item is reported by `problems` and never counted as a liability.
+    public enum Kind: Codable, Equatable, Sendable {
         case asset, liability
+        case unknown(String)
+
+        public init(from decoder: any Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self =
+                switch raw {
+                case "asset": .asset
+                case "liability": .liability
+                default: .unknown(raw)
+                }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.singleValueContainer()
+            switch self {
+            case .asset: try c.encode("asset")
+            case .liability: try c.encode("liability")
+            case .unknown(let raw): try c.encode(raw)
+            }
+        }
     }
 
     /// Whose it is; `share` is the user's part in percent.
-    public enum Owner: String, Codable, Sendable, CaseIterable {
+    /// A value a later backend adds decodes as `unknown`, like `Kind`.
+    public enum Owner: Codable, Equatable, Sendable {
         case me, partner, joint
+        case unknown(String)
+
+        public init(from decoder: any Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self =
+                switch raw {
+                case "me": .me
+                case "partner": .partner
+                case "joint": .joint
+                default: .unknown(raw)
+                }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.singleValueContainer()
+            switch self {
+            case .me: try c.encode("me")
+            case .partner: try c.encode("partner")
+            case .joint: try c.encode("joint")
+            case .unknown(let raw): try c.encode(raw)
+            }
+        }
     }
 
     public var type: Kind
@@ -75,6 +120,10 @@ public struct ManualItem: Codable, Equatable, Sendable {
     /// What the form must get fixed before the item is sent: the backend refuses the same items
     /// (`store.py` › `_manual_data`), and a refused edit is reverted on the phone.
     public enum Problem: Equatable, Sendable {
+        /// A kind this app does not know (`Kind.unknown`).
+        case type
+        /// An owner this app does not know (`Owner.unknown`).
+        case owner
         /// Not 1 to 100 characters, or nothing visible in it.
         case label
         /// Not three capitals A to Z.
@@ -108,6 +157,8 @@ public struct ManualItem: Codable, Equatable, Sendable {
     ///   east of UTC just after midnight).
     public func problems(todayUTC: LocalDay) -> [Problem] {
         var found: [Problem] = []
+        if case .unknown = type { found.append(.type) }
+        if case .unknown = owner { found.append(.owner) }
         let scalars = label.unicodeScalars
         if !(1...Self.maxLabelLength).contains(scalars.count) || !scalars.contains(where: Self.isVisible) {
             found.append(.label)
@@ -126,6 +177,7 @@ public struct ManualItem: Codable, Equatable, Sendable {
                 case .me: share == 100
                 case .partner: share == 0
                 case .joint: share > 0 && share < 100
+                case .unknown: true  // reported once, as `.owner`
                 }
             if !matches { found.append(.shareDoesNotMatchOwner) }
         }
@@ -170,7 +222,8 @@ public struct ManualItem: Codable, Equatable, Sendable {
 
 /// The terms of a constant-payment loan, as the user reads them on the loan offer.
 public struct Mortgage: Codable, Equatable, Sendable {
-    /// Nominal rate in percent a year (1.35 for 1.35 %); one twelfth of it applies each month.
+    /// Nominal rate in percent per year (1.35 for 1.35 %; operator decision of 2026-12-09, the backend README does not
+    /// state the unit yet); one twelfth of it applies each month.
     public var rate: Decimal
     /// Paid each month, interest and capital together.
     public var monthlyPayment: Decimal
@@ -209,9 +262,10 @@ public struct Mortgage: Codable, Equatable, Sendable {
     /// added and the payment taken off, B(k+1) = B(k) × (1 + i) − c, which sums to the usual closed form
     /// B(n) = P(1 + i)^n − c((1 + i)^n − 1) / i (the standard annuity formulas; see Wikipedia, "Amortization
     /// calculator", https://en.wikipedia.org/wiki/Amortization_calculator). The tests check the recurrence against
-    /// that closed form and against a published payment: 733.76 a month repays 100,000 at 8 % over 30 years
-    /// (https://www.myamortizationchart.com/30-year/100000-dollars/8_00-percent/ and Wikipedia, "Weighted-average
-    /// life", as returned by a web search on 2026-12-09; the pages could not be opened from the build session).
+    /// that closed form and against an independent computation: 733.76 a month repays 100,000 at 8 % over 30 years,
+    /// with 99,932.91 left after month 1 and 99,865.37 after month 2. NOT YET CHECKED against a published amortisation
+    /// table: no page of one could be opened from the build session (search results only), so that point of the
+    /// definition of done of #40 stays open.
     ///
     /// One payment is counted at each monthly date after `asOf` (same day number, the last day of a shorter month).
     /// An estimate, not the bank's table: interest is not rounded month by month, insurance and fees are ignored.
