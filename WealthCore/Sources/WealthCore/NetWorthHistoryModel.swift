@@ -8,7 +8,7 @@ import Observation
 public final class NetWorthHistoryModel {
     /// The span of the chart.
     public var range: HistoryRange = .quarter
-    /// The currency the user chose; nil, or a currency that left the history, shows the first of `currencies`.
+    /// The currency the user chose; nil, or a currency that left the history, shows `defaultCurrency`.
     public var currency: String?
     /// False once the backend answered that it does not have the endpoint (a version from before it): the app
     /// hides the screen. A later refresh that succeeds brings it back.
@@ -39,10 +39,21 @@ public final class NetWorthHistoryModel {
     /// The currencies of the history, the unknown one last.
     public var currencies: [String] { NetWorthSeries.ordered(series.keys) }
 
+    /// The currency the screen opens on: the one with the largest net worth today in absolute value (the main
+    /// currency of the household, whatever its code), the first of `currencies` when several are equal.
+    private var defaultCurrency: String? {
+        func size(_ code: String) -> Decimal { abs(series[code]?.last?.netWorth ?? 0) }
+        var best: String?
+        // Strictly larger only: of equal currencies the first listed stays.
+        for code in currencies where best.map({ size(code) > size($0) }) ?? true {
+            best = code
+        }
+        return best
+    }
+
     /// What to draw: the chosen currency over the chosen range; nil while the phone holds no observation.
     public var history: NetWorthHistory? {
-        let listed = currencies
-        guard let shown = currency.flatMap({ listed.contains($0) ? $0 : nil }) ?? listed.first else { return nil }
+        guard let shown = currency.flatMap({ series[$0] == nil ? nil : $0 }) ?? defaultCurrency else { return nil }
         return NetWorthHistory(
             currency: shown, series: series[shown] ?? [], range: range, now: now(), timeZone: timeZone)
     }

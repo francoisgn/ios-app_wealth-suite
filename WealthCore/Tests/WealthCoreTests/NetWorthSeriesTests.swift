@@ -197,15 +197,28 @@ struct SplitTests {
         #expect(AccountKind.investedTypes.isDisjoint(with: AccountKind.liabilityTypes.union(AccountKind.liquidTypes)))
     }
 
-    @Test("loans and credits are liabilities; cash and regulated savings are liquid; the rest is invested")
-    func kinds() {
-        for type in ["loan", "consumercredit", "revolvingcredit"] {
+    @Test("loans, credits and cards are liabilities (docs/DECISIONS.md, networth.liabilities)")
+    func liabilities() {
+        #expect(AccountKind.liabilityTypes == ["loan", "consumercredit", "revolvingcredit", "card"])
+        for type in ["loan", "consumercredit", "revolvingcredit", "card"] {
             #expect(AccountKind(powensType: type) == .liability)
         }
-        for type in ["checking", "joint", "card", "deposit", "savings", "livret_a", "livret_b", "ldds", "csl", "cel"] {
+    }
+
+    @Test("the ten liquid types of the operator's decision, and no other (docs/DECISIONS.md, networth.liquid)")
+    func liquid() {
+        let decided: Set<String> = [
+            "checking", "deposit", "savings", "livret_a", "livret_b", "ldds", "csl", "cel", "pel", "cat",
+        ]
+        #expect(AccountKind.liquidTypes == decided)
+        for type in decided {
             #expect(AccountKind(powensType: type) == .liquid)
         }
-        for type in ["market", "pea", "lifeinsurance", "per", "pel", "cat", "real_estate", "unknown"] {
+    }
+
+    @Test("the rest is an asset that is not liquid; `joint` is to classify, as in issue #25")
+    func invested() {
+        for type in ["market", "pea", "lifeinsurance", "per", "real_estate", "crowdlending", "joint", "unknown"] {
             #expect(AccountKind(powensType: type) == .invested)
         }
     }
@@ -216,7 +229,7 @@ struct SplitTests {
         #expect(AccountKind(powensType: "some_future_type") == .invested)
     }
 
-    @Test("assets, liabilities (as a positive debt), liquid assets, and net worth equal to the sum of the balances")
+    @Test("assets, liabilities as a positive debt, liquid assets; liquid net worth is the liquid assets alone")
     func split() throws {
         let at = "2026-12-01T08:00:00+00:00"
         let rows = [
@@ -228,12 +241,39 @@ struct SplitTests {
             observation(6, account: 6, at: at, -700, type: "revolvingcredit"),
         ]
         let point = try #require(daily(rows, now: "2026-12-01T09:00:00+00:00")["EUR"]?.first)
-        #expect(point.assets == 25700)
-        #expect(point.liabilities == 150_700)
-        #expect(point.liquidAssets == 5700)
+        #expect(point.assets == 26000)
+        #expect(point.liabilities == 151_000)
+        #expect(point.liquidAssets == 6000)
         #expect(point.netWorth == -125_000)
-        #expect(point.liquidNetWorth == -145_000)
-        #expect(point.debtToAssets == Decimal(150_700) / Decimal(25700))
+        #expect(point.liquidNetWorth == 6000)
+        #expect(point.debtToAssets == Decimal(151_000) / Decimal(26000))
+    }
+
+    @Test("a liability counts at its absolute value, whatever the sign Powens gives its balance")
+    func liabilitiesAtAbsoluteValue() throws {
+        let at = "2026-12-01T08:00:00+00:00"
+        for (loan, card) in [(Decimal(-150_000), Decimal(-300)), (150_000, 300), (-150_000, 300), (150_000, -300)] {
+            let rows = [
+                observation(1, account: 1, at: at, 1000, type: "checking"),
+                observation(2, account: 2, at: at, loan, type: "loan"),
+                observation(3, account: 3, at: at, card, type: "card"),
+            ]
+            let point = try #require(daily(rows, now: at)["EUR"]?.first)
+            #expect(point.liabilities == 150_300)
+            #expect(point.assets == 1000 && point.liquidAssets == 1000)
+            #expect(point.netWorth == -149_300)
+        }
+    }
+
+    @Test("an overdrawn asset account lowers the assets; it is not moved to the liabilities")
+    func overdrawnAsset() throws {
+        let at = "2026-12-01T08:00:00+00:00"
+        let rows = [
+            observation(1, account: 1, at: at, -200, type: "checking"),
+            observation(2, account: 2, at: at, 5000, type: "pel"),
+        ]
+        let point = try #require(daily(rows, now: at)["EUR"]?.first)
+        #expect(point.assets == 4800 && point.liquidAssets == 4800 && point.liabilities == 0)
     }
 
     @Test("debt-to-assets has no value without assets")
@@ -330,6 +370,19 @@ struct RangeTests {
     func twoDays() {
         let two = [observation(1, at: "2026-12-07T08:00:00+00:00", 3000)]
         #expect(history(two, .month).hasChart)
+    }
+
+    @Test("the change is captioned with the range only when the history reaches back that far")
+    func captions() {
+        // History from 2026-09-01, today 2026-12-08.
+        #expect(history(rows, .month).changeCaption == "in 1 month")
+        #expect(history(rows, .quarter).changeCaption == "in 3 months")
+        #expect(history(rows, .year).changeCaption == "since the start")
+        #expect(history(rows, .all).changeCaption == "since the start")
+        // A history that starts exactly on the first day of the range covers it.
+        let sinceQuarterStart = [observation(1, at: "2026-09-08T08:00:00+00:00", 1000)]
+        #expect(history(sinceQuarterStart, .quarter).changeCaption == "in 3 months")
+        #expect(history(sinceQuarterStart, .year).changeCaption == "since the start")
     }
 
     @Test("range labels")

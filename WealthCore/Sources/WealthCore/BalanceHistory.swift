@@ -134,6 +134,16 @@ public protocol BalanceHistoryStore: Sendable {
     func clear()
 }
 
+extension BalanceHistoryStore {
+    /// Bank data goes with the certificate: the history is removed when the Keychain says there is no client
+    /// certificate, and only then. When the Keychain gives no answer (`.unknown`: phone locked, error) the history
+    /// stays: after a restore of the backend database the rows on the phone are the only copy of what the restore
+    /// lost.
+    public func clearIfNoCertificate(_ presence: IdentityPresence) {
+        if presence == .absent { clear() }
+    }
+}
+
 /// One JSON file (issue #16, "cached on the phone like the summary"). On iOS it is written with complete Data
 /// Protection (unreadable while the phone is locked) and excluded from backups. A file that cannot be read is an
 /// empty history and is removed: the next pull starts from 0 and brings everything back.

@@ -21,7 +21,8 @@ struct NetWorthHistoryScreen: View {
 
     /// The model of the screen when the launch asks for it and a backend address and a certificate are set; nil
     /// otherwise. Called at every launch, because it also keeps the rule that bank data goes with the
-    /// certificate: no certificate, no balance history left on the phone.
+    /// certificate: no certificate, no balance history left on the phone. The history is removed only when the
+    /// Keychain says there is none; while it gives no answer (phone locked) the history stays and no screen is built.
     @MainActor
     static func launchModel() -> NetWorthHistoryModel? {
         let wanted = UserDefaults.standard.string(forKey: "screen") == "history"
@@ -34,11 +35,9 @@ struct NetWorthHistoryScreen: View {
         #endif
         let history = FileBalanceHistoryStore(directory: URL.applicationSupportDirectory)
         let identity = KeychainIdentityStore()
-        guard identity.load() != nil else {
-            history.clear()
-            return nil
-        }
-        guard wanted, let text = UserDefaults.standard.string(forKey: backendURLKey),
+        let presence = identity.presence()
+        history.clearIfNoCertificate(presence)
+        guard presence == .present, wanted, let text = UserDefaults.standard.string(forKey: backendURLKey),
             let backend = try? BackendURL(text)
         else { return nil }
         let client = APIClient(

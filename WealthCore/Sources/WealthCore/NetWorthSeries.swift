@@ -4,8 +4,10 @@ import Foundation
 ///
 /// Source of the names: docs.powens.com, "Bank account types" › AccountTypeName values, 29 values read on
 /// 2026-12-08 (https://docs.powens.com/api-reference/products/data-aggregation/bank-account-types#accounttypename-values).
-/// The page lists the names with a one-line description and says nothing of assets or liabilities: the grouping
-/// below is this app's reading of those descriptions (issue #16), each name placed explicitly.
+/// The page lists the names with a one-line description and says nothing of assets, liabilities or liquidity: the
+/// grouping is the operator's (docs/DECISIONS.md › networth.liquid, networth.liabilities), each name placed
+/// explicitly. It ignores the envelope a user may give an account in the investments screen (issue #25): one table
+/// shared by both screens is issue #33.
 public enum AccountKind: Equatable, Sendable {
     /// Money owed.
     case liability
@@ -14,22 +16,23 @@ public enum AccountKind: Equatable, Sendable {
     /// Any other asset: invested, locked or of unknown nature.
     case invested
 
-    /// "Loan.", "Consumer credit account or personal loan.", "Revolving credit account / line of credit".
-    static let liabilityTypes: Set<String> = ["loan", "consumercredit", "revolvingcredit"]
+    /// Loans and credits ("Loan.", "Consumer credit account or personal loan.", "Revolving credit account / line of
+    /// credit"), and the card ("Card."): its balance is taken as the deferred-debit spending not yet paid
+    /// (docs/DECISIONS.md › networth.liabilities, the card being a proposal the operator has still to confirm).
+    static let liabilityTypes: Set<String> = ["loan", "consumercredit", "revolvingcredit", "card"]
 
-    /// Current accounts ("Checking account.", the deprecated "Joint account.", "Deposit account.", "Card.") and
-    /// savings books ("Savings account.", "Livret A Savings Account", "Livret B Savings Account.", LDDS, "General
-    /// Savings Account. (Compte sur Livre)", "Home Savings Account [...] (Compte Épargne Logement)"). The card sits
-    /// with the current account so that its balance nets against it.
+    /// The ten types of docs/DECISIONS.md › networth.liquid: current and deposit accounts, savings books, and the
+    /// home savings and term accounts (`cel`, `pel`, `cat`).
     static let liquidTypes: Set<String> = [
-        "checking", "joint", "deposit", "card", "savings", "livret_a", "livret_b", "ldds", "csl", "cel",
+        "checking", "deposit", "savings", "livret_a", "livret_b", "ldds", "csl", "cel", "pel", "cat",
     ]
 
-    /// Securities, insurance and retirement contracts, employee savings, plans and term deposits ("Home Savings
-    /// Plan", "Term Deposit Account"), real estate, crowdlending, and Powens' own "Unknown account type.".
+    /// Securities, insurance and retirement contracts, employee savings, real estate, crowdlending, and what is
+    /// still to classify: Powens' own "Unknown account type." and the deprecated "Joint account.", which says who
+    /// holds the account and not what it is (issue #25 puts both under "To classify").
     static let investedTypes: Set<String> = [
         "market", "pea", "lifeinsurance", "capitalisation", "per", "perp", "perco", "pee", "rsp", "madelin",
-        "article83", "cat", "pel", "real_estate", "crowdlending", "unknown",
+        "article83", "real_estate", "crowdlending", "joint", "unknown",
     ]
 
     /// No type, or a name Powens adds after this list was read, counts as an asset that is not liquid: it stays in
@@ -56,19 +59,20 @@ public struct NetWorthPoint: Equatable, Sendable, Identifiable {
     public let date: Date
     /// Sum of the balances of the accounts that are not liabilities (an overdrawn account lowers it).
     public let assets: Decimal
-    /// Debt as a positive figure: minus the sum of the balances of the liability accounts. The Powens
-    /// documentation does not give the sign of a loan's `balance`; a debt is expected below zero, as the backend's
-    /// own net worth (the plain sum of the balances) already assumes. Whatever the sign, assets minus liabilities
-    /// is that same sum.
+    /// Debt as a positive figure: the sum of the absolute values of the balances of the liability accounts
+    /// (docs/DECISIONS.md › networth.liabilities). The Powens documentation does not give the sign of a loan's
+    /// `balance`, so the sign is not trusted.
     public let liabilities: Decimal
     /// The part of `assets` held in liquid accounts (`AccountKind.liquid`).
     public let liquidAssets: Decimal
 
     public var id: Date { date }
-    /// Sum of the balances of the enabled accounts, like `net_worth` of `GET /api/summary`.
+    /// Assets minus liabilities. With every debt reported below zero this is the plain sum of the balances, the
+    /// `net_worth` of `GET /api/summary`; a debt reported above zero is still subtracted here and added there, so
+    /// the two figures then differ (issue #33).
     public var netWorth: Decimal { assets - liabilities }
-    /// What is left of the liquid assets once every debt is paid.
-    public var liquidNetWorth: Decimal { liquidAssets - liabilities }
+    /// The liquid assets alone: no debt is subtracted (docs/DECISIONS.md › networth.liquid-net-worth).
+    public var liquidNetWorth: Decimal { liquidAssets }
     /// Liabilities over assets; nil without assets to compare to.
     public var debtToAssets: Decimal? { assets > 0 ? liabilities / assets : nil }
 }
@@ -137,7 +141,7 @@ public enum NetWorthSeries {
 
         mutating func add(_ balance: Decimal, _ type: String?) {
             switch AccountKind(powensType: type) {
-            case .liability: liabilities -= balance
+            case .liability: liabilities += abs(balance)
             case .liquid:
                 assets += balance
                 liquid += balance
@@ -197,6 +201,8 @@ public struct NetWorthHistory: Equatable, Sendable {
     public let range: HistoryRange
     /// The days of the range, oldest first. A range that starts before the history starts at the first day known.
     public let points: [NetWorthPoint]
+    /// Whether the history reaches back to the first day of the range.
+    private let coversRange: Bool
 
     /// - Parameter series: the daily points of `currency` (`NetWorthSeries.daily`), computed for `timeZone`.
     public init(currency: String, series: [NetWorthPoint], range: HistoryRange, now: Date, timeZone: TimeZone) {
@@ -206,13 +212,19 @@ public struct NetWorthHistory: Equatable, Sendable {
         self.range = range
         if let start = range.start(now: now, calendar: calendar) {
             points = series.filter { $0.date >= start }
+            coversRange = series.first.map { $0.date <= start } ?? false
         } else {
             points = series
+            coversRange = false
         }
     }
 
     /// Today's totals.
     public var latest: NetWorthPoint? { points.last }
+
+    /// What the change line says after the figures: the range, or "since the start" when the history is shorter
+    /// than the range (a change over two months is not a change "in 1 year").
+    public var changeCaption: String { coversRange ? range.caption : HistoryRange.all.caption }
 
     /// A line needs two days: under that the screen says the history starts today (issue #16).
     public var hasChart: Bool { points.count >= 2 }

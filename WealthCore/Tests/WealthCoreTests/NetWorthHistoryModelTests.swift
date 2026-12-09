@@ -155,7 +155,26 @@ struct NetWorthHistoryModelTests {
         #expect(m.history == nil && m.hasSynced && m.error == nil)
     }
 
-    @Test("currencies are listed with the unknown one last; the first is shown until another is chosen")
+    @Test("the screen opens on the currency with the largest net worth in absolute value, not the first by name")
+    func defaultCurrency() {
+        let euros = observation(1, account: 1, at: "2026-12-08T08:00:00+00:00", 40)
+        let debt = observation(2, account: 2, at: "2026-12-08T08:00:00+00:00", -5000, currency: "USD", type: "loan")
+        let francs = observation(3, account: 3, at: "2026-12-08T08:00:00+00:00", 300, currency: "CHF")
+        let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 3, rows: [euros, debt, francs]))
+        let m = model(HistoryTransport([]), store)
+        #expect(m.currencies == ["CHF", "EUR", "USD"])
+        #expect(m.history?.currency == "USD")
+    }
+
+    @Test("equal net worths: the first currency in the list is shown")
+    func defaultCurrencyTie() {
+        let euros = observation(1, account: 1, at: "2026-12-08T08:00:00+00:00", 40)
+        let dollars = observation(2, account: 2, at: "2026-12-08T08:00:00+00:00", -40, currency: "USD")
+        let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 2, rows: [dollars, euros]))
+        #expect(model(HistoryTransport([]), store).history?.currency == "EUR")
+    }
+
+    @Test("currencies are listed with the unknown one last; the largest is shown until another is chosen")
     func currencies() {
         let unknown = observation(5, account: 3, at: "2026-12-08T08:00:00+00:00", 7, currency: nil)
         let store = InMemoryBalanceHistoryStore(StoredBalanceHistory(cursor: 5, rows: [a, dollars, unknown]))

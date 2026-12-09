@@ -171,6 +171,20 @@ struct BalanceHistorySyncTests {
         #expect(state == stored(cursor: 2, [a, b]))
     }
 
+    @Test("a cursor that goes backwards without a `latest` to explain it is a bad response; nothing moves")
+    func cursorBackwards() async {
+        let transport = HistoryTransport([historyPage([], next: 1), historyPage([], next: 1, latest: 9)])
+        var state = stored(cursor: 2, [a, b])
+        await #expect(throws: APIError.badResponse(route: "/api/balances/history")) {
+            try await BalanceHistorySync.pull(transport.client(), into: &state)
+        }
+        #expect(state == stored(cursor: 2, [a, b]))
+        await #expect(throws: APIError.badResponse(route: "/api/balances/history")) {
+            try await BalanceHistorySync.pull(transport.client(), into: &state)
+        }
+        #expect(state == stored(cursor: 2, [a, b]))
+    }
+
     @Test("a restored database that still claims a `latest` below 0 is a bad response, not an endless loop")
     func restartOnce() async {
         let odd = historyPage([], next: 0, latest: -1)
@@ -233,6 +247,22 @@ struct BalanceHistoryStoreTests {
         try Data(json.utf8).write(to: store.fileURL)
         let expected = observation(1, at: day1, 5, currency: nil, type: nil)
         #expect(store.load() == StoredBalanceHistory(cursor: 1, rows: [expected]))
+    }
+
+    @Test("the history goes with the certificate only when the Keychain says there is none")
+    func wipedWithTheCertificate() {
+        let value = StoredBalanceHistory(cursor: 1, rows: [observation(1, at: day1, 1)])
+        let store = FileBalanceHistoryStore(directory: directory())
+        defer { store.clear() }
+        store.save(value)
+        store.clearIfNoCertificate(.present)
+        #expect(store.load() == value)
+        // Locked phone, Keychain error: the certificate may well be there, the history stays.
+        store.clearIfNoCertificate(.unknown)
+        #expect(store.load() == value)
+        store.clearIfNoCertificate(.absent)
+        #expect(store.load() == .empty)
+        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
     @Test("clear removes the file")

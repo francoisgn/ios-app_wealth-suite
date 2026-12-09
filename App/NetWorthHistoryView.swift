@@ -3,12 +3,11 @@ import SwiftUI
 import WealthCore
 
 /// Net worth over time (issue #16): the figure of the day and its change over the range, a line chart, and four
-/// cards (assets, liabilities, liquid net worth, debt-to-assets). One column in compact width (any iPhone, iPhone
-/// Duo closed); the chart beside the cards in regular width (iPhone Duo open). Everything shown is computed in
-/// WealthCore (`NetWorthHistoryModel`); this view only lays it out.
+/// cards (assets, liabilities, liquid net worth, debt-to-assets). One column at every width: on an open iPhone Duo
+/// the screen is the detail column of the list + detail layout (issue #35), not the whole display. Everything shown
+/// is computed in WealthCore (`NetWorthHistoryModel`); this view only lays it out.
 struct NetWorthHistoryView: View {
     @Bindable var model: NetWorthHistoryModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     /// The day under the finger while the chart is scrubbed.
     @State private var selectedDate: Date?
@@ -49,16 +48,8 @@ struct NetWorthHistoryView: View {
     @ViewBuilder
     private func content(_ history: NetWorthHistory) -> some View {
         header(history)
-        if sizeClass == .regular {
-            HStack(alignment: .top, spacing: 16) {
-                chartCard(history, chartHeight: 300)
-                cards(history)
-                    .frame(width: 320)
-            }
-        } else {
-            chartCard(history, chartHeight: 220)
-            cards(history)
-        }
+        chartCard(history, chartHeight: 220)
+        cards(history)
     }
 
     private func header(_ history: NetWorthHistory) -> some View {
@@ -71,7 +62,7 @@ struct NetWorthHistoryView: View {
                 if model.currencies.count > 1 {
                     Picker("Currency", selection: currencySelection(history)) {
                         ForEach(model.currencies, id: \.self) { code in
-                            Text(code == NetWorthSeries.unknownCurrency ? "Unknown currency" : code).tag(code)
+                            Text(currencyName(code)).tag(code)
                         }
                     }
                     .pickerStyle(.menu)
@@ -99,7 +90,7 @@ struct NetWorthHistoryView: View {
         return HStack(spacing: 6) {
             Label(figures, systemImage: icon)
                 .foregroundStyle(change > 0 ? Theme.positive : change < 0 ? Theme.negative : Theme.textSecondary)
-            Text(history.range.caption)
+            Text(history.changeCaption)
                 .foregroundStyle(Theme.textSecondary)
         }
         .font(.subheadline.weight(.medium))
@@ -201,6 +192,9 @@ struct NetWorthHistoryView: View {
                     .interpolationMethod(.linear)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     .foregroundStyle(Color.accentColor)
+                    // VoiceOver: the day and the amount in its currency, not the raw number of the plot.
+                    .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
+                    .accessibilityValue(HistoryFormat.amount(point.netWorth, currency: history.currency))
             }
             if let last = history.points.last, selected == nil {
                 PointMark(x: .value("Day", last.date), y: .value("Net worth", value(last.netWorth)))
@@ -254,7 +248,7 @@ struct NetWorthHistoryView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
         }
-        .accessibilityLabel("Net worth, \(history.range.caption)")
+        .accessibilityLabel("Net worth in \(currencyName(history.currency)), \(history.changeCaption)")
     }
 
     private func nearest(to date: Date, in points: [NetWorthPoint]) -> NetWorthPoint? {
@@ -275,6 +269,10 @@ struct NetWorthHistoryView: View {
             return amount.formatted(.number.notation(.compactName))
         }
         return amount.formatted(.currency(code: currency).notation(.compactName))
+    }
+
+    private func currencyName(_ code: String) -> String {
+        code == NetWorthSeries.unknownCurrency ? "Unknown currency" : code
     }
 
     private func currencySelection(_ history: NetWorthHistory) -> Binding<String> {
