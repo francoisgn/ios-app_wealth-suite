@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-09 | suite.powens-plan | The suite runs on a free Powens sandbox domain, single user, with the operator's real banks connected through it; "SH" in the app name means self-hosted; no Production domain (offered through Powens sales only). | chat with the operator, 2026-12-09, #60 | in force |
 | 2026-12-09 | balance.gap | A past month that has data but no transaction on a regular account (active in at least 3 months and in two thirds of the months from its first to its last) after its first month is a data gap: marked, not counted in the savings capacity; an account moved less often never marks one. | chat with the operator, 2026-12-09, PR #51 | in force |
 | 2026-12-09 | balance.transfer-window | An internal transfer (left out of income and spending) is the same amount with the opposite sign on two accounts both in the scope, at most 3 days apart; a transfer to an account outside the scope stays spending. | chat with the operator, 2026-12-09, PR #51 | in force |
 | 2026-12-09 | collab.bookkeeping | Agents collaborate: any agent fixes another agent's bookkeeping when it is plainly out of step (status label against the claim, a stale cross-link), and leaves a one-line comment saying what it changed; the other agent's code, branch and PR text stay its own. | chat with the operator, 2026-12-09 | in force |

@@ -23,7 +23,9 @@ the screens come next.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.
-- 🏠 **Self-hosted end to end**: the app only talks to your backend.
+- 🏠 **Self-hosted end to end** (the "SH" of Wealth Manager SH): the app only talks to your backend.
+- 🧾 **No paid plan**: the backend runs on a free Powens **sandbox** domain, single user, and your real banks connect
+  through it (operator's setup, 2026-12-09; Powens offers Production through its sales team only).
 - 🧪 **Logic tested on Linux**: everything that is not a view lives in `WealthCore`, tested with `swift test`.
 - 🤖 **Agent-ready**: issue-first workflow, TDD, adversarial review, via the
   [Belayline](https://github.com/francoisgn/belayline-agentic-harness) harness.
