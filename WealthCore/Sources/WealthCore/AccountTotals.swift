@@ -1,0 +1,38 @@
+import Foundation
+
+/// Net worth per currency and account count, computed on the phone from the `GET /api/accounts` rows
+/// (docs/DECISIONS.md › suite.architecture). Same rule as the backend's `/api/summary` (`store.py` › `summary`), so
+/// the two can be compared: enabled accounts only, grouped by currency ("?" when Powens gave none), an account
+/// without a balance counts and adds nothing. The Powens `display` flag is not read (#64 decides). Pure.
+public struct AccountTotals: Equatable, Sendable {
+    /// Sum of the balances of the enabled accounts, per ISO currency code ("?" for none). Exact: not rounded.
+    public let netWorth: [String: Decimal]
+    /// Number of enabled accounts.
+    public let accounts: Int
+
+    public init(_ rows: [Account]) {
+        let enabled = rows.filter { !$0.disabled }
+        var sums: [String: Decimal] = [:]
+        for account in enabled {
+            let code = account.currency.flatMap { $0.isEmpty ? nil : $0 } ?? SummaryPresentation.Total.unknownCurrency
+            sums[code, default: 0] += account.balance ?? 0
+        }
+        netWorth = sums
+        accounts = enabled.count
+    }
+
+    /// Production consistency check against `/api/summary`: same account count, same currencies, same totals to
+    /// two decimals (the backend rounds its totals to two). A difference is for a debug log, never for the user.
+    public func matches(_ summary: Summary) -> Bool {
+        accounts == summary.accounts && Self.cents(netWorth) == Self.cents(summary.netWorth)
+    }
+
+    private static func cents(_ totals: [String: Decimal]) -> [String: Decimal] {
+        totals.mapValues { value in
+            var input = value
+            var output = Decimal()
+            NSDecimalRound(&output, &input, 2, .plain)
+            return output
+        }
+    }
+}

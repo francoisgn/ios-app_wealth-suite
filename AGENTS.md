@@ -12,7 +12,7 @@ Powens and keeps every secret; the phone holds a client certificate and shows th
 
 | Where | What | Read it when |
 |---|---|---|
-| `WealthCore/Sources/WealthCore/` | backend contract (Codable models), client certificate, API client (`APIClient`, `APIError`, iOS `URLSessionTransport`), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`, `ExternalFlow`, `LocalDay`; rules in `docs/DECISIONS.md` `perf.twr-*`), monthly balance (`MonthlyBalance`, `MonthKey`), synthetic household backend (`SyntheticBackend`, served by `App/FixtureTransport.swift`) | touching data, networking or performance figures |
+| `WealthCore/Sources/WealthCore/` | backend contract (Codable models), client certificate, API client (`APIClient`, `APIError`, iOS `URLSessionTransport`), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`, `ExternalFlow`, `LocalDay`; rules in `docs/DECISIONS.md` `perf.twr-*`), monthly balance (`MonthlyBalance`, `MonthKey`), totals from the accounts (`AccountTotals`), synthetic household backend (`SyntheticBackend`, served by `App/FixtureTransport.swift`) | touching data, networking or performance figures |
 | `WealthCore/Tests/WealthCoreTests/` | Swift Testing, fixtures = real backend shapes with synthetic values | always |
 | `App/` (to come) | SwiftUI screens, Keychain, app lifecycle | touching UI |
 | backend `README.md` › Endpoints | the API contract | before any API change |
