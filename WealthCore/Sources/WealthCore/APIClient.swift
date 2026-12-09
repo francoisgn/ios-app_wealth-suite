@@ -189,6 +189,13 @@ public struct APIClient: Sendable {
 
     // MARK: - Plumbing
 
+    /// `GET` for the routes defined in other files of the module.
+    func fetch<T: Decodable>(_ route: String, query: [URLQueryItem] = [], as type: T.Type)
+        async throws(APIError) -> T
+    {
+        try await get(route, query: query, as: type)
+    }
+
     private func get<T: Decodable>(_ route: String, query: [URLQueryItem] = [], as type: T.Type)
         async throws(APIError) -> T
     {

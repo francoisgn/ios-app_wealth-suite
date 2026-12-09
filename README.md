@@ -37,7 +37,7 @@ the screens come next.
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), synthetic household for screens and tests (`SyntheticBackend`) |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), synthetic household for screens and tests (`SyntheticBackend`), transaction mirror pulled from the backend feed (`TransactionMirror`) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
@@ -49,6 +49,7 @@ the screens come next.
 | Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
+| Transactions kept on the phone, pulled by cursor (changes and deletions only) | `GET /api/transactions/feed` | 🔵 mirror written and tested on Linux (`TransactionMirror`, in memory; on-disk store with #18) |
 | Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |
 | Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
 | Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen |
