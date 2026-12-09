@@ -46,12 +46,12 @@ the screens come next.
 
 | Feature | Backend route | State |
 |---|---|---|
-| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 model decoded and tested |
+| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |
 | Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
-| Refresh now | `POST /api/sync` | ⚪ to do |
+| Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen |
 | Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
 | Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
@@ -78,7 +78,12 @@ Running it on your phone:
 2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
    file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
 3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
-4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6).
+4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6). Until then, pass the
+   address as a launch argument (`-backendURL https://your-host`) with a certificate already in the Keychain.
+
+Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
+`attention` (default), `allGood`, `waiting`, `noAccounts` or `unreachable`; all values are invented, e.g.
+`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario waiting`.
 
 ## Contributing
 

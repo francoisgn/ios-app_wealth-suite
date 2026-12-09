@@ -57,7 +57,7 @@ func mix(_ a: NSColor, _ b: NSColor, _ t: Double) -> NSColor {
 }
 
 /// The one shading definition of the mark: every output of this script goes through `drawMark`, which reads only
-/// these numbers, and `Rings` in `App/RootView.swift` has a mirror of this enum, with the same names
+/// these numbers, and `CerneMark` in `App/CerneMark.swift` has a mirror of this enum, with the same names
 /// (docs/design/IDENTITY.md › Icon and mark): change both together.
 /// A ring is a polished pebble lit from the top left. Lengths are in ring widths or design points, never in pixels,
 /// so the relief is the same at every size.
