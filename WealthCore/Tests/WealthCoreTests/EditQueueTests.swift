@@ -106,11 +106,15 @@ struct EditQueueTests {
         for id in ["a", "b", "c"] { queue.enqueue(edit(id)) }
         let backend = Backend()
         backend.omit = ["b"]
-        backend.statuses = ["c": ("something_new", nil)]
         let report = await queue.flush(backend.send)
+        // c was answered but stays behind b: the order is kept, and its resend comes back `duplicate`
         #expect(queue.pending.map(\.id) == ["b", "c"])
         #expect(report.done == ["a"])
         #expect(backend.batches.count == 1)
+        backend.omit = []
+        backend.statuses = ["b": ("something_new", nil)]
+        _ = await queue.flush(backend.send)
+        #expect(queue.pending.map(\.id) == ["b", "c"])
     }
 
     @Test("an id already queued is not queued twice")
@@ -125,21 +129,56 @@ struct EditQueueTests {
     func store() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
         let store = FileEditQueueStore(directory: dir)
-        #expect(store.load() == nil)
+        #expect(store.load() == .empty)
         var queue = EditQueue()
         queue.enqueue(edit("a"))
         queue.enqueue(edit("b", item: .string("car-1"), value: .object(["value": .number(Decimal(string: "12.5")!)])))
-        store.save(queue)
-        #expect(store.load() == queue)
+        try store.save(queue)
+        #expect(store.load() == .loaded(queue))
 
-        try Data("garbage".utf8).write(to: store.fileURL)
-        #expect(store.load() == nil)
-        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
-        #expect(try String(contentsOf: store.asideURL, encoding: .utf8) == "garbage")
+        for garbage in ["garbage", "more garbage"] {
+            try Data(garbage.utf8).write(to: store.fileURL)
+            #expect(store.load() == .empty)
+            #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
+        }
+        let kept = try store.asideURLs.map { try String(contentsOf: $0, encoding: .utf8) }.sorted()
+        #expect(kept == ["garbage", "more garbage"])
 
-        store.save(queue)
+        try store.save(queue)
         store.clear()
-        #expect(store.load() == nil)
+        #expect(store.load() == .empty)
+        #expect(store.asideURLs.isEmpty)
+    }
+
+    @Test("a file from a later version is unavailable and left untouched: never saved over")
+    func laterVersion() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = FileEditQueueStore(directory: dir)
+        let later = #"{"version": 2, "pending": [], "groups": []}"#
+        try Data(later.utf8).write(to: store.fileURL)
+        #expect(store.load() == .unavailable)
+        #expect(try String(contentsOf: store.fileURL, encoding: .utf8) == later)
+        #expect(store.asideURLs.isEmpty)
+    }
+
+    @Test("an existing file that cannot be read now (phone locked) is unavailable, not empty")
+    func unreadableNow() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        let store = FileEditQueueStore(directory: dir)
+        // a directory where the file should be: it exists, and reading it fails, like a protected file
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        #expect(store.load() == .unavailable)
+    }
+
+    @Test("a save that cannot write throws, so the caller keeps the queue")
+    func saveFailure() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        let store = FileEditQueueStore(directory: dir)
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: store.fileURL.appendingPathComponent("child"), withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try store.save(EditQueue()) }
     }
 
     @Test("a queue file written by this version stays readable: the format is pinned")
@@ -155,6 +194,6 @@ struct EditQueueTests {
         try Data(saved.utf8).write(to: store.fileURL)
         var expected = EditQueue()
         expected.enqueue(edit("a"))
-        #expect(store.load() == expected)
+        #expect(store.load() == .loaded(expected))
     }
 }

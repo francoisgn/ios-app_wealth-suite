@@ -140,21 +140,22 @@ public struct EditQueue: Codable, Equatable, Sendable {
                 return report
             }
             let byID = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var settled: Set<String> = []
-            for edit in batch {
+            // settled in order, up to the first edit without a known answer: the rest stays queued behind it, so the
+            // order is kept (a resent edit already applied comes back `duplicate`)
+            var settled = 0
+            settle: for edit in batch {
                 switch byID[edit.id]?.status {
                 case "applied", "duplicate":
                     report.done.append(edit.id)
-                    settled.insert(edit.id)
                 case "rejected":
                     report.rejected.append(.init(edit: edit, reason: byID[edit.id]?.reason ?? "rejected"))
-                    settled.insert(edit.id)
                 default:
-                    break
+                    break settle
                 }
+                settled += 1
             }
-            pending.removeAll { settled.contains($0.id) }
-            if settled.count < batch.count { return report }
+            pending.removeFirst(settled)
+            if settled < batch.count { return report }
         }
         return report
     }
@@ -185,18 +186,29 @@ public struct EditQueue: Codable, Equatable, Sendable {
     }
 }
 
+/// What reading the edit queue file gave.
+public enum EditQueueLoad: Equatable, Sendable {
+    /// No queue on disk (first launch, or wiped): start empty.
+    case empty
+    case loaded(EditQueue)
+    /// A queue exists but cannot be read now (phone locked: complete Data Protection; or written by a later version
+    /// of the app). The caller must not save over it: the edits would be lost.
+    case unavailable
+}
+
 /// Where the edit queue lives between launches. These are the user's own edits: an unreadable file is set aside
-/// (`edit-queue.unreadable.json`), never deleted. Written like the other local data: complete Data Protection and
-/// excluded from backups on iOS.
+/// (`edit-queue.unreadable-<uuid>.json`, one per occurrence), never deleted, except by `clear()` with the
+/// certificate. Written like the other local data: complete Data Protection and excluded from backups on iOS.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "pending": [Edit as POST /api/edits takes it]}`.
 public struct FileEditQueueStore: Sendable {
+    public let directory: URL
     public let fileURL: URL
-    public let asideURL: URL
+    static let asidePrefix = "edit-queue.unreadable-"
 
     public init(directory: URL) {
+        self.directory = directory
         fileURL = directory.appendingPathComponent("edit-queue.json")
-        asideURL = directory.appendingPathComponent("edit-queue.unreadable.json")
     }
 
     struct Snapshot: Codable {
@@ -205,39 +217,54 @@ public struct FileEditQueueStore: Sendable {
         let pending: [Edit]
     }
 
-    public func load() -> EditQueue? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+    /// The files set aside so far.
+    public var asideURLs: [URL] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasPrefix(Self.asidePrefix) }.sorted().map { directory.appendingPathComponent($0) }
+    }
+
+    public func load() -> EditQueueLoad {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .empty }
+        guard let data = try? Data(contentsOf: fileURL) else { return .unavailable }
+        if let version = try? JSONDecoder().decode(VersionOnly.self, from: data).version,
+            version > Snapshot.currentVersion
+        {
+            return .unavailable
+        }
         guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
             snapshot.version == Snapshot.currentVersion
         else {
-            try? FileManager.default.removeItem(at: asideURL)
-            try? FileManager.default.moveItem(at: fileURL, to: asideURL)
-            return nil
+            let aside = directory.appendingPathComponent("\(Self.asidePrefix)\(UUID().uuidString).json")
+            guard (try? FileManager.default.moveItem(at: fileURL, to: aside)) != nil else { return .unavailable }
+            return .empty
         }
-        return EditQueue(pending: snapshot.pending)
+        return .loaded(EditQueue(pending: snapshot.pending))
     }
 
-    public func save(_ queue: EditQueue) {
+    private struct VersionOnly: Decodable {
+        let version: Int
+    }
+
+    /// Throws when the queue could not be written: the caller keeps it in memory and tries again.
+    public func save(_ queue: EditQueue) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(Snapshot(version: Snapshot.currentVersion, pending: queue.pending))
-        else { return }
-        try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try encoder.encode(Snapshot(version: Snapshot.currentVersion, pending: queue.pending))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
-            guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])) != nil else { return }
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
             var url = fileURL
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? url.setResourceValues(values)
         #else
-            try? data.write(to: fileURL, options: .atomic)
+            try data.write(to: fileURL, options: .atomic)
         #endif
     }
 
     /// With the certificate: the edits hold personal financial data too.
     public func clear() {
         try? FileManager.default.removeItem(at: fileURL)
-        try? FileManager.default.removeItem(at: asideURL)
+        for url in asideURLs { try? FileManager.default.removeItem(at: url) }
     }
 }
