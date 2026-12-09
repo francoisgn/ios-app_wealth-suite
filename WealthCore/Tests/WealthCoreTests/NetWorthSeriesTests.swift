@@ -7,7 +7,7 @@ private let utc = timeZone("UTC")
 private let paris = timeZone("Europe/Paris")
 
 private func daily(_ rows: [BalanceObservation], now: String, in zone: TimeZone = utc) -> [String: [NetWorthPoint]] {
-    NetWorthSeries.daily(rows, through: instant(now), timeZone: zone)
+    NetWorthSeries.daily(rows, through: historyInstant(now), timeZone: zone)
 }
 
 private func days(_ points: [NetWorthPoint]?) -> [String] { (points ?? []).map(\.day.text) }
@@ -56,8 +56,8 @@ struct DayBucketingTests {
         // Each point is dated at its local midnight: UTC+2 before the change, UTC+1 after.
         #expect(
             points?.map(\.date) == [
-                instant("2026-10-23T22:00:00+00:00"), instant("2026-10-24T22:00:00+00:00"),
-                instant("2026-10-25T23:00:00+00:00"),
+                historyInstant("2026-10-23T22:00:00+00:00"), historyInstant("2026-10-24T22:00:00+00:00"),
+                historyInstant("2026-10-25T23:00:00+00:00"),
             ])
     }
 
@@ -296,7 +296,7 @@ struct RangeTests {
 
     private func history(_ rows: [BalanceObservation], _ range: HistoryRange) -> NetWorthHistory {
         let series = daily(rows, now: now)["EUR"] ?? []
-        return NetWorthHistory(currency: "EUR", series: series, range: range, now: instant(now), timeZone: utc)
+        return NetWorthHistory(currency: "EUR", series: series, range: range, now: historyInstant(now), timeZone: utc)
     }
 
     private let rows = [

@@ -55,6 +55,6 @@ func timeZone(_ identifier: String) -> TimeZone {
 }
 
 /// An instant from its ISO 8601 text, for `now` in tests.
-func instant(_ text: String) -> Date {
+func historyInstant(_ text: String) -> Date {
     BalanceObservation.date(text)!
 }

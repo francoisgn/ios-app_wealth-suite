@@ -13,7 +13,7 @@ private let route = "/api/balances/history"
 @MainActor
 private func model(_ transport: HistoryTransport, _ store: InMemoryBalanceHistoryStore) -> NetWorthHistoryModel {
     NetWorthHistoryModel(
-        client: transport.client(), store: store, timeZone: timeZone("UTC"), now: { instant(now) })
+        client: transport.client(), store: store, timeZone: timeZone("UTC"), now: { historyInstant(now) })
 }
 
 @MainActor
