@@ -1,0 +1,294 @@
+import Foundation
+import Testing
+
+@testable import WealthCore
+
+@Suite("Powens callback")
+struct PowensCallbackTests {
+    private func parse(_ text: String) throws -> PowensCallback.Outcome {
+        PowensCallback.parse(try #require(URL(string: text)))
+    }
+
+    @Test("connect success carries the new connection id")
+    func connectSuccess() throws {
+        #expect(try parse("patrimoine://powens-callback?connection_id=42") == .completed(connectionID: 42))
+    }
+
+    @Test("reconnect and manage add no parameter on success, state is ignored")
+    func noParameter() throws {
+        #expect(try parse("patrimoine://powens-callback") == .completed(connectionID: nil))
+        #expect(try parse("patrimoine://powens-callback?state=abc") == .completed(connectionID: nil))
+        #expect(try parse("PATRIMOINE://Powens-Callback/") == .completed(connectionID: nil))
+    }
+
+    @Test("a connection id that is not an integer is dropped, not trusted")
+    func badConnectionID() throws {
+        #expect(try parse("patrimoine://powens-callback?connection_id=x1") == .completed(connectionID: nil))
+    }
+
+    @Test("access_denied is the user cancelling, not an error")
+    func accessDenied() throws {
+        #expect(try parse("patrimoine://powens-callback?error=access_denied&error_description=Cancelled") == .cancelled)
+    }
+
+    @Test("an error keeps the code only, never the description")
+    func errorCode() throws {
+        #expect(
+            try parse("patrimoine://powens-callback?error=server_error&error_description=Bank%20X%20account%20123")
+                == .failed(code: "server_error"))
+        #expect(try parse("patrimoine://powens-callback?error=TOS_Declined") == .failed(code: "tos_declined"))
+        // An error wins over a connection id.
+        #expect(
+            try parse("patrimoine://powens-callback?connection_id=4&error=server_error")
+                == .failed(code: "server_error"))
+    }
+
+    @Test(
+        "a code that does not look like a Powens code is not shown",
+        arguments: [
+            "patrimoine://powens-callback?error=", "patrimoine://powens-callback?error=Jean%20Dupont%20FR76",
+            "patrimoine://powens-callback?error=a-b",
+            "patrimoine://powens-callback?error=\(String(repeating: "a", count: 65))",
+        ])
+    func unsafeCode(_ text: String) throws {
+        #expect(try parse(text) == .failed(code: nil))
+    }
+
+    @Test(
+        "a URL that is not our redirect URI is a failure",
+        arguments: [
+            "https://powens-callback?connection_id=1", "patrimoine://other?connection_id=1",
+            "patrimoine://powens-callback/extra?connection_id=1", "other://powens-callback",
+        ])
+    func notOurs(_ text: String) throws {
+        #expect(try parse(text) == .failed(code: nil))
+    }
+}
+
+/// Answers per route, records every request in order.
+private final class RouteTransport: Transport, @unchecked Sendable {
+    var requests: [String] = []
+    var replies: [String: Result<HTTPReply, APIError>]
+    init(_ replies: [String: Result<HTTPReply, APIError>]) { self.replies = replies }
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        let path = request.url.path
+        requests.append("\(request.method) \(path)")
+        guard let reply = replies[path] else { return HTTPReply(status: 404, body: Data()) }
+        return try reply.get()
+    }
+}
+
+private let webviewURL = "https://webview.example.com/en/connect?code=SINGLEUSE123&client_id=1"
+
+private func json(_ text: String, status: Int = 200) -> Result<HTTPReply, APIError> {
+    .success(HTTPReply(status: status, body: Data(text.utf8)))
+}
+
+private func summaryFixture() throws -> Data {
+    let url = try #require(Bundle.module.url(forResource: "summary", withExtension: "json", subdirectory: "Fixtures"))
+    return try Data(contentsOf: url)
+}
+
+private func transport(
+    webview: Result<HTTPReply, APIError> = json(#"{"url": "\#(webviewURL)"}"#),
+    sync: Result<HTTPReply, APIError> = json(#"{"syncing": [7, 8]}"#, status: 202)
+) throws -> RouteTransport {
+    RouteTransport([
+        "/api/webview/connect": webview, "/api/webview/reconnect": webview, "/api/webview/manage": webview,
+        "/api/sync": sync, "/api/summary": .success(HTTPReply(status: 200, body: try summaryFixture())),
+    ])
+}
+
+@MainActor
+private func model(_ t: RouteTransport) throws -> BankConnectionsModel {
+    BankConnectionsModel(
+        client: APIClient(baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }))
+}
+
+@Suite("Bank connections model")
+@MainActor
+struct BankConnectionsModelTests {
+    @Test("load lists the connections and which ones need attention")
+    func load() async throws {
+        let m = try model(try transport())
+        await m.load()
+        #expect(m.connections.map(\.id) == [7, 8, 9])
+        #expect(m.connections.filter(\.needsAttention).map(\.id) == [8, 9])
+        #expect(m.notice == nil)
+    }
+
+    @Test("load failing says why and keeps the last list")
+    func loadFails() async throws {
+        let t = try transport()
+        let m = try model(t)
+        await m.load()
+        t.replies["/api/summary"] = .failure(.unreachable)
+        await m.load()
+        #expect(m.connections.map(\.id) == [7, 8, 9])
+        #expect(m.notice == .error("Backend unreachable. Check the network and try again."))
+    }
+
+    @Test("connect: webview URL, session, sync, then the list is reloaded")
+    func connectHappyPath() async throws {
+        let t = try transport()
+        let m = try model(t)
+        var opened: [URL] = []
+        await m.run(.connect) { url in
+            opened.append(url)
+            return .callback(URL(string: "patrimoine://powens-callback?connection_id=10")!)
+        }
+        #expect(opened.map(\.absoluteString) == [webviewURL])
+        #expect(t.requests == ["POST /api/webview/connect", "POST /api/sync", "GET /api/summary"])
+        #expect(m.notice == .info("Syncing: the data will appear in a few minutes."))
+        #expect(m.connections.map(\.id) == [7, 8, 9])
+        #expect(m.phase == .idle)
+    }
+
+    @Test("reconnect asks for the right connection; manage closes with no parameter and still syncs")
+    func reconnectAndManage() async throws {
+        let t = try transport()
+        let m = try model(t)
+        await m.run(.reconnect(connectionID: 8)) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
+        await m.run(.manage) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
+        #expect(
+            t.requests == [
+                "POST /api/webview/reconnect", "POST /api/sync", "GET /api/summary",
+                "POST /api/webview/manage", "POST /api/sync", "GET /api/summary",
+            ])
+    }
+
+    @Test(
+        "the user cancelling (session closed or access_denied) shows nothing and syncs nothing",
+        arguments: [
+            WebSessionResult.cancelled,
+            .callback(URL(string: "patrimoine://powens-callback?error=access_denied")!),
+        ])
+    func cancelled(_ result: WebSessionResult) async throws {
+        let t = try transport()
+        let m = try model(t)
+        await m.run(.connect) { _ in result }
+        #expect(t.requests == ["POST /api/webview/connect"])
+        #expect(m.notice == nil)
+        #expect(m.phase == .idle)
+    }
+
+    @Test("a Powens error shows its code only, syncs nothing but reloads the states")
+    func powensError() async throws {
+        let t = try transport()
+        let m = try model(t)
+        await m.run(.reconnect(connectionID: 9)) { _ in
+            .callback(URL(string: "patrimoine://powens-callback?error=server_error&error_description=secret")!)
+        }
+        #expect(t.requests == ["POST /api/webview/reconnect", "GET /api/summary"])
+        #expect(m.notice == .error("Powens reported an error (server_error). Try again later."))
+    }
+
+    @Test("an unknown or unreadable code falls back to a generic message")
+    func unknownCode() async throws {
+        let m = try model(try transport())
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?error=new_code")!) }
+        #expect(m.notice == .error("Powens reported an error (new_code). Try again later."))
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://elsewhere")!) }
+        #expect(m.notice == .error("The bank page returned an answer the app cannot read. Try again."))
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?error=tos_declined")!) }
+        #expect(m.notice == .error("The terms of service were not accepted, so no bank was added (tos_declined)."))
+    }
+
+    @Test("the session failing to open is reported")
+    func sessionFailed() async throws {
+        let t = try transport()
+        let m = try model(t)
+        await m.run(.connect) { _ in .failed }
+        #expect(t.requests == ["POST /api/webview/connect"])
+        #expect(m.notice == .error("The bank page could not be opened. Try again."))
+    }
+
+    @Test(
+        "the backend failing to prepare the page: clear message, no session",
+        arguments: [
+            (
+                json(#"{"error": "Powens call failed"}"#, status: 502),
+                "The backend could not reach Powens (HTTP 502). Try again later."
+            ),
+            (json("", status: 503), "The backend could not reach Powens (HTTP 503). Try again later."),
+            (.failure(.unreachable), "Backend unreachable. Check the network and try again."),
+            (.failure(.timedOut), "The backend did not answer in time. Try again."),
+            (json("{}", status: 403), "The backend refused this iPhone's certificate. Import a valid .p12."),
+            (
+                json(#"{"url": "http://insecure.example.com"}"#),
+                "The backend's answer could not be read. Is the app up to date?"
+            ),
+        ] as [(Result<HTTPReply, APIError>, String)])
+    func backendFails(_ reply: Result<HTTPReply, APIError>, _ text: String) async throws {
+        let t = try transport(webview: reply)
+        let m = try model(t)
+        var opened = false
+        await m.run(.connect) { _ in
+            opened = true
+            return .cancelled
+        }
+        #expect(!opened)
+        #expect(m.notice == .error(text))
+        #expect(m.phase == .idle)
+    }
+
+    @Test("a cancelled request shows nothing")
+    func requestCancelled() async throws {
+        let m = try model(try transport(webview: .failure(.cancelled)))
+        await m.run(.connect) { _ in .cancelled }
+        #expect(m.notice == nil)
+    }
+
+    @Test("the bank is linked but the sync fails: say both, still reload the states")
+    func syncFails() async throws {
+        let t = try transport(sync: json("", status: 502))
+        let m = try model(t)
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?connection_id=10")!) }
+        #expect(t.requests == ["POST /api/webview/connect", "POST /api/sync", "GET /api/summary"])
+        #expect(
+            m.notice
+                == .error(
+                    "The bank page is done, but the refresh could not start: the backend could not reach Powens (HTTP 502). Try again later."
+                ))
+    }
+
+    @Test("no message ever holds the webview URL or its single-use code")
+    func noURLInMessages() async throws {
+        let m = try model(try transport())
+        let results: [WebSessionResult] = [
+            .failed, .callback(URL(string: "patrimoine://powens-callback?error=server_error")!),
+            .callback(URL(string: "patrimoine://powens-callback")!),
+        ]
+        for result in results {
+            await m.run(.connect) { _ in result }
+            let text = m.notice?.text ?? ""
+            #expect(!text.contains("SINGLEUSE123") && !text.contains("webview.example.com"))
+        }
+    }
+
+    @Test("a second flow while one runs is ignored")
+    func busy() async throws {
+        let t = try transport()
+        let m = try model(t)
+        var inner: [Bool] = []
+        await m.run(.connect) { _ in
+            #expect(m.phase == .inWebview(.connect))
+            await m.run(.manage) { _ in
+                inner.append(true)
+                return .cancelled
+            }
+            return .cancelled
+        }
+        #expect(inner.isEmpty)
+        #expect(t.requests == ["POST /api/webview/connect"])
+    }
+
+    @Test("starting a flow clears the previous message")
+    func clearsNotice() async throws {
+        let m = try model(try transport())
+        await m.run(.connect) { _ in .failed }
+        #expect(m.notice != nil)
+        await m.run(.connect) { _ in .cancelled }
+        #expect(m.notice == nil)
+    }
+}
