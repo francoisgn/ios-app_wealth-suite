@@ -125,6 +125,29 @@ struct TransactionMirrorTests {
         #expect(mirror.cursor == 1)
     }
 
+    @Test("a backend that looks restored twice in one pull, or sends a negative cursor, is a bad response")
+    func restoredTwice() async {
+        let feed = Feed([
+            5: TransactionFeedPage(rows: [], next: 5, more: false, latest: 1),
+            0: TransactionFeedPage(rows: [], next: 0, more: false, latest: -1),
+        ])
+        var mirror = TransactionMirror(cursor: 5)
+        await #expect(throws: APIError.badResponse(route: "/api/transactions/feed")) {
+            try await mirror.pull(feed.fetch)
+        }
+        #expect(feed.asked == [5, 0])
+        let again = Feed([
+            5: TransactionFeedPage(rows: [], next: 5, more: true, latest: 1),
+            0: TransactionFeedPage(rows: [change(1, 1)], next: 1, more: true, latest: 1),
+            1: TransactionFeedPage(rows: [], next: 1, more: false, latest: 0),
+        ])
+        var other = TransactionMirror(cursor: 5)
+        await #expect(throws: APIError.badResponse(route: "/api/transactions/feed")) {
+            try await other.pull(again.fetch)
+        }
+        #expect(again.asked == [5, 0, 1])
+    }
+
     @Test("a page whose cursor runs past latest is a bad response")
     func pastLatest() async {
         let feed = Feed([0: TransactionFeedPage(rows: [change(1, 1)], next: 5, more: false, latest: 1)])
@@ -142,6 +165,7 @@ struct TransactionMirrorTests {
             TransactionFeedPage(rows: [change(2, 1)], next: 3, more: false, latest: 3),  // seq 2 = the cursor
             TransactionFeedPage(rows: [change(4, 1)], next: 3, more: false, latest: 4),  // past next
             TransactionFeedPage(rows: [change(4, 1), change(3, 2)], next: 4, more: false, latest: 4),  // order
+            TransactionFeedPage(rows: [], next: -1, more: false, latest: 4),  // negative cursor
         ])
     func badRows(bad: TransactionFeedPage) async {
         let feed = Feed([2: bad])

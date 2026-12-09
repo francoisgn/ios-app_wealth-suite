@@ -110,15 +110,19 @@ public struct TransactionMirror: Equatable, Sendable {
     /// Pulls pages from `fetch(cursor)` until the feed has no more. Each page is applied whole before the next is
     /// asked, so an error leaves a consistent copy and the next pull resumes from its cursor.
     public mutating func pull(_ fetch: (Int) async throws(APIError) -> TransactionFeedPage) async throws(APIError) {
+        var restarted = false
         while true {
             let asked = cursor
             let page = try await fetch(asked)
             let rowsInOrder = zip(page.rows, page.rows.dropFirst()).allSatisfy { $0.seq < $1.seq }
-            guard page.next <= page.latest || page.rows.isEmpty && page.next == asked, rowsInOrder,
+            guard page.next >= 0, page.latest >= 0, page.next <= page.latest || page.rows.isEmpty && page.next == asked,
+                rowsInOrder,
                 page.rows.allSatisfy({ $0.seq > asked && $0.seq <= page.next })
             else { throw .badResponse(route: Self.route) }
             if page.latest < asked {
-                // the backend was restored from an older copy: start again from 0
+                // the backend was restored from an older copy: start again from 0, once per pull
+                guard !restarted else { throw .badResponse(route: Self.route) }
+                restarted = true
                 cursor = 0
                 byID = [:]
                 continue
