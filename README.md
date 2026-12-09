@@ -37,7 +37,7 @@ the screens come next.
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out) |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), synthetic household for screens and tests (`SyntheticBackend`) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
@@ -83,8 +83,10 @@ Running it on your phone:
    address as a launch argument (`-backendURL https://your-host`) with a certificate already in the Keychain.
 
 Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
-`attention` (default), `allGood`, `waiting`, `noAccounts` or `unreachable`; all values are invented, e.g.
-`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario waiting`.
+`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.
+`attention` and `allGood` serve a synthetic household on every route: 24 months of accounts, transactions, balance
+history and positions (`SyntheticBackend`, deterministic), e.g.
+`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.
 
 ## Contributing
 
