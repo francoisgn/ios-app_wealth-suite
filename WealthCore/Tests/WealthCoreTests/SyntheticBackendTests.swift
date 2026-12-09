@@ -87,6 +87,9 @@ struct SyntheticBackendTests {
         #expect(
             Set(accounts.compactMap(\.type)).isSuperset(of: ["checking", "livret_a", "pea", "lifeinsurance", "loan"]))
         #expect(summary.accounts == accounts.filter { !$0.disabled }.count)
+        let order = accounts.map { ($0.type ?? "", $0.name ?? "") }
+        #expect(zip(order, order.dropFirst()).allSatisfy { $0 <= $1 }, "store.py orders by type, then name")
+        #expect(summary.lastWebhookAt == "2026-12-09T00:00:00+00:00")
         let investments = try decode(List<Investment>.self, backend.reply(path: "/api/investments", query: [:])).rows
         #expect(!investments.isEmpty)
         #expect(investments.allSatisfy { $0.idAccount != nil && $0.valuation != nil })
@@ -151,7 +154,15 @@ struct SyntheticBackendTests {
         #expect(!since.isEmpty)
         #expect(since.allSatisfy { $0.idAccount == 102 && $0.date! >= "2026-11-01" })
         #expect(since == all.filter { $0.idAccount == 102 && $0.date! >= "2026-11-01" })
-        for bad in [["since": "2026-1-01"], ["limit": "x"], ["account": "1.5"]] {
+        let lenient = try decode(
+            List<BankTransaction>.self,
+            backend.reply(path: "/api/transactions", query: ["since": "", "limit": " 99999999999999999999 "])
+        ).rows
+        #expect(lenient.count == 1000)  // as server.py: empty since ignored, int() unbounded then clamped
+        #expect(
+            try decode(List<BankTransaction>.self, backend.reply(path: "/api/transactions", query: ["limit": "-5"]))
+                .rows.count == 1)
+        for bad in [["since": "2026-1-01"], ["limit": "x"], ["account": "1.5"], ["limit": ""], ["limit": "+"]] {
             #expect(backend.reply(path: "/api/transactions", query: bad).status == 400, "\(bad)")
         }
         #expect(all.allSatisfy { $0.date! <= "2026-12-09" })

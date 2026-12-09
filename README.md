@@ -86,7 +86,7 @@ Screens without a backend (Debug builds only): launch with `-fixtures`, and opti
 `attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.
 `attention` and `allGood` serve a synthetic household on every route: 24 months of accounts, transactions, balance
 history and positions (`SyntheticBackend`, deterministic), e.g.
-`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario waiting`.
+`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.
 
 ## Contributing
 

@@ -32,18 +32,19 @@ public struct SyntheticBackend: Sendable {
         transactions = generator.transactions.sorted { ($0.date!, $0.id) > ($1.date!, $1.id) }
         internalTransferIDs = generator.transferIDs
         accountIDs = Household.accounts.map(\.id)
-        let stamp = "\(today) 08:00:00"
+        let stamp = "\(today) 00:00:00"
         accounts = Household.accounts.map { spec in
             AccountRow(
                 id: spec.id, idConnection: spec.connection, name: spec.name, type: spec.type,
                 balance: Self.money(generator.balance[spec.id]!), currency: "EUR", iban: spec.iban, disabled: false,
                 lastUpdate: stamp, connector: Household.connectors[spec.connection])
         }
+        .sorted { ($0.type, $0.name) < ($1.type, $1.name) }  // store.py: ORDER BY a.type, a.name
         history = generator.history
         investments = Self.positions(generator.balance)
         let total = generator.balance.values.reduce(0, +)
         summary = SummaryBody(
-            netWorth: ["EUR": Self.money(total)], accounts: accounts.count, lastWebhookAt: "\(today)T08:00:00+00:00",
+            netWorth: ["EUR": Self.money(total)], accounts: accounts.count, lastWebhookAt: "\(today)T00:00:00+00:00",
             connections: Household.connectors.keys.sorted().map { id in
                 ConnectionRow(
                     id: id, connector: Household.connectors[id]!,
@@ -67,12 +68,12 @@ public struct SyntheticBackend: Sendable {
 
     private func transactionsReply(_ query: [String: String]) -> Reply {
         // server.py: limit = min(max(int(limit or 200), 1), 1000); account int; since YYYY-MM-DD
-        guard let limit = Int(query["limit"] ?? "200"), query["account"].map({ Int($0) != nil }) ?? true else {
-            return Self.error("limit and account must be integers")
-        }
-        let since = query["since"]
+        guard let limit = Self.pythonInt(query["limit"] ?? "200"),
+            query["account"].map({ Self.pythonInt($0) != nil }) ?? true
+        else { return Self.error("limit and account must be integers") }
+        let since = query["since"].flatMap { $0.isEmpty ? nil : $0 }  // `if since and …`: empty means none
         if let since, !Self.isDay(since) { return Self.error("since must be YYYY-MM-DD") }
-        let account = query["account"].flatMap { Int($0) }
+        let account = query["account"].flatMap { Self.pythonInt($0) }
         let rows = transactions.lazy
             .filter { since == nil || $0.date! >= since! }
             .filter { account == nil || $0.idAccount == account }
@@ -108,6 +109,20 @@ public struct SyntheticBackend: Sendable {
 
     private static func error(_ message: String) -> Reply {
         Reply(status: 400, body: ok(["error": message]).body)
+    }
+
+    /// Python's `int()` on a query value: surrounding whitespace allowed, a sign, ASCII digits, any size (clamped to
+    /// the Int range here, which the callers clamp further).
+    private static func pythonInt(_ text: String) -> Int? {
+        var body = Substring(text.trimmingCharacters(in: .whitespaces))
+        var negative = false
+        if let sign = body.first, sign == "+" || sign == "-" {
+            negative = sign == "-"
+            body = body.dropFirst()
+        }
+        guard !body.isEmpty, body.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        guard let value = Int(body) else { return negative ? Int.min : Int.max }
+        return negative ? -value : value
     }
 
     private static func isDay(_ text: String) -> Bool {
@@ -371,7 +386,7 @@ private struct Generator {
             lastRecorded[spec.id] = now
             history.append(
                 HistoryRow(
-                    seq: history.count + 1, idAccount: spec.id, observedAt: "\(day)T20:00:00+00:00",
+                    seq: history.count + 1, idAccount: spec.id, observedAt: "\(day)T00:00:00+00:00",
                     balance: SyntheticBackend.money(now), currency: "EUR", type: spec.type, disabled: false))
         }
     }
