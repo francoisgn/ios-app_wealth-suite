@@ -47,7 +47,7 @@ struct TransactionMirrorStoreTests {
 
     @Test("a corrupt or unknown file is a miss and is removed: the next pull starts again from 0")
     func corrupt() throws {
-        for bad in ["not json", #"{"version": 99, "cursor": 1, "transactions": []}"#, #"{"cursor": "x"}"#] {
+        for bad in ["not json", #"{"version": 0, "cursor": 1, "transactions": []}"#, #"{"cursor": "x"}"#] {
             let dir = directory()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let store = FileTransactionMirrorStore(directory: dir)
@@ -55,6 +55,16 @@ struct TransactionMirrorStoreTests {
             #expect(store.load() == nil, "\(bad)")
             #expect(!FileManager.default.fileExists(atPath: store.fileURL.path), "\(bad)")
         }
+    }
+
+    @Test("a file from a later version (app downgraded) is a miss but is kept")
+    func laterVersionKept() throws {
+        let dir = directory()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = FileTransactionMirrorStore(directory: dir)
+        try Data(#"{"version": 2, "cursor": 1, "transactions": [], "shards": 3}"#.utf8).write(to: store.fileURL)
+        #expect(store.load() == nil)
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
     @Test("clear wipes the copy (certificate removed)")

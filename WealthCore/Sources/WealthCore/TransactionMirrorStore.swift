@@ -8,8 +8,8 @@ public protocol TransactionMirrorStore: Sendable {
 }
 
 /// One JSON file, versioned. On iOS it is written with complete Data Protection (unreadable while the phone is
-/// locked) and excluded from backups. Any read failure (missing, corrupt, unknown version) is a miss and the file is
-/// removed: the mirror then pulls the feed again from 0, so nothing is lost but time.
+/// locked) and excluded from backups. Any read failure (missing, corrupt, older unknown version) is a miss and the
+/// file is removed (a file from a later version is a miss but kept): the mirror then pulls the feed again from 0, so nothing is lost but time.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "cursor": Int, "keep_from": "YYYY-MM-DD" or
 /// absent, "transactions": [BankTransaction as the backend sends it]}`.
@@ -35,9 +35,10 @@ public struct FileTransactionMirrorStore: TransactionMirrorStore {
 
     public func load() -> TransactionMirror? {
         guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-            snapshot.version == Snapshot.currentVersion, snapshot.cursor >= 0
-        else {
+        let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data)
+        // written by a later version (the app was downgraded): not read, but not deleted either
+        if let snapshot, snapshot.version > Snapshot.currentVersion { return nil }
+        guard let snapshot, snapshot.version == Snapshot.currentVersion, snapshot.cursor >= 0 else {
             clear()
             return nil
         }
