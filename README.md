@@ -46,7 +46,7 @@ screens come next.
 
 | Feature | Backend route | State |
 |---|---|---|
-| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one or two columns for iPhone Duo), Mac check pending |
+| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |

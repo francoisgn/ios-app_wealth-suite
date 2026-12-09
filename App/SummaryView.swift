@@ -2,16 +2,11 @@ import SwiftUI
 import WealthCore
 
 /// Net worth per currency, accounts, data age and the connections that need the user (#7).
-/// One column in compact width (iPhone, iPhone Duo closed), two in regular width (iPhone Duo open).
+/// One column in every posture, iPhone Duo open included: there the app's list + detail navigation (#35) holds
+/// this screen as the detail.
 struct SummaryView: View {
     let model: SummaryModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
-
-    /// Two columns in regular width (iPhone Duo open), except at accessibility text sizes, where amounts need the
-    /// whole width.
-    private var twoColumns: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
 
     var body: some View {
         NavigationStack {
@@ -68,11 +63,6 @@ struct SummaryView: View {
                     title: "Waiting for the first sync",
                     text: "Your backend has not received any bank data yet. It arrives by webhook after the first "
                         + "Powens sync, usually within minutes of connecting a bank.")
-            } else if twoColumns {
-                HStack(alignment: .top, spacing: 20) {
-                    TotalsCard(presentation: presentation, model: model)
-                    AttentionCard(presentation: presentation)
-                }
             } else {
                 TotalsCard(presentation: presentation, model: model)
                 AttentionCard(presentation: presentation)
