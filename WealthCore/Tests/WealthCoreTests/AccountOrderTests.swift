@@ -18,7 +18,51 @@ import Testing
         let full = try JSONDecoder().decode(
             AccountOrder.self,
             from: Data(#"{"groups": ["credit"], "accounts": {"current": [2, 1]}, "added_later": 1}"#.utf8))
-        #expect(full == AccountOrder(groups: ["credit"], accounts: ["current": [2, 1]]))
+        #expect(full.groups == ["credit"])
+        #expect(full.accounts == ["current": [2, 1]])
+        #expect(full.unknownKeys == ["added_later": .integer(1)])
+    }
+
+    @Test func oneBadEntryDoesNotLoseTheRest() throws {
+        let json =
+            #"{"groups": ["credit", 3, null, "savings"], "accounts": {"savings": [1, null, "x", 2], "current": "oops", "credit": [5]}}"#
+        let order = try JSONDecoder().decode(AccountOrder.self, from: Data(json.utf8))
+        #expect(order.groups == ["credit", "savings"])
+        #expect(order.accounts == ["savings": [1, 2], "credit": [5]])
+    }
+
+    @Test func wrongTypeOfTopLevelFieldIsAnEmptyFieldNotAFailure() throws {
+        let order = try JSONDecoder().decode(
+            AccountOrder.self, from: Data(#"{"groups": "oops", "accounts": [1, 2]}"#.utf8))
+        #expect(order == AccountOrder())
+    }
+
+    @Test func unknownTopLevelKeysSurviveASave() throws {
+        let json = #"{"groups": ["credit"], "version": 2, "hidden": {"a": [1, 2.5, null, true, "x"]}}"#
+        var order = try JSONDecoder().decode(AccountOrder.self, from: Data(json.utf8))
+        order.groups = ["savings"]
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(order)) as? [String: Any]
+        #expect(saved?["groups"] as? [String] == ["savings"])
+        #expect(saved?["version"] as? Int == 2)
+        let hidden = saved?["hidden"] as? [String: Any]
+        let values = hidden?["a"] as? [Any]
+        #expect(values?.count == 5)
+        #expect(values?[1] as? Double == 2.5)
+        #expect(values?[2] is NSNull)
+        #expect(values?[4] as? String == "x")
+    }
+
+    @Test func storeKeepsUnknownKeysAcrossLoadAndSave() throws {
+        let store = FileAccountOrderStore(directory: try temporaryDirectory())
+        try Data(#"{"groups": ["credit"], "version": 2}"#.utf8).write(to: store.fileURL)
+        guard case .stored(var order) = store.load() else {
+            Issue.record("not stored")
+            return
+        }
+        order.groups = ["savings"]
+        #expect(store.save(order))
+        let text = String(decoding: try Data(contentsOf: store.fileURL), as: UTF8.self)
+        #expect(text.contains(#""version":2"#))
     }
 
     @Test func encodeThenDecodeKeepsEverything() throws {

@@ -1,17 +1,23 @@
 import Foundation
 
 /// The order the user gave to the account groups and to the accounts inside each group (#36). It is user data:
-/// kept on the phone, never recomputed from the backend. Everything is optional on read, and keys and group names
-/// this version does not know are carried through untouched, so a save by an older or newer version never loses
-/// what it did not understand (docs: CONVENTIONS.md › Persistence).
+/// kept on the phone, never recomputed from the backend. Reading is tolerant (docs: CONVENTIONS.md › Persistence):
+/// - a missing or wrongly typed field reads as empty;
+/// - an entry that is not a string (group) or an integer (account id) is skipped, the others are kept, so one odd
+///   entry never sends the whole order to the corrupt file;
+/// - a top-level key this version does not know (a later `version`, say) is kept and written back as it was.
+/// An entry skipped on read is not written back: only whole unknown keys are carried through.
 ///
-/// Groups are stored by raw name (`AccountGroup.rawValue`), not as the enum, for that reason. A group or an account
-/// missing from the order simply follows in the default order (`AccountsPresentation`).
+/// Groups are stored by raw name (`AccountGroup.rawValue`), not as the enum, so a group name added by a later
+/// version stays in the saved order. A group or an account missing from the order simply follows in the default
+/// order (`AccountsPresentation`).
 public struct AccountOrder: Codable, Equatable, Sendable {
     /// Group names, first to last.
     public var groups: [String]
     /// Account ids per group name, first to last.
     public var accounts: [String: [Int]]
+    /// Top-level keys of the saved file that this version does not know, written back unchanged.
+    var unknownKeys: [String: JSONValue] = [:]
 
     public init(groups: [String] = [], accounts: [String: [Int]] = [:]) {
         self.groups = groups
@@ -19,12 +25,25 @@ public struct AccountOrder: Codable, Equatable, Sendable {
     }
 
     public init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        groups = try c.decodeIfPresent([String].self, forKey: .groups) ?? []
-        accounts = try c.decodeIfPresent([String: [Int]].self, forKey: .accounts) ?? [:]
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        let entries = (try? c.decode([JSONValue].self, forKey: AnyKey("groups"))) ?? []
+        groups = entries.compactMap { if case .string(let name) = $0 { name } else { nil } }
+        let lists = (try? c.decode([String: JSONValue].self, forKey: AnyKey("accounts"))) ?? [:]
+        accounts = lists.compactMapValues { value in
+            guard case .array(let items) = value else { return nil }
+            return items.compactMap { if case .integer(let id) = $0 { id } else { nil } }
+        }
+        for key in c.allKeys where key.stringValue != "groups" && key.stringValue != "accounts" {
+            unknownKeys[key.stringValue] = try? c.decode(JSONValue.self, forKey: key)
+        }
     }
 
-    enum CodingKeys: String, CodingKey { case groups, accounts }
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        for (key, value) in unknownKeys { try c.encode(value, forKey: AnyKey(key)) }
+        try c.encode(groups, forKey: AnyKey("groups"))
+        try c.encode(accounts, forKey: AnyKey("accounts"))
+    }
 
     /// `array` after moving the elements at `offsets` to `toOffset` (an index of the array before the move), the
     /// same contract as SwiftUI's `move(fromOffsets:toOffset:)`; offsets out of range are ignored.
@@ -120,5 +139,56 @@ public struct FileAccountOrderStore: AccountOrderStore {
             }
         }
         return false
+    }
+}
+
+struct AnyKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(_ text: String) { stringValue = text }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+/// Any JSON value, for what this version does not understand and must hand back unchanged.
+enum JSONValue: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case integer(Int)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() {
+            self = .null
+        } else if let value = try? c.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? c.decode(Int.self) {
+            self = .integer(value)
+        } else if let value = try? c.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? c.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? c.decode([JSONValue].self) {
+            self = .array(value)
+        } else {
+            self = .object(try c.decode([String: JSONValue].self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let value): try c.encode(value)
+        case .integer(let value): try c.encode(value)
+        case .number(let value): try c.encode(value)
+        case .string(let value): try c.encode(value)
+        case .array(let value): try c.encode(value)
+        case .object(let value): try c.encode(value)
+        }
     }
 }
