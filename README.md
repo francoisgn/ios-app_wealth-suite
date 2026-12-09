@@ -37,7 +37,7 @@ the screens come next.
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), net worth per currency computed from the accounts (`AccountTotals`, checked against `/api/summary`), synthetic household for screens and tests (`SyntheticBackend`) |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), net worth per currency computed from the accounts (`AccountTotals`, checkable against `/api/summary`), synthetic household for screens and tests (`SyntheticBackend`) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |

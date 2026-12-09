@@ -23,6 +23,9 @@ public struct AccountTotals: Equatable, Sendable {
 
     /// Production consistency check against `/api/summary`: same account count, same currencies, same totals to
     /// two decimals (the backend rounds its totals to two). A difference is for a debug log, never for the user.
+    /// Rounding is half away from zero on the exact decimal sum. The backend rounds a binary double (Python
+    /// `round(10.005, 2)` gives 10.0, this gives 10.01), so with more than two decimals in a balance a false mismatch
+    /// is possible: it is not proof of a wrong total.
     public func matches(_ summary: Summary) -> Bool {
         accounts == summary.accounts && Self.cents(netWorth) == Self.cents(summary.netWorth)
     }

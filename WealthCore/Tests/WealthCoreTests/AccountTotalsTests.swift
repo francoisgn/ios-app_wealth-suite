@@ -110,6 +110,60 @@ struct AccountTotalsTests {
         #expect(!t.matches(try summary(body(#"{"USD": 0.3}"#, 2))))
     }
 
+    @Test("consistency check rounds the phone's exact sum to the cent, half away from zero, like the backend")
+    func matchesRoundsSubCent() throws {
+        let body = { (worth: String) in
+            #"{"net_worth": \#(worth), "accounts": 2, "last_webhook_at": null, "connections": []}"#
+        }
+        // 0.004 + 0.004 = 0.008 → 0.01 (not truncated to 0.00, not left unrounded)
+        let small = AccountTotals(
+            try accounts(
+                """
+                {"id": 1, "balance": 0.004, "currency": "EUR"},
+                {"id": 2, "balance": 0.004, "currency": "EUR"}
+                """))
+        #expect(small.matches(try summary(body(#"{"EUR": 0.01}"#))))
+        #expect(!small.matches(try summary(body(#"{"EUR": 0.0}"#))))
+        // negative (L01): -0.008 → -0.01
+        let negative = AccountTotals(
+            try accounts(
+                """
+                {"id": 1, "balance": -0.004, "currency": "EUR"},
+                {"id": 2, "balance": -0.004, "currency": "EUR"}
+                """))
+        #expect(negative.matches(try summary(body(#"{"EUR": -0.01}"#))))
+        #expect(!negative.matches(try summary(body(#"{"EUR": 0.0}"#))))
+        // a tie (0.125, exact in binary) goes away from zero, not to even: 0.13 and -0.13
+        let tie = AccountTotals(
+            try accounts(
+                """
+                {"id": 1, "balance": 0.0625, "currency": "EUR"},
+                {"id": 2, "balance": 0.0625, "currency": "EUR"}
+                """))
+        #expect(tie.matches(try summary(body(#"{"EUR": 0.13}"#))))
+        let negativeTie = AccountTotals(
+            try accounts(
+                """
+                {"id": 1, "balance": -0.0625, "currency": "EUR"},
+                {"id": 2, "balance": -0.0625, "currency": "EUR"}
+                """))
+        #expect(negativeTie.matches(try summary(body(#"{"EUR": -0.13}"#))))
+    }
+
+    @Test(
+        "null and empty currencies are summed under \"?\" here; the backend's dict comprehension overwrites one with the other"
+    )
+    func unknownCurrencyIsSummed() throws {
+        // Not strict parity with store.py › summary: the phone is the more correct side (nothing is lost).
+        let t = AccountTotals(
+            try accounts(
+                """
+                {"id": 1, "balance": 1},
+                {"id": 2, "balance": 2, "currency": ""}
+                """))
+        #expect(t.netWorth == ["?": 3])
+    }
+
     @Test("the summary screen shows the phone's totals, with the backend's connections and webhook time")
     func presentation() throws {
         let s = try summary(
