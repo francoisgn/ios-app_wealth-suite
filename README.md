@@ -56,6 +56,7 @@ the screens come next.
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
 | Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
 | Monthly balance: income, spending, savings capacity per month, internal transfers left out | — (computed on the phone, from `GET /api/transactions`) | 🔵 engine written and tested on synthetic data (`MonthlyBalance`), screen to do (#39) |
+| Analysis scope: period (current month, last 3 / 6 / 12 months, this year, custom months), account categories, accounts one by one | — (computed on the phone, from `GET /api/accounts`) | 🔵 engine written and tested (`AnalysisScope`), settings sheet and storage to do (#37) |
 
 ## Quick start
 
