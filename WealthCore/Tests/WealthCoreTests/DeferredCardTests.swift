@@ -83,4 +83,54 @@ struct DeferredCardTests {
         #expect(mirror.transactions.first?.type == "summary_card")
         #expect(mirror.transactions.first?.coming == true)
     }
+
+    @Test("a monthly debit never pairs with an unrelated credit of the same amount")
+    func summaryDoesNotEatACredit() {
+        let rows = [
+            tx(1, 1, "2026-11-30", -300, "summary_card"), tx(2, 3, "2026-11-29", 300, "transfer"),
+            tx(3, 2, "2026-11-05", -300, "deferred_card"),
+        ]
+        let month = november(rows, accounts: [1, 2, 3])
+        #expect(month?.income == 300)
+        #expect(month?.spending == -300)
+    }
+
+    @Test("on the synthetic household, moving the card purchases to a deferred card keeps every month's figures")
+    func syntheticHousehold() {
+        let backend = SyntheticBackend(today: today)
+        let card = 999
+        var moved: [BankTransaction] = []
+        var debits: [MonthKey: Decimal] = [:]
+        var nextID = (backend.transactions.map(\.id).max() ?? 0) + 1
+        for t in backend.transactions {
+            guard t.idAccount == 101, t.wording?.hasPrefix("CB ") == true, let value = t.value, let date = t.date,
+                let day = LocalDay(iso: date)
+            else {
+                moved.append(t)
+                continue
+            }
+            moved.append(
+                BankTransaction(
+                    id: t.id, idAccount: card, date: date, value: value, wording: t.wording, type: "deferred_card"))
+            debits[MonthKey(day), default: 0] += value
+        }
+        for (month, total) in debits {
+            let last = LocalDay(iso: "\(month)-28")!
+            moved.append(
+                BankTransaction(
+                    id: nextID, idAccount: 101, date: last.description, value: total, wording: "RELEVE CARTE",
+                    type: "summary_card"))
+            nextID += 1
+        }
+        #expect(!debits.isEmpty)
+        let scope = Set(backend.accountIDs)
+        let from = MonthKey(iso: "2025-01")!
+        let through = MonthKey(iso: "2026-12")!
+        let before = MonthlyBalance.report(
+            transactions: backend.transactions, accounts: scope, from: from, through: through, today: today)
+        let after = MonthlyBalance.report(
+            transactions: moved, accounts: scope.union([card]), from: from, through: through, today: today)
+        #expect(before.months.map(\.income) == after.months.map(\.income))
+        #expect(before.months.map(\.spending) == after.months.map(\.spending))
+    }
 }
