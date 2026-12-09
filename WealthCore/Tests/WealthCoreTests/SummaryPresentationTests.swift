@@ -22,6 +22,16 @@ struct SummaryPresentationTests {
         #expect(p.accounts == 4)
     }
 
+    @Test("the amount and its unknown-currency qualifier are separate, so the screen can wrap between them only")
+    func qualifier() throws {
+        let s = try summary(
+            #"{"net_worth": {"EUR": 1234.57, "?": -12.4}, "accounts": 1, "last_webhook_at": null, "connections": []}"#)
+        let p = SummaryPresentation(s, locale: enUS)
+        #expect(p.totals[0].amountText == "€1,234.57" && p.totals[0].qualifier == nil)
+        #expect(p.totals[1].amountText == "-12.40" && p.totals[1].qualifier == "unknown currency")
+        #expect(p.totals[1].text == "-12.40 (unknown currency)")
+    }
+
     @Test("zero and negative totals")
     func signs() throws {
         let s = try summary(

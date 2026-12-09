@@ -91,12 +91,7 @@ private struct TotalsCard: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             ForEach(presentation.totals) { total in
-                Text(total.text)
-                    .font(Theme.title(total.isKnownCurrency ? .largeTitle : .title2))
-                    .monospacedDigit()
-                    .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(2)
+                AmountRow(total: total)
             }
             // Redrawn every minute, so the age moves while the screen stays open.
             TimelineView(.everyMinute) { context in
@@ -107,6 +102,47 @@ private struct TotalsCard: View {
                 }
             }
         }
+    }
+}
+
+/// One currency total. The amount is never broken: it stays on one line and steps down through smaller text styles
+/// until it fits the width (`ViewThatFits`), the last step scaling with a floor. The unknown-currency qualifier sits
+/// on its own line, so any wrapping happens between rows and qualifier, never inside a number. Apple, "Typography >
+/// Supporting Dynamic Type": https://developer.apple.com/design/human-interface-guidelines/typography
+/// `ViewThatFits`: https://developer.apple.com/documentation/swiftui/viewthatfits
+private struct AmountRow: View {
+    let total: SummaryPresentation.Total
+
+    private var styles: [Font.TextStyle] {
+        total.isKnownCurrency ? [.largeTitle, .title, .title2, .title3] : [.title2, .title3, .headline, .callout]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                amount(styles[0])
+                amount(styles[1])
+                amount(styles[2])
+                // Last resort: the smallest style, scaled down (floor 0.5) instead of broken or cut.
+                amount(styles[3], fitsWidth: false).minimumScaleFactor(0.5)
+            }
+            if let qualifier = total.qualifier {
+                Text(qualifier)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// `fitsWidth: true` reports the natural width so `ViewThatFits` can reject a style that is too wide.
+    private func amount(_ style: Font.TextStyle, fitsWidth: Bool = true) -> some View {
+        Text(total.amountText)
+            .font(Theme.title(style))
+            .monospacedDigit()
+            .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
+            .lineLimit(1)
+            .fixedSize(horizontal: fitsWidth, vertical: false)
     }
 }
 

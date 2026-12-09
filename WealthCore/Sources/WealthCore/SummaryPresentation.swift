@@ -8,13 +8,19 @@ public struct SummaryPresentation: Equatable, Sendable {
         /// ISO code, or "?" when Powens gave the accounts no currency.
         public let currency: String
         public let amount: Decimal
-        /// Formatted for the locale: a currency amount, or a plain number marked "unknown currency".
-        public let text: String
+        /// The amount alone, formatted for the locale: a currency amount, or a plain number for an unknown currency.
+        public let amountText: String
+        /// "unknown currency" when Powens gave the accounts no currency, else nil. Kept apart from `amountText` so
+        /// the screen can wrap between the two, never inside the number.
+        public let qualifier: String?
+        /// `amountText` with its qualifier in parentheses, for a single-string use (e.g. a VoiceOver label).
+        public var text: String { qualifier.map { "\(amountText) (\($0))" } ?? amountText }
         public var id: String { currency }
         public var isKnownCurrency: Bool { currency != Self.unknownCurrency }
         public var sign: Sign { amount < 0 ? .negative : amount == 0 ? .zero : .positive }
 
         static let unknownCurrency = "?"
+        static let unknownQualifier = "unknown currency"
     }
 
     /// Known currencies by code, then the unknown one.
@@ -30,7 +36,12 @@ public struct SummaryPresentation: Equatable, Sendable {
 
     public init(_ summary: Summary, locale: Locale) {
         totals = summary.netWorth
-            .map { code, amount in Total(currency: code, amount: amount, text: Self.format(amount, code, locale)) }
+            .map { code, amount in
+                let isUnknown = code == Total.unknownCurrency
+                return Total(
+                    currency: code, amount: amount, amountText: Self.format(amount, code, locale),
+                    qualifier: isUnknown ? Total.unknownQualifier : nil)
+            }
             .sorted { a, b in
                 a.isKnownCurrency != b.isKnownCurrency ? a.isKnownCurrency : a.currency < b.currency
             }
@@ -42,7 +53,7 @@ public struct SummaryPresentation: Equatable, Sendable {
 
     static func format(_ amount: Decimal, _ code: String, _ locale: Locale) -> String {
         if code == Total.unknownCurrency {
-            return amount.formatted(.number.precision(.fractionLength(2)).locale(locale)) + " (unknown currency)"
+            return amount.formatted(.number.precision(.fractionLength(2)).locale(locale))
         }
         return amount.formatted(.currency(code: code).locale(locale))
     }
