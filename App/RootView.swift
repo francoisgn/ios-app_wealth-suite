@@ -28,9 +28,10 @@ struct RootView: View {
         #endif
         let cache = FileSummaryCache(directory: URL.applicationSupportDirectory)
         let store = KeychainIdentityStore()
-        // Bank data goes with the certificate: no certificate, no cached summary left on the phone.
+        // Bank data goes with the certificate: no certificate, no cached summary or transactions left on the phone.
         guard store.load() != nil else {
             cache.clear()
+            FileTransactionMirrorStore(directory: URL.applicationSupportDirectory).clear()
             return nil
         }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),
