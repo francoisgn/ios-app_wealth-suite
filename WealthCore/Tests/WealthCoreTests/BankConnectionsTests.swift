@@ -21,9 +21,11 @@ struct PowensCallbackTests {
         #expect(try parse("PATRIMOINE://Powens-Callback/") == .completed(connectionID: nil))
     }
 
-    @Test("a connection id that is not an integer is dropped, not trusted")
-    func badConnectionID() throws {
-        #expect(try parse("patrimoine://powens-callback?connection_id=x1") == .completed(connectionID: nil))
+    @Test(
+        "a connection id that is not an integer written in ASCII digits is dropped, not trusted",
+        arguments: ["x1", "", "%D9%A3", "%EF%BC%93"])  // Arabic-Indic 3, fullwidth 3
+    func badConnectionID(_ id: String) throws {
+        #expect(try parse("patrimoine://powens-callback?connection_id=\(id)") == .completed(connectionID: nil))
     }
 
     @Test("a connection id that is zero or negative is dropped", arguments: ["0", "-5", "+3"])
@@ -91,6 +93,15 @@ private final class RouteTransport: Transport, @unchecked Sendable {
 private final class PhaseLog: @unchecked Sendable {
     private(set) var entries: [String: BankConnectionsModel.Phase] = [:]
     func append(_ path: String, _ phase: BankConnectionsModel.Phase) { entries[path] = phase }
+}
+
+/// True the first time only: lets a test step in once while a request is in flight.
+private final class OnceFlag: @unchecked Sendable {
+    private var used = false
+    func take() -> Bool {
+        defer { used = true }
+        return !used
+    }
 }
 
 private let webviewURL = "https://webview.example.com/en/connect?code=SINGLEUSE123&client_id=1"
@@ -163,6 +174,52 @@ struct BankConnectionsModelTests {
         let m = try model(t)
         await m.load()
         #expect(m.notice == nil)
+    }
+
+    @Test("a failed load, then a cancelled one, keeps the load error: the list was not reloaded")
+    func loadCancelledAfterFailure() async throws {
+        let t = try transport()
+        t.replies["/api/summary"] = .failure(.unreachable)
+        let m = try model(t)
+        await m.load()
+        t.replies["/api/summary"] = .failure(.cancelled)
+        await m.load()
+        #expect(m.notice == .error("Backend unreachable. Check the network and try again."))
+    }
+
+    @Test("a flow that fails while the first load is in flight keeps its message when that load succeeds")
+    func flowDuringLoad() async throws {
+        let t = try transport(webview: json(#"{"error": "Powens call failed"}"#, status: 502))
+        let m = try model(t)
+        let once = OnceFlag()
+        t.onSend = { path in
+            guard path == "/api/summary", once.take() else { return }
+            await m.run(.connect) { _ in .cancelled }
+        }
+        await m.load()
+        #expect(t.requests == ["GET /api/summary", "POST /api/webview/connect"])
+        #expect(m.notice == .error("The backend could not reach Powens (HTTP 502). Try again later."))
+        #expect(m.connections.map(\.id) == [7, 8, 9])
+    }
+
+    @Test("a load that succeeds after a Powens error keeps that error, even after an earlier load error")
+    func loadKeepsPowensError() async throws {
+        let t = try transport()
+        let m = try model(t)
+        t.replies["/api/summary"] = .failure(.unreachable)
+        await m.load()
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?error=server_error")!) }
+        t.replies["/api/summary"] = .success(HTTPReply(status: 200, body: try summaryFixture()))
+        await m.load()
+        #expect(m.notice == .error("Powens reported an error (server_error). Try again later."))
+    }
+
+    @Test("a load that succeeds after a flow keeps the syncing message")
+    func loadKeepsSyncing() async throws {
+        let m = try model(try transport())
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback?connection_id=10")!) }
+        await m.load()
+        #expect(m.notice == .info("Syncing: the data will appear in a few minutes."))
     }
 
     @Test("the phase follows the flow: preparing while the URL is asked, syncing while the sync runs")

@@ -36,9 +36,10 @@ public enum PowensCallback {
             if code == "access_denied" { return .cancelled }
             return .failed(code: isPowensCode(code) ? code : nil)
         }
-        // Powens ids are positive integers written with digits only ("+3", "0", "-5" are not ids).
+        // Powens ids are positive integers written with digits only ("+3", "0", "-5" are not ids). `isNumber` only
+        // refuses a sign: `Int(String)` already refuses non-ASCII digits.
         let id = items.first(where: { $0.name == "connection_id" })?.value
-            .flatMap { value in value.allSatisfy(\.isASCII) && value.allSatisfy(\.isNumber) ? Int(value) : nil }
+            .flatMap { value in value.allSatisfy(\.isNumber) ? Int(value) : nil }
             .flatMap { $0 > 0 ? $0 : nil }
         return .completed(connectionID: id)
     }
@@ -96,8 +97,12 @@ public final class BankConnectionsModel {
     public private(set) var phase: Phase = .idle
     /// A connection reload is in flight.
     public private(set) var isLoading = false
-    /// Outcome of the last flow or load; nil when there is nothing to say (success of a load, user cancel).
+    /// Outcome of the last flow or load; nil when there is nothing to say (user cancel, a load that recovered).
+    /// Written only through `show(_:fromLoad:)`.
     public private(set) var notice: Notice?
+    /// The notice is a load error: the only kind a later successful load may clear. A flow outcome (a backend
+    /// error, a Powens code, "Syncing") stays until the next flow, whatever loads run meanwhile.
+    private var noticeIsLoadError = false
 
     private let client: APIClient
 
@@ -105,15 +110,25 @@ public final class BankConnectionsModel {
 
     /// Reloads the connections. On failure the last list stays and the notice says why.
     public func load() async {
-        // A load that succeeds leaves nothing to say: an earlier load error would describe a list that is gone.
-        if let error = await reload() { notice = .error(Self.message(for: error)) } else { notice = nil }
+        switch await reload() {
+        case .failed(let error): show(.error(Self.message(for: error)), fromLoad: true)
+        // A load error describes a list that is now fresh; any other notice is not the load's to clear.
+        case .loaded: if noticeIsLoadError { show(nil) }
+        // Nothing was reloaded, so whatever the notice says still holds.
+        case .cancelled: break
+        }
+    }
+
+    private func show(_ value: Notice?, fromLoad: Bool = false) {
+        notice = value
+        noticeIsLoadError = fromLoad
     }
 
     /// Runs one webview flow. Ignored while another flow runs, so two sessions never overlap.
     /// - Parameter session: opens the URL in a web authentication session and waits for its end.
     public func run(_ flow: WebviewFlow, session: (URL) async -> WebSessionResult) async {
         guard phase == .idle else { return }
-        notice = nil
+        show(nil)
         phase = .preparing(flow)
         defer { phase = .idle }
 
@@ -123,7 +138,7 @@ public final class BankConnectionsModel {
         } catch .cancelled {
             return
         } catch {
-            notice = .error(Self.message(for: error))
+            show(.error(Self.message(for: error)))
             return
         }
 
@@ -132,7 +147,7 @@ public final class BankConnectionsModel {
         switch await session(url) {
         case .cancelled: return
         case .failed:
-            notice = .error("The bank page could not be opened. Try again.")
+            show(.error("The bank page could not be opened. Try again."))
             return
         case .callback(let value): callback = value
         }
@@ -141,36 +156,44 @@ public final class BankConnectionsModel {
         case .cancelled:
             return
         case .failed(let code):
-            notice = .error(Self.message(forPowensCode: code))
+            show(.error(Self.message(forPowensCode: code)))
             // A failed reconnect may still have changed the connection state.
-            _ = await reload()
+            await reload()
         case .completed:
             phase = .syncing
             do throws(APIError) {
                 _ = try await client.sync()
-                notice = .info("Syncing: the data will appear in a few minutes.")
+                show(.info("Syncing: the data will appear in a few minutes."))
             } catch .cancelled {
             } catch {
                 let reason = Self.message(for: error)
-                notice = .error(
-                    "The bank page is done, but the refresh could not start: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
-                )
+                show(
+                    .error(
+                        "The bank page is done, but the refresh could not start: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
+                    ))
             }
-            _ = await reload()
+            await reload()
         }
     }
 
-    /// Fetches the connections; returns the error instead of showing it, so a flow keeps its own notice.
-    private func reload() async -> APIError? {
+    private enum ReloadResult {
+        case loaded
+        case cancelled
+        case failed(APIError)
+    }
+
+    /// Fetches the connections; returns the outcome instead of showing it, so a flow keeps its own notice.
+    @discardableResult
+    private func reload() async -> ReloadResult {
         isLoading = true
         defer { isLoading = false }
         do throws(APIError) {
             connections = try await client.summary().connections
-            return nil
+            return .loaded
         } catch .cancelled {
-            return nil
+            return .cancelled
         } catch {
-            return error
+            return .failed(error)
         }
     }
 
