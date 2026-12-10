@@ -30,6 +30,7 @@ name. Keep the home-screen name at about 12 characters or fewer.
 | `CernePositive` | `#2E6B1F` | `#B5E08A` | gains |
 | `CerneNegative` | `#7A1F2B` | `#E0705F` | losses |
 | `CerneWarning` | `#7A5A0B` | `#E3BC5A` | warnings |
+| `CerneSeries1` … `CerneSeries7` | `#257DE0` `#F47230` `#00B894` `#F2A600` `#EE7FAC` `#008A17` `#6A4CE2` | `#338CED` `#E76624` `#00A888` `#D28E05` `#E24D8B` `#0AAC23` `#9887EF` | chart series only (allocation charts), through `InvestmentsPalette`: one hue per asset class or envelope, fixed, never by rank; always with a text legend (four light steps are under 3:1 on the surface) |
 
 Use the `Theme` constants, never literal colours.
 
