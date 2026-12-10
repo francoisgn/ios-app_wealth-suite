@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the summary screen shows, computed from `GET /api/summary`. Pure: no clock, no network.
+/// What the summary screen shows, computed from `GET /api/summary`, with the totals of `AccountTotals` when the
+/// phone has the accounts. Pure: no clock, no network.
 public struct SummaryPresentation: Equatable, Sendable {
     public struct Total: Equatable, Sendable, Identifiable {
         public enum Sign: Equatable, Sendable { case negative, zero, positive }
@@ -35,7 +36,18 @@ public struct SummaryPresentation: Equatable, Sendable {
     public let isWaitingFirstSync: Bool
 
     public init(_ summary: Summary, locale: Locale) {
-        totals = summary.netWorth
+        self.init(summary, netWorth: summary.netWorth, accounts: summary.accounts, locale: locale)
+    }
+
+    /// The local-first screen (docs/DECISIONS.md › suite.architecture): the totals and the account count come from
+    /// the accounts the phone holds, `summary` gives the connections and the last webhook time only.
+    public init(_ summary: Summary, totals: AccountTotals, locale: Locale) {
+        self.init(summary, netWorth: totals.netWorth, accounts: totals.accounts, locale: locale)
+    }
+
+    private init(_ summary: Summary, netWorth: [String: Decimal], accounts: Int, locale: Locale) {
+        totals =
+            netWorth
             .map { code, amount in
                 let isUnknown = code == Total.unknownCurrency
                 return Total(
@@ -45,7 +57,7 @@ public struct SummaryPresentation: Equatable, Sendable {
             .sorted { a, b in
                 a.isKnownCurrency != b.isKnownCurrency ? a.isKnownCurrency : a.currency < b.currency
             }
-        accounts = summary.accounts
+        self.accounts = accounts
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
         isWaitingFirstSync = summary.lastWebhookAt == nil
         attention = summary.connections.filter(\.needsAttention)
@@ -97,13 +109,14 @@ public enum DataAge: Equatable, Sendable {
         }
     }
 
-    /// "Updated …" line of the summary screen.
+    /// "Updated …" line of the summary screen. A no-break space (U+00A0) joins the quantity and its unit, so the
+    /// line wraps before "ago" at accessibility text sizes, never inside "1 h" (#50).
     public var text: String {
         switch self {
         case .justNow: "Updated just now"
-        case .minutes(let n): "Updated \(n) min ago"
-        case .hours(let n): "Updated \(n) h ago"
-        case .days(let n): "Updated \(n) day\(n == 1 ? "" : "s") ago"
+        case .minutes(let n): "Updated \(n)\u{A0}min ago"
+        case .hours(let n): "Updated \(n)\u{A0}h ago"
+        case .days(let n): "Updated \(n)\u{A0}day\(n == 1 ? "" : "s") ago"
         }
     }
 

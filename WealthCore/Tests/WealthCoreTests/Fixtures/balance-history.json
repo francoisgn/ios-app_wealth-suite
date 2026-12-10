@@ -1,0 +1,5 @@
+{"rows": [
+  {"seq": 1, "id_account": 11, "observed_at": "2026-12-07T09:14:03.123456+00:00", "balance": 1234.57, "currency": "EUR", "type": "checking", "disabled": false},
+  {"seq": 2, "id_account": 12, "observed_at": "2026-12-07T09:14:03+00:00", "balance": -150000.0, "currency": "EUR", "type": "loan", "disabled": false, "future_field": "x"},
+  {"seq": 3, "id_account": 13, "observed_at": "2026-12-08T06:00:00.000001+00:00", "balance": null, "currency": null, "type": null, "disabled": true}
+], "next": 3, "more": true, "latest": 7}
