@@ -1,56 +1,8 @@
 import Foundation
 
 // What an analysis screen looks at (#37): a period in calendar months and a choice of accounts. Shared by the
-// monthly balance (#39) and the spending by category (#38); each screen keeps its own scope.
-
-/// Category of an account, the "one category" choice of the scope. The raw values are stored with the scope: a case
-/// can be added, never renamed or removed.
-///
-/// Same categories and same table as the envelopes decided in issue #25 (investments lot, not merged when this was
-/// written): once `Envelope` is on the integration branch the two are one type.
-public enum AccountCategory: String, Codable, CaseIterable, Sendable {
-    /// Day-to-day money: checking accounts and cards.
-    case current
-    case passbookSavings
-    case pea
-    /// Securities account ("compte-titres ordinaire", CTO).
-    case securitiesAccount
-    /// Life insurance and capitalisation contracts.
-    case lifeInsurance
-    /// Retirement and employee savings.
-    case retirement
-    case realEstate
-    case crowdlending
-    case debts
-    /// Unknown or new Powens type: the user decides.
-    case toClassify
-
-    /// Category of each Powens account type (`type` of `/api/accounts`), as decided in issue #25. The type names are
-    /// the `AccountTypeName` values of
-    /// https://docs.powens.com/api-reference/products/data-aggregation/bank-account-types.md (read 2026-12-09).
-    /// `joint` (deprecated there) is not in the issue's table: like any type missing here, it is to classify.
-    static let powensTypes: [String: AccountCategory] = [
-        "checking": .current, "card": .current,
-        "livret_a": .passbookSavings, "livret_b": .passbookSavings, "ldds": .passbookSavings,
-        "cel": .passbookSavings, "pel": .passbookSavings, "csl": .passbookSavings, "savings": .passbookSavings,
-        "cat": .passbookSavings, "deposit": .passbookSavings,
-        "pea": .pea,
-        "market": .securitiesAccount,
-        "lifeinsurance": .lifeInsurance, "capitalisation": .lifeInsurance,
-        "per": .retirement, "perp": .retirement, "perco": .retirement, "pee": .retirement, "madelin": .retirement,
-        "article83": .retirement, "rsp": .retirement,
-        "real_estate": .realEstate,
-        "crowdlending": .crowdlending,
-        "loan": .debts, "consumercredit": .debts, "revolvingcredit": .debts,
-        "unknown": .toClassify,
-    ]
-
-    /// Category of an account from its Powens type. Missing, empty or unknown type: to classify.
-    public init(powensType: String?) {
-        let key = (powensType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self = Self.powensTypes[key] ?? .toClassify
-    }
-}
+// monthly balance (#39) and the spending by category (#38); each screen keeps its own scope. The "one category"
+// choice is an `Envelope` (#25): its raw values are stored with the scope.
 
 /// The period and the accounts an analysis screen covers (#37).
 ///
@@ -94,7 +46,7 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
     /// Which accounts: all of them, those of some categories, or a hand-picked list.
     public enum Selection: Equatable, Sendable {
         case all
-        case categories(Set<AccountCategory>)
+        case categories(Set<Envelope>)
         /// Account ids (`id` of `/api/accounts`).
         case accounts(Set<Int>)
     }
@@ -105,6 +57,14 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         case noAccount
         /// Custom range whose end is before its start.
         case endBeforeStart
+    }
+
+    /// Why a scope resolves to no account although nothing is wrong with the choice itself.
+    public enum Empty: Equatable, Sendable {
+        /// The chosen categories hold no enabled account: the screen shows no data and says so.
+        case noAccountInCategory
+
+        public var message: String { "No account in this category." }
     }
 
     /// The accounts of one bank connection, for the sheet's switches.
@@ -124,6 +84,8 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         public let from: MonthKey
         /// `through` of `MonthlyBalance.report`.
         public let through: MonthKey
+        /// Set when no account is left because of the choice itself: the screen shows this message, not data.
+        public let empty: Empty?
 
         /// The transactions of these accounts dated within these months, in their input order. One without an
         /// account or without a valid `YYYY-MM-DD` date is left out.
@@ -160,13 +122,15 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
 
     /// The ids of the accounts in the scope, among the accounts the backend lists now.
     ///
-    /// Disabled accounts are never in (the backend leaves them out of the net worth too). An account removed or
-    /// disabled since the choice was made is dropped silently; when nothing of a non-empty choice is left, the
-    /// scope is every account rather than an empty screen. Only an empty choice (`problem`) gives no account.
+    /// Disabled accounts are never in (the backend leaves them out of the net worth too). A chosen category with no
+    /// enabled account gives no account, and `empty(among:)` says why (decision `analysis.empty-category`): it never
+    /// falls back to other accounts. A removed or disabled **specific** account is dropped silently; when nothing of
+    /// a non-empty list is left, the scope is every account rather than an empty screen. An empty choice (`problem`)
+    /// gives no account.
     /// - Parameter category: the category of an account; by default from its Powens type. Pass the user's own
     ///   classification when there is one.
     public func accountIDs(
-        among all: [Account], category: (Account) -> AccountCategory = { AccountCategory(powensType: $0.type) }
+        among all: [Account], category: (Account) -> Envelope = { Envelope(powensType: $0.type) }
     ) -> Set<Int> {
         let enabled = all.filter { !$0.disabled }
         let everything = Set(enabled.map(\.id))
@@ -174,9 +138,7 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         case .all:
             return everything
         case .categories(let chosen):
-            if chosen.isEmpty { return [] }
-            let matching = Set(enabled.filter { chosen.contains(category($0)) }.map(\.id))
-            return matching.isEmpty ? everything : matching
+            return Set(enabled.filter { chosen.contains(category($0)) }.map(\.id))
         case .accounts(let chosen):
             if chosen.isEmpty { return [] }
             let left = chosen.intersection(everything)
@@ -184,12 +146,23 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         }
     }
 
+    /// Why `accountIDs` is empty although the choice is valid: a chosen category holds no enabled account. nil
+    /// otherwise, including for an empty choice (that one is `problem`).
+    public func empty(
+        among all: [Account], category: (Account) -> Envelope = { Envelope(powensType: $0.type) }
+    ) -> Empty? {
+        guard case .categories(let chosen) = accounts, !chosen.isEmpty,
+            accountIDs(among: all, category: category).isEmpty
+        else { return nil }
+        return .noAccountInCategory
+    }
+
     /// Turns one account's switch on or off. The selection becomes a list of accounts, or `all` when every account
     /// is on; an id that is not an enabled account changes nothing. Switching the last one off is allowed here and
     /// reported by `problem`.
     public mutating func setAccount(
         _ id: Int, included: Bool, among all: [Account],
-        category: (Account) -> AccountCategory = { AccountCategory(powensType: $0.type) }
+        category: (Account) -> Envelope = { Envelope(powensType: $0.type) }
     ) {
         let everything = Set(all.filter { !$0.disabled }.map(\.id))
         guard everything.contains(id) else { return }
@@ -212,11 +185,12 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
     /// The accounts and the months to give to `MonthlyBalance.report(transactions:accounts:from:through:today:)`.
     public func resolved(
         accounts all: [Account], today: LocalDay,
-        category: (Account) -> AccountCategory = { AccountCategory(powensType: $0.type) }
+        category: (Account) -> Envelope = { Envelope(powensType: $0.type) }
     ) -> Resolved {
         let months = period.months(today: today)
         return Resolved(
-            accounts: accountIDs(among: all, category: category), from: months.lowerBound, through: months.upperBound)
+            accounts: accountIDs(among: all, category: category), from: months.lowerBound, through: months.upperBound,
+            empty: empty(among: all, category: category))
     }
 
     // MARK: Stored form
@@ -289,7 +263,7 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
             switch kind {
             case "all": return .all
             case "categories":
-                let known = Set((categories ?? []).compactMap(AccountCategory.init(rawValue:)))
+                let known = Set((categories ?? []).compactMap(Envelope.init(rawValue:)))
                 return known.isEmpty ? nil : .categories(known)
             case "accounts":
                 guard let ids, !ids.isEmpty else { return nil }

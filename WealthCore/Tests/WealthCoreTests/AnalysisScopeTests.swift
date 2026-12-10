@@ -97,37 +97,6 @@ struct AnalysisScopeTests {
         #expect(oneMonth.problem == nil)
     }
 
-    // MARK: Categories
-
-    @Test("every Powens account type has a category; an unknown, missing or new one is to classify")
-    func categories() {
-        // `AccountTypeName` values of
-        // https://docs.powens.com/api-reference/products/data-aggregation/bank-account-types.md (read 2026-12-09).
-        let documented = [
-            "article83", "capitalisation", "card", "cat", "cel", "checking", "consumercredit", "crowdlending", "csl",
-            "deposit", "joint", "ldds", "lifeinsurance", "livret_a", "livret_b", "loan", "madelin", "market", "pea",
-            "pee", "per", "perco", "perp", "pel", "real_estate", "revolvingcredit", "rsp", "savings", "unknown",
-        ]
-        let toClassify = documented.filter { AccountCategory(powensType: $0) == .toClassify }
-        #expect(toClassify == ["joint", "unknown"])
-        #expect(Set(AccountCategory.powensTypes.keys).isSubset(of: Set(documented)))
-
-        #expect(AccountCategory(powensType: "checking") == .current)
-        #expect(AccountCategory(powensType: "card") == .current)
-        #expect(AccountCategory(powensType: "livret_a") == .passbookSavings)
-        #expect(AccountCategory(powensType: "pea") == .pea)
-        #expect(AccountCategory(powensType: "market") == .securitiesAccount)
-        #expect(AccountCategory(powensType: "capitalisation") == .lifeInsurance)
-        #expect(AccountCategory(powensType: "pee") == .retirement)
-        #expect(AccountCategory(powensType: "real_estate") == .realEstate)
-        #expect(AccountCategory(powensType: "crowdlending") == .crowdlending)
-        #expect(AccountCategory(powensType: "revolvingcredit") == .debts)
-        #expect(AccountCategory(powensType: " Checking ") == .current)
-        for odd in [nil, "", "brand_new_type"] as [String?] {
-            #expect(AccountCategory(powensType: odd) == .toClassify)
-        }
-    }
-
     // MARK: Accounts
 
     @Test("all accounts: every enabled account")
@@ -145,7 +114,7 @@ struct AnalysisScopeTests {
     @Test("categories follow the caller's own classification when it gives one")
     func categoryOverride() {
         let scope = AnalysisScope(accounts: .categories([.retirement]))
-        let ids = scope.accountIDs(among: household) { $0.id == 3 ? .retirement : AccountCategory(powensType: $0.type) }
+        let ids = scope.accountIDs(among: household) { $0.id == 3 ? .retirement : Envelope(powensType: $0.type) }
         #expect(ids == [3])
     }
 
@@ -162,9 +131,34 @@ struct AnalysisScopeTests {
     @Test("a scope emptied by removed accounts falls back to all; it never becomes empty because of it")
     func fallbackToAll() {
         #expect(AnalysisScope(accounts: .accounts([8, 9])).accountIDs(among: household) == [1, 2, 3, 4, 5])
-        #expect(AnalysisScope(accounts: .categories([.crowdlending])).accountIDs(among: household) == [1, 2, 3, 4, 5])
         #expect(AnalysisScope(accounts: .accounts([8, 9])).problem == nil)
         #expect(AnalysisScope().accountIDs(among: []) == [])
+    }
+
+    @Test("a category with no enabled account shows no data and says so; it never falls back to other accounts")
+    func emptyCategory() {
+        // `analysis.empty-category` (docs/DECISIONS.md).
+        let scope = AnalysisScope(accounts: .categories([.crowdlending]))
+        #expect(scope.accountIDs(among: household) == [])
+        #expect(scope.empty(among: household) == .noAccountInCategory)
+        #expect(scope.problem == nil)
+        #expect(AnalysisScope.Empty.noAccountInCategory.message == "No account in this category.")
+        let resolved = scope.resolved(accounts: household, today: day("2026-12-10"))
+        #expect(resolved.accounts == [])
+        #expect(resolved.empty == .noAccountInCategory)
+        // Transactions of the other accounts are not shown either.
+        #expect(resolved.transactions([tx(1, 1, "2026-12-01")]) == [])
+
+        // A category whose only accounts are disabled holds no enabled account.
+        let disabledOnly = household + [account(6, type: "crowdlending", disabled: true)]
+        #expect(scope.accountIDs(among: disabledOnly) == [])
+        #expect(scope.empty(among: disabledOnly) == .noAccountInCategory)
+
+        // A category that has accounts is not empty.
+        let current = AnalysisScope(accounts: .categories([.current]))
+        #expect(current.empty(among: household) == nil)
+        #expect(AnalysisScope().empty(among: household) == nil)
+        #expect(AnalysisScope(accounts: .accounts([8, 9])).empty(among: household) == nil)
     }
 
     @Test("no account selected is refused, and resolves to no account")
