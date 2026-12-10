@@ -133,4 +133,74 @@ struct BudgetMonthTests {
             change(2, "food", "2026-12-01T00:00:00Z", budget(300, rollover: true, currency: "USD")))
         #expect(lines("2026-12", plan)[0].carried == 0)
     }
+
+    @Test("one order rule: the rows come in server order, the last change wins, for the plan as for the book")
+    func serverOrder() {
+        // a later row made in an earlier month (client clocks differ): received last, so it wins
+        let later = [
+            change(1, "food", "2026-11-02T08:00:00Z", budget(400)),
+            change(2, "food", "2026-10-02T08:00:00Z", budget(300)),
+        ]
+        var plan = makePlan(later[0], later[1])
+        #expect(plan.budget(of: "food", in: monthKey("2026-09")) == nil)
+        #expect(plan.budget(of: "food", in: monthKey("2026-10"))?.amount == 300)
+        #expect(plan.budget(of: "food", in: monthKey("2026-12"))?.amount == 300)
+        var book = CategoryBook()
+        book.apply(userDataRows("[" + later.joined(separator: ",") + "]"))
+        #expect(book.budgets["food"]?.amount == 300)
+        // a clear made in October, received after a set made in November: both say there is no budget
+        let cleared = [
+            change(1, "food", "2026-11-02T08:00:00Z", budget(400)),
+            change(2, "food", "2026-10-02T08:00:00Z", "null"),
+        ]
+        plan = makePlan(cleared[0], cleared[1])
+        book = CategoryBook()
+        book.apply(userDataRows("[" + cleared.joined(separator: ",") + "]"))
+        #expect(plan.budget(of: "food", in: monthKey("2026-12")) == nil)
+        #expect(book.budgets["food"] == nil)
+    }
+
+    @Test("a budget line follows the kind of the top-level category (budget.side)")
+    func sideFollowsTopLevel() {
+        var book = book
+        book.apply(
+            userDataRows(
+                """
+                [{"seq": 9, "kind": "category", "item": "tips", "field": "data",
+                  "value": {"label": "Tips", "kind": "income", "parent": "food"}},
+                 {"seq": 10, "kind": "category", "item": "bonus", "field": "data",
+                  "value": {"label": "Bonus", "kind": "spending", "parent": "salary"}}]
+                """))
+        let plan = makePlan(
+            change(1, "tips", "2026-12-01T00:00:00Z", budget(20)),
+            change(2, "bonus", "2026-12-01T00:00:00Z", budget(20)),
+            change(3, "salary", "2026-12-01T00:00:00Z", budget(20)))
+        book.pin(transaction: 6, to: "tips")
+        let december = BudgetMonth.lines(
+            month: monthKey("2026-12"), plan: plan, book: book, transactions: transactions, accounts: [1, 2],
+            earliest: nil)
+        // tips: its own kind says income, its top level (food) says spending: a line, 40 spent
+        #expect(december.map(\.category) == ["tips"])
+        #expect(december[0].spent == 40)
+    }
+
+    @Test("a total counts the parent only: a child's spending and sub-limit are inside its envelope")
+    func total() {
+        let plan = makePlan(
+            change(1, "food", "2026-10-01T00:00:00Z", budget(300)),
+            change(2, "restaurants", "2026-12-01T00:00:00Z", budget(30)),
+            change(3, "home", "2026-12-01T00:00:00Z", budget(900)),
+            change(4, "groceries", "2026-10-01T00:00:00Z", budget(80)),
+            change(5, "restaurants", "2026-10-01T00:00:00Z", budget(30)))
+        let december = lines("2026-12", plan)
+        #expect(december.map(\.category) == ["food", "groceries", "home", "restaurants"])
+        let total = BudgetMonth.total(of: december, book: book)
+        #expect(total.budgeted == 1200)
+        #expect(total.spent == 170)
+        #expect(total.remaining == 1030)
+        // a child with a budget but no budgeted parent has no envelope above it: it counts itself
+        let alone = BudgetMonth.total(of: december.filter { $0.category != "food" }, book: book)
+        #expect(alone.budgeted == 1010)
+        #expect(alone.spent == 130)  // home 0, groceries 100 − 20, restaurants 50
+    }
 }

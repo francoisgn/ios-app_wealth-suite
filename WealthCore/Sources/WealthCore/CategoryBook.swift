@@ -102,7 +102,8 @@ public struct CategoryBook: Equatable, Sendable {
         self.budgets = budgets
     }
 
-    /// Applies rows of `GET /api/user-data` in their order (oldest change first): the last row of an item wins.
+    /// Applies rows of `GET /api/user-data` in their order (the backend's `seq`, oldest change first): the last row
+    /// of an item wins. `BudgetPlan` follows the same rule.
     /// A value that is null or that this version cannot read (a kind it does not know, a missing label, a negative
     /// amount) removes the entry: a stale one is never kept. Rows of other kinds or fields, or whose item has the
     /// wrong type, change nothing.

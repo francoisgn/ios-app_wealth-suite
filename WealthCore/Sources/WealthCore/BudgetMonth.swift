@@ -10,13 +10,16 @@ public struct BudgetPlan: Equatable, Sendable {
         let budget: Budget?
     }
 
-    /// Per category, by month then in the order received.
+    /// Per category, in the order received.
     private var changes: [String: [Change]] = [:]
 
-    /// - Parameter rows: rows of `/api/user-data/history`, oldest first. Only `budget.data` rows count. A change
-    ///   belongs to the month written in its `made_at`, read as written (the offset the phone put in it is kept,
-    ///   not converted); a row without a readable `made_at` is ignored. A value that is null or that this version
-    ///   cannot read removes the budget from that month on.
+    /// - Parameter rows: rows of `/api/user-data/history`, in the backend's order (`seq`, oldest first). The same
+    ///   rule as `CategoryBook.apply`: the order received is the order of the changes, and the last change wins,
+    ///   whatever the `made_at` of each (the clocks of two devices may differ). `made_at` only says from which
+    ///   month a change applies. Only `budget.data` rows count. A change belongs to the month written in its
+    ///   `made_at`, read as written (the offset the phone put in it is kept, not converted); a row without a
+    ///   readable `made_at` is ignored. A value that is null or that this version cannot read removes the budget
+    ///   from that month on.
     public init(history rows: [UserDataRow]) {
         for row in rows where row.kind == "budget" && row.field == "data" {
             guard case .string(let category) = row.item, let madeAt = row.madeAt, madeAt.utf8.count >= 10,
@@ -24,18 +27,13 @@ public struct BudgetPlan: Equatable, Sendable {
             else { continue }
             changes[category, default: []].append(Change(month: month, budget: Budget(value: row.value)))
         }
-        for category in changes.keys {
-            // stable: two changes of the same month stay in the order received, the last one is the month's
-            changes[category] = changes[category]?.enumerated()
-                .sorted { ($0.element.month, $0.offset) < ($1.element.month, $1.offset) }.map(\.element)
-        }
     }
 
     /// Ids of the categories that have had a budget, ascending.
     public var categories: [String] { changes.keys.sorted() }
 
-    /// The budget of this category in this month: the last one set in or before it; nil before the first one or
-    /// once removed.
+    /// The budget of this category in this month: the last change received that applies in or before it; nil before
+    /// the first one or once removed.
     public func budget(of category: String, in month: MonthKey) -> Budget? {
         changes[category]?.last { $0.month <= month }?.budget
     }
@@ -62,8 +60,33 @@ public struct BudgetLine: Equatable, Sendable {
     public var over: Decimal { max(0, -remaining) }
 }
 
+/// The sum of a month's budgets, parent categories only (`BudgetMonth.total`).
+public struct BudgetTotal: Equatable, Sendable {
+    public let budgeted: Decimal
+    public let carried: Decimal
+    public let spent: Decimal
+    public var available: Decimal { budgeted + carried }
+    public var remaining: Decimal { available - spent }
+    public var over: Decimal { max(0, -remaining) }
+}
+
 /// The monthly budget figures, computed on the phone (`docs/DECISIONS.md` › budget.compute).
 public enum BudgetMonth {
+    /// The total of a month's lines, parent only (`docs/DECISIONS.md` › budget.parent-child): a top-level budget is
+    /// the envelope, its `spent` already holds its children, and a child's budget is a sub-limit inside it, so a
+    /// child's line is not added again. A child whose parent has no line has no envelope above it and counts
+    /// itself. Amounts are added whatever their currency, as `MonthlyBalance` does.
+    public static func total(of lines: [BudgetLine], book: CategoryBook) -> BudgetTotal {
+        let ids = Set(lines.map(\.category))
+        let counted = lines.filter { line in
+            guard let parent = book.categories[line.category]?.parent else { return true }
+            return !ids.contains(parent)
+        }
+        return BudgetTotal(
+            budgeted: counted.reduce(0) { $0 + $1.budgeted }, carried: counted.reduce(0) { $0 + $1.carried },
+            spent: counted.reduce(0) { $0 + $1.spent })
+    }
+
     /// The budgets of one calendar month, by category id.
     ///
     /// Spending is counted as in `CategorySpending`: internal transfers and deferred-card monthly debits left out,
@@ -74,7 +97,14 @@ public enum BudgetMonth {
     /// counted with what it had received; nothing comes from a month without a budget, with a budget in another
     /// currency, or before `earliest`.
     ///
-    /// Left out: a budget whose category is not known, or is an income category.
+    /// A budget is on a spending category only (`docs/DECISIONS.md` › budget.side): the side is the kind of the
+    /// top-level category, so a child follows its parent, as in `CategorySpending`. Left out: a budget whose
+    /// category is not known, or is under an income category.
+    ///
+    /// Amounts are added across the currencies of the accounts, as `MonthlyBalance` does, and are not compared
+    /// with `budget.currency`, which is only carried through (a rollover does stop at a change of it).
+    ///
+    /// Rollover reads the flag of the month that receives (`docs/DECISIONS.md` › budget.rollover).
     /// - Parameters:
     ///   - transactions: every transaction the phone holds.
     ///   - accounts: the accounts of the scope (#37).
@@ -94,7 +124,7 @@ public enum BudgetMonth {
         }
 
         return plan.categories.compactMap { category in
-            guard let budget = plan.budget(of: category, in: month), book.categories[category]?.kind == .spending
+            guard let budget = plan.budget(of: category, in: month), book.topLevel(of: category)?.kind == .spending
             else { return nil }
             // back to the first month of the unbroken run that rolls into this one
             var start = month

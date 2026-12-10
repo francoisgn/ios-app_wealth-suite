@@ -57,7 +57,9 @@ public enum CategoryEdits {
     /// transactions, then its budget is removed, then it is deleted. `CategoryBook.usage` gives what to show first.
     /// - Parameters:
     ///   - moveTransactionsTo: the category that takes its transactions; may be nil when it has none.
-    ///   - children: where its child categories go; not looked at when it has none.
+    ///   - children: where its child categories go; not looked at when it has none. A moved child keeps its own
+    ///     `kind`: it is not checked against the kind of its new parent, and the backend does not check it either
+    ///     (the side of a budget or of a report is the top-level category's, `docs/DECISIONS.md` › budget.side).
     ///   - transactions: the transactions on the phone.
     public static func deletion(
         of id: String, moveTransactionsTo target: String?, children move: ChildrenMove, book: CategoryBook,

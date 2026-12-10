@@ -13,7 +13,8 @@ public struct CategoryLine: Equatable, Sendable {
     public let share: Decimal?
     /// `amount` month by month, aligned with `CategorySpendingReport.months`.
     public let monthly: [Decimal]
-    /// `amount` divided by the number of months; nil without any month.
+    /// `amount` of the complete months divided by their number (the current month is left out, as in the monthly
+    /// balance); nil without any complete month.
     public let averagePerMonth: Decimal?
     /// Under a top-level category that has child categories in use: one row per child, and one whose `category`
     /// is the parent itself for the transactions put directly on it; largest first. Empty otherwise.
@@ -31,7 +32,7 @@ public struct CategorySpendingReport: Equatable, Sendable {
         public let total: Decimal
         /// `total` month by month, aligned with `months`.
         public let monthly: [Decimal]
-        /// `total` divided by the number of months; nil without any month.
+        /// `total` of the complete months divided by their number; nil without any complete month.
         public let averagePerMonth: Decimal?
         /// Top-level categories and "Uncategorised", largest first.
         public let lines: [CategoryLine]
@@ -68,6 +69,13 @@ public enum CategorySpending {
             months.append(month)
             cursor = month.next
         }
+        // spending.average: the months the monthly balance counts, the current one left out
+        let complete = Set(
+            MonthlyBalance.report(
+                transactions: transactions, accounts: scope.accounts, from: scope.from, through: scope.through,
+                today: today
+            ).months.filter(\.isCounted).map(\.month))
+        let counted = months.map { complete.contains($0) }
         let index = Dictionary(uniqueKeysWithValues: months.enumerated().map { ($0.element, $0.offset) })
 
         var sides: [UserCategory.Kind: [String?: [String?: Bucket]]] = [.spending: [:], .income: [:]]
@@ -81,8 +89,8 @@ public enum CategorySpending {
                 .add(entry, amount: amount, at: position)
         }
         return CategorySpendingReport(
-            months: months, spending: side(sides[.spending] ?? [:], months: months.count),
-            income: side(sides[.income] ?? [:], months: months.count))
+            months: months, spending: side(sides[.spending] ?? [:], counted: counted),
+            income: side(sides[.income] ?? [:], counted: counted))
     }
 
     /// The transactions of one category (or of none), being summed.
@@ -108,7 +116,13 @@ public enum CategorySpending {
         }
     }
 
-    private static func side(_ tops: [String?: [String?: Bucket]], months: Int) -> CategorySpendingReport.Side {
+    private static func side(_ tops: [String?: [String?: Bucket]], counted: [Bool]) -> CategorySpendingReport.Side {
+        let months = counted.count
+        let completeMonths = counted.filter { $0 }.count
+        func average(_ monthly: [Decimal]) -> Decimal? {
+            completeMonths == 0
+                ? nil : monthly.indices.filter { counted[$0] }.reduce(0) { $0 + monthly[$1] } / Decimal(completeMonths)
+        }
         var whole = Bucket(months: months)
         var merged: [(id: String?, bucket: Bucket, parts: [String?: Bucket])] = []
         for (id, parts) in tops {
@@ -122,7 +136,7 @@ public enum CategorySpending {
             CategoryLine(
                 category: id, amount: bucket.amount, count: bucket.entries.count,
                 share: total > 0 ? bucket.amount * 100 / total : nil, monthly: bucket.monthly,
-                averagePerMonth: months == 0 ? nil : bucket.amount / Decimal(months), children: children,
+                averagePerMonth: average(bucket.monthly), children: children,
                 transactions: bucket.entries.sorted { ($0.day, $0.transaction.id) > ($1.day, $1.transaction.id) }
                     .map(\.transaction))
         }
@@ -133,7 +147,7 @@ public enum CategorySpending {
             return line(top.id, top.bucket, children: children)
         }
         return CategorySpendingReport.Side(
-            total: total, monthly: whole.monthly, averagePerMonth: months == 0 ? nil : total / Decimal(months),
+            total: total, monthly: whole.monthly, averagePerMonth: average(whole.monthly),
             lines: sorted(lines))
     }
 

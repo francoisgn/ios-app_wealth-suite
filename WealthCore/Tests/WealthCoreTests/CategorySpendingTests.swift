@@ -70,7 +70,7 @@ struct CategorySpendingTests {
         #expect(food.children.map(\.category) == ["groceries", "restaurants", "food"])
     }
 
-    @Test("per month and per-month average over the months of the period, up to the current one")
+    @Test("per month over the months of the period up to the current one; the average counts complete months only")
     func months() {
         let report = CategorySpending.report(
             transactions: transactions, scope: scope("2026-10", "2027-03"), book: book, today: today)
@@ -78,9 +78,15 @@ struct CategorySpendingTests {
         let food = line(report.spending, "food")!
         #expect(food.monthly == [0, 100, 45])
         #expect(food.amount == 145)
-        #expect(food.averagePerMonth == Decimal(145) / 3)
+        // spending.average: October has no data (not counted by the monthly balance), December is in progress:
+        // only November is a complete month
+        #expect(food.averagePerMonth == 100)
         #expect(report.spending.monthly == [0, 100, 760])
-        #expect(report.spending.averagePerMonth == Decimal(860) / 3)
+        #expect(report.spending.averagePerMonth == 100)
+        let balance = MonthlyBalance.report(
+            transactions: transactions, accounts: [1, 2], from: monthKey("2026-10"), through: monthKey("2027-03"),
+            today: today)
+        #expect(balance.months.map(\.isCounted) == [false, true, false])
         #expect(food.children.first { $0.category == "restaurants" }?.monthly == [0, 40, 0])
     }
 
@@ -126,7 +132,8 @@ struct CategorySpendingTests {
         report = CategorySpending.report(
             transactions: one, scope: scope("2026-12", "2026-12", accounts: []), book: book, today: today)
         #expect(report.spending.isEmpty && report.income.isEmpty)
-        #expect(report.spending.averagePerMonth == 0)
+        // only the current month: shown, but no complete month to average
+        #expect(report.spending.averagePerMonth == nil)
         report = CategorySpending.report(
             transactions: one, scope: scope("2027-01", "2027-02"), book: book, today: today)
         #expect(report.months.isEmpty)
