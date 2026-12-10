@@ -72,6 +72,16 @@
             return ImportedIdentity(info: info, reference: identity)
         }
 
+        /// Whether the Keychain holds an identity, with "no answer" kept apart from "none" (`IdentityPresence`):
+        /// `load()` returns nil in both cases.
+        public func presence() -> IdentityPresence {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassIdentity,
+                kSecMatchLimit as String: kSecMatchLimitOne,
+            ]
+            return IdentityPresence(keychainStatus: SecItemCopyMatching(query as CFDictionary, nil))
+        }
+
         /// Removes the stored identity (its certificate and private key) by reference, never by class alone, so other
         /// certificates or keys the app may keep later are not touched. Works even if the certificate cannot be parsed.
         /// To check on the Mac: deleting an identity reference removes both its certificate and its key.
