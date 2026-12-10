@@ -165,6 +165,19 @@ public struct APIClient: Sendable {
         try await get("/api/investments", as: InvestmentList.self).investments
     }
 
+    /// One page of the balance observations above `after`, oldest first (backend README, "Endpoints");
+    /// `BalanceHistorySync` follows the pages.
+    /// - Parameters:
+    ///   - after: the cursor of the previous page, 0 for the start; a negative value is sent as 0.
+    ///   - limit: clamped to the backend's 1...5000.
+    public func balanceHistory(after: Int, limit: Int) async throws(APIError) -> BalanceHistoryPage {
+        let query = [
+            URLQueryItem(name: "after", value: String(max(after, 0))),
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 5000))),
+        ]
+        return try await get(BalanceHistorySync.route, query: query, as: BalanceHistoryPage.self)
+    }
+
     /// URL of the Powens webview to open. Only an `https` URL with a host is accepted.
     public func webviewURL(_ flow: WebviewFlow) async throws(APIError) -> URL {
         let route: String

@@ -6,7 +6,7 @@ import Testing
 /// #18 (second lot): the offline edit queue, replayed in order against `POST /api/edits` (backend README).
 @Suite("Edit queue (#18): offline edits replayed in order")
 struct EditQueueTests {
-    private func edit(_ id: String, item: JSONValue = .number(11), value: JSONValue? = .string("me")) -> Edit {
+    private func edit(_ id: String, item: EditJSONValue = .number(11), value: EditJSONValue? = .string("me")) -> Edit {
         Edit(
             id: id, kind: "account", item: item, field: "assignment", op: value == nil ? .clear : .set, value: value,
             madeAt: "2026-12-09T10:00:00Z")
@@ -38,10 +38,10 @@ struct EditQueueTests {
             set
                 == #"{"field":"assignment","id":"e1","item":11,"kind":"account","made_at":"2026-12-09T10:00:00Z","op":"set","value":"me"}"#
         )
-        let object: JSONValue = .object([
+        let object: EditJSONValue = .object([
             "owner": .string("joint"), "share": .number(50), "x": .null, "ok": .bool(true),
         ])
-        let back = try JSONDecoder().decode(JSONValue.self, from: try encoder.encode(object))
+        let back = try JSONDecoder().decode(EditJSONValue.self, from: try encoder.encode(object))
         #expect(back == object)
         let clear = String(decoding: try encoder.encode(edit("e2", value: nil)), as: UTF8.self)
         #expect(clear.contains(#""op":"clear""#) && !clear.contains("value"))
@@ -88,7 +88,7 @@ struct EditQueueTests {
 
     @Test("a batch never exceeds 1 MiB; a single edit too large on its own is rejected locally")
     func batchBytes() async {
-        let big = JSONValue.string(String(repeating: "x", count: 400_000))
+        let big = EditJSONValue.string(String(repeating: "x", count: 400_000))
         var queue = EditQueue()
         for id in ["a", "b", "c"] { queue.enqueue(edit(id, value: big)) }
         queue.enqueue(edit("huge", value: .string(String(repeating: "y", count: 1_100_000))))

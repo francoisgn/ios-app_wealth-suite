@@ -2,13 +2,13 @@ import Foundation
 
 /// Any JSON value: an edit's `item` (an account id, or a manual item's client id) and `value` (backend README,
 /// `POST /api/edits`).
-public enum JSONValue: Codable, Equatable, Sendable {
+public enum EditJSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case number(Decimal)
     case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
+    case array([EditJSONValue])
+    case object([String: EditJSONValue])
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.singleValueContainer()
@@ -20,10 +20,10 @@ public enum JSONValue: Codable, Equatable, Sendable {
             self = .number(value)
         } else if let value = try? c.decode(String.self) {
             self = .string(value)
-        } else if let value = try? c.decode([JSONValue].self) {
+        } else if let value = try? c.decode([EditJSONValue].self) {
             self = .array(value)
         } else {
-            self = .object(try c.decode([String: JSONValue].self))
+            self = .object(try c.decode([String: EditJSONValue].self))
         }
     }
 
@@ -53,11 +53,11 @@ public struct Edit: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     /// `account` or `manual`.
     public let kind: String
-    public let item: JSONValue
+    public let item: EditJSONValue
     /// `assignment` or `data`.
     public let field: String
     public let op: Op
-    public let value: JSONValue?
+    public let value: EditJSONValue?
     /// When the user made it (ISO 8601).
     public let madeAt: String
 
@@ -67,7 +67,7 @@ public struct Edit: Codable, Equatable, Sendable, Identifiable {
     }
 
     public init(
-        id: String, kind: String, item: JSONValue, field: String, op: Op, value: JSONValue?, madeAt: String
+        id: String, kind: String, item: EditJSONValue, field: String, op: Op, value: EditJSONValue?, madeAt: String
     ) {
         self.id = id
         self.kind = kind

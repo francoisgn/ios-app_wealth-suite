@@ -18,12 +18,17 @@ public final class SummaryModel {
     private let cache: (any SummaryCache)?
     private let locale: Locale
     private let now: @Sendable () -> Date
+    private let isCurrent: @MainActor () -> Bool
 
     /// - Parameter cache: the last summary is shown from it at once, and every successful refresh is written to it.
+    /// - Parameter isCurrent: false once the address or the certificate this model was built for has changed (or the
+    ///   certificate was deleted): a refresh still in flight then drops its answer instead of showing it or writing
+    ///   it back to the cache after the bank data was wiped.
     public init(
         client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
+        self.isCurrent = isCurrent
         self.client = client
         self.cache = cache
         self.locale = locale
@@ -54,6 +59,7 @@ public final class SummaryModel {
         defer { isLoading = false }
         do {
             let summary = try await client.summary()
+            guard isCurrent() else { return }
             presentation = SummaryPresentation(summary, locale: locale)
             cache?.save(CachedSummary(summary: summary, fetchedAt: now()))
             error = nil
@@ -61,7 +67,7 @@ public final class SummaryModel {
         } catch .cancelled {
             return
         } catch {
-            self.error = error
+            if isCurrent() { self.error = error }
         }
     }
 
