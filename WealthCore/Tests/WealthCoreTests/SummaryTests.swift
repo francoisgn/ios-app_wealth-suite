@@ -40,3 +40,42 @@ struct SummaryTests {
         #expect(summary.lastWebhookAt == nil)
     }
 }
+
+@Suite("Connection.needsAttention (Powens ConnectionState)")
+struct NeedsAttentionTests {
+    private func connection(state: String?, error: String? = nil) -> Connection {
+        Connection(id: 1, connector: nil, state: state, error: error, lastUpdate: nil)
+    }
+
+    // https://docs.powens.com/api-reference/user-connections/connections.md#connectionstate-values
+    @Test(
+        "states that wait for the user",
+        arguments: [
+            "SCARequired", "webauthRequired", "additionalInformationNeeded", "decoupled", "actionNeeded",
+            "passwordExpired", "wrongpass",
+        ])
+    func userActionStates(state: String) {
+        #expect(connection(state: state).needsAttention)
+        #expect(connection(state: nil, error: state).needsAttention)
+    }
+
+    @Test(
+        "states the user cannot resolve",
+        arguments: ["validating", "rateLimiting", "websiteUnavailable", "bug", "notSupported"])
+    func nonActionStates(state: String) {
+        #expect(!connection(state: state).needsAttention)
+        #expect(!connection(state: nil, error: state).needsAttention)
+    }
+
+    @Test("null, empty and unknown values do not flag the connection")
+    func nullEmptyUnknown() {
+        #expect(!connection(state: nil).needsAttention)
+        #expect(!connection(state: "").needsAttention)
+        #expect(!connection(state: "someFutureState").needsAttention)
+    }
+
+    @Test("the value is matched case-insensitively (the docs write both wrongpass and wrongPass)")
+    func caseInsensitive() {
+        #expect(connection(state: "wrongPass").needsAttention)
+    }
+}
