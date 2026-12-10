@@ -38,7 +38,7 @@ public final class InvestmentsModel {
     public var banner: String? {
         if saveFailed { return "Your change could not be saved on this iPhone. It will be lost when the app closes." }
         guard let error else { return nil }
-        let text = Self.message(for: error)
+        let text = error.userMessage
         guard portfolio != nil, error == .unreachable || error == .timedOut else { return text }
         return text + " Showing the last values."
     }
@@ -102,23 +102,5 @@ public final class InvestmentsModel {
 
     private func rebuild() {
         portfolio = Portfolio(accounts: accounts, investments: investments, overrides: overrides)
-    }
-
-    /// One sentence per error, the wording of the summary screen (PR #15, `APIError.userMessage`): to be replaced by
-    /// that property once it is on the integration branch.
-    private static func message(for error: APIError) -> String {
-        switch error {
-        case .certificateRequired: "No client certificate on this iPhone. Import your .p12 in Settings."
-        case .certificateRefused: "The backend refused this iPhone's certificate. Import a valid .p12."
-        case .unreachable: "Backend unreachable."
-        case .timedOut: "The backend did not answer in time."
-        case .serverCertificateInvalid: "The backend's certificate is not trusted. Check its domain and certificate."
-        case .secureConnectionFailed: "Secure connection to the backend failed."
-        case .cancelled: "Refresh cancelled."
-        case .protocolFailure: "The backend answered in a way the app does not understand."
-        case .server(_, let status): "The backend returned an error (HTTP \(status))."
-        case .badResponse: "The backend's answer could not be read. Is the app up to date?"
-        case .invalidBaseURL: "The backend address must start with https://."
-        }
     }
 }
