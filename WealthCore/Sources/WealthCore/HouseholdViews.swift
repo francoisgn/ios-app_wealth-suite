@@ -174,6 +174,8 @@ public enum HouseholdViews {
     }
 
     /// Net worth of the enabled accounts in each view.
+    ///
+    /// An enabled account with no balance is listed to label when it is unassigned, but adds nothing to any view.
     /// - Parameter assignments: nil with a backend that has no owner support (#8: views hidden, everything counted
     ///   as me).
     public static func totals(accounts: [Account], assignments: AccountAssignments?) -> HouseholdTotals {

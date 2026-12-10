@@ -151,6 +151,26 @@ struct HouseholdViewsTests {
         #expect(known.source(of: 12) == "rule")
     }
 
+    @Test("a row of another kind is ignored even with the field `assignment` and an integer item")
+    func otherKindsIgnored() throws {
+        let page = """
+            {"rows": [
+              {"seq": 1, "kind": "account", "item": 11, "field": "assignment", "value": {"owner": "me", "share": 100},
+               "source": "iphone"},
+              {"seq": 2, "kind": "rule", "item": 11, "field": "assignment", "value": {"owner": "partner", "share": 0},
+               "source": "rule"},
+              {"seq": 3, "kind": "manual", "item": 12, "field": "assignment", "value": {"owner": "me", "share": 100},
+               "source": "iphone"}
+            ]}
+            """
+        var known = AccountAssignments()
+        known.apply(try rows(page))
+        #expect(known[11] == .me)
+        #expect(known[12] == nil)
+        #expect(known.count == 1)
+        #expect(known.source(of: 11) == "iphone")
+    }
+
     @Test("a later row replaces an earlier one; a cleared value makes the account unassigned again")
     func laterRowsWin() throws {
         var known = AccountAssignments([11: .me, 12: .partner])
