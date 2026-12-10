@@ -7,6 +7,7 @@ public enum OnDeviceBankData {
     public static func wipeBackendData(in directory: URL) {
         FileSummaryCache(directory: directory).clear()
         FileBalanceHistoryStore(directory: directory).clear()
+        FileTransactionMirrorStore(directory: directory).clear()
     }
 
     /// Everything: the certificate is gone. The account order is the user's own setup, so it goes only here.
