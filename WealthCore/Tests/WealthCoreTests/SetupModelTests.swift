@@ -108,6 +108,14 @@ struct SetupModelTests {
         #expect(r.model.revision == before + 1)
     }
 
+    @Test("committing the address already in use still saves it (it may come from a launch argument)")
+    func commitSavesActive() {
+        let r = Rig(address: "https://wealth.example/")
+        r.model.commitAddress()
+        #expect(r.addresses.text == "https://wealth.example")
+        #expect(r.model.revision == 0)
+    }
+
     @Test("http, no host and text without a scheme are refused with a message; the saved address is kept")
     func commitRefused() {
         let r = Rig(address: "https://wealth.example")
@@ -157,6 +165,17 @@ struct SetupModelTests {
         #expect(r.model.isComplete)
         #expect(r.model.revision > before)
         #expect(r.counter.wipes == 0)
+    }
+
+    @Test("the notice can be dismissed (the summary shows it once after the import)")
+    func dismissNotice() {
+        let r = Rig(.success(identity("iphone", expires: utc(2028, 12, 6))))
+        r.model.addressText = "https://h.example"
+        r.model.select(fileName: "x.p12", data: Data([1]))
+        r.model.importSelected(password: "pw")
+        #expect(r.model.notice != nil)
+        r.model.dismissNotice()
+        #expect(r.model.notice == nil)
     }
 
     @Test("a certificate without CN is shown by a generic name")

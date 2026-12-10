@@ -100,9 +100,10 @@ public final class SetupModel {
         do {
             let valid = try BackendURL(addressText)
             addressError = nil
+            // Saved even when unchanged: the value in use may come from a launch argument, not from the store.
+            addresses.save(valid.url.absoluteString)
             if valid != backend {
                 backend = valid
-                addresses.save(valid.url.absoluteString)
                 revision += 1
             }
             addressText = valid.url.absoluteString
@@ -126,6 +127,8 @@ public final class SetupModel {
         selectedData = data
         notice = nil
     }
+
+    public func dismissNotice() { notice = nil }
 
     public func fileUnreadable() {
         selectedFileName = nil
