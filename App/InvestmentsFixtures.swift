@@ -116,8 +116,9 @@
                "unitvalue": 88.34, "valuation": 5300.4, "diff": 402.9, "asset_category": "Actions françaises"},
               {"id": 52, "id_account": 5, "label": null, "code": "FR0000000052", "quantity": 10, "unitvalue": 118,
                "valuation": 1180, "diff": 0, "asset_category": null},
-              {"id": 53, "id_account": 5, "label": "Ligne vendue", "code": "FR0000000053", "quantity": 0,
-               "unitvalue": 12, "valuation": 0, "diff": 0, "asset_category": "Actions", "deleted": "2026-11-30"}]}
+              {"id": 53, "id_account": 5, "label": "Ligne vendue", "code": "FR0000000053", "quantity": 25,
+               "unitvalue": 12, "valuation": 300, "diff": 18, "asset_category": "Actions", "deleted": true,
+               "deleted_at": "2026-11-30T08:00:00+00:00"}]}
             """#
     }
 #endif

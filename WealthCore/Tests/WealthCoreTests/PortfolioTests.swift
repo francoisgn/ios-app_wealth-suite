@@ -31,15 +31,19 @@ let portfolioInvestmentsJSON = #"""
        "valuation": 3000, "diff": 200, "asset_category": "Actions"},
       {"id": 32, "id_account": 3, "label": "Fonds Mystère", "code": "FR0000000032", "quantity": 20,
        "unitvalue": 100, "valuation": 2000, "diff": -50},
-      {"id": 33, "id_account": 3, "label": "Vendu", "code": "FR0000000033", "valuation": 400,
-       "asset_category": "Actions", "deleted": "2026-11-30"},
+      {"id": 33, "id_account": 3, "label": "Vendu", "code": "FR0000000033", "quantity": 4, "unitvalue": 100,
+       "valuation": 400, "asset_category": "Actions", "deleted": true, "deleted_at": "2026-11-30T08:00:00+00:00"},
+      {"id": 35, "id_account": 3, "label": "Vendu, sans drapeau", "valuation": 600,
+       "deleted_at": "2026-12-02T08:00:00+00:00"},
       {"id": 34, "id_account": 3, "label": "Sans valeur", "code": null, "valuation": null},
       {"id": 41, "id_account": 4, "label": "Fonds Euro Test", "valuation": 5000, "asset_category": "Fonds en euros"},
       {"id": 42, "id_account": 4, "label": "Oblig Test", "code": "FR0000000042", "valuation": 3000,
        "asset_category": "Obligations"},
       {"id": 71, "id_account": 7, "label": "US Stock", "valuation": 1000, "asset_category": "US Actions"},
       {"id": 81, "id_account": 8, "label": "Ligne désactivée", "valuation": 900, "asset_category": "Actions"},
-      {"id": 91, "id_account": 99, "label": "Orpheline", "valuation": 50}
+      {"id": 91, "id_account": 99, "label": "Orpheline", "valuation": 50},
+      {"id": 92, "id_account": 98, "label": "Vendue, compte disparu", "valuation": 700, "asset_category": "Actions",
+       "deleted": true, "deleted_at": "2026-12-01T08:00:00+00:00"}
     ]
     """#
 
@@ -74,11 +78,40 @@ struct InvestmentDecodingTests {
     func newFields() throws {
         let rows = try JSONDecoder().decode(List.self, from: try fixture("investments-with-details")).investments
         #expect(rows[0].assetCategory == "Actions" && rows[0].unitPrice == amount("95.5"))
-        #expect(rows[0].valueDate == "2026-12-05" && !rows[0].isDeleted)
-        #expect(rows[1].isDeleted && rows[1].assetCategory == nil)
+        #expect(rows[0].valueDate == "2026-12-05" && !rows[0].isDeleted && rows[0].deletedAt == nil)
+        // Gone: served with its last known values.
+        #expect(rows[1].isDeleted && rows[1].deletedAt == "2026-11-30T08:00:00+00:00")
+        #expect(rows[1].valuation == 120 && rows[1].assetCategory == nil)
         // Null in every new column.
         #expect(rows[2].assetCategory == nil && rows[2].unitPrice == nil && rows[2].valueDate == nil)
-        #expect(!rows[2].isDeleted)
+        #expect(!rows[2].isDeleted && rows[2].deletedAt == nil)
+    }
+
+    @Test(
+        "`deleted_at` is optional: absent, null, empty or of another type gives nil and keeps the row",
+        arguments: [
+            ("", nil), (#", "deleted_at": null"#, nil), (#", "deleted_at": """#, nil), (#", "deleted_at": 0"#, nil),
+            (#", "deleted_at": {}"#, nil), (#", "deleted_at": "  ""#, nil),
+            (#", "deleted_at": "2026-12-01T08:00:00+00:00""#, "2026-12-01T08:00:00+00:00"),
+        ] as [(String, String?)])
+    func deletedAtShapes(_ field: String, _ expected: String?) throws {
+        let rows = try decodeInvestments(#"[{"id": 1, "valuation": 5, "deleted": true\#(field)}]"#)
+        #expect(rows[0].deletedAt == expected && rows[0].isDeleted && rows[0].valuation == 5)
+    }
+
+    @Test(
+        "`deleted` decides; without a readable flag, a deletion time alone means gone",
+        arguments: [
+            (#""deleted": false, "deleted_at": "2026-12-01T08:00:00+00:00""#, false),
+            (#""deleted": true, "deleted_at": null"#, true),
+            (#""deleted_at": "2026-12-01T08:00:00+00:00""#, true),
+            (#""deleted": null, "deleted_at": "2026-12-01T08:00:00+00:00""#, true),
+            (#""deleted": {}, "deleted_at": "2026-12-01T08:00:00+00:00""#, true),
+            (#""deleted_at": null"#, false), (#""deleted_at": """#, false), (#""deleted_at": 12"#, false),
+        ])
+    func deletedFlagAndTime(_ fields: String, _ expected: Bool) throws {
+        let rows = try decodeInvestments(#"[{"id": 1, \#(fields)}]"#)
+        #expect(rows[0].isDeleted == expected)
     }
 
     @Test(
@@ -239,6 +272,30 @@ struct PortfolioTests {
         let p = try portfolio()
         #expect(!p.accounts.contains { $0.accountID == 8 })
         #expect(!p.envelopes.flatMap(\.accounts).flatMap(\.lines).contains { $0.id == "i81" })
+    }
+
+    // Backend contract (ios-app_wealth-suite_backend, draft PR #20 at 8ed9add, README › Endpoints and › Investments):
+    // "A position that was sold or vanished **stays in the list** with `deleted: true` and `deleted_at` […]: the app
+    // filters, a deleted position is never a live one. Its `id_account` may name an account that is disabled or no
+    // longer listed". The row keeps "its last known values", so it would count if it were not left out.
+    @Test("a position served as gone is in no line, total, allocation or list to classify")
+    func gonePositions() throws {
+        let gone: Set<Int> = [33, 35, 92]
+        let rows = try decodeInvestments(portfolioInvestmentsJSON)
+        #expect(Set(rows.filter(\.isDeleted).map(\.id)) == gone)
+        let p = try portfolio()
+        let without = Portfolio(
+            accounts: try decodeAccounts(portfolioAccountsJSON), investments: rows.filter { !gone.contains($0.id) },
+            overrides: ClassificationOverrides())
+        #expect(p == without)
+        let ids = Set(p.accounts.flatMap(\.lines).map(\.id))
+        #expect(ids.isDisjoint(with: ["i33", "i35", "i92"]))
+        let pea = try #require(p.envelopes.first { $0.envelope == .pea })
+        #expect(pea.totals == [CurrencyAmount(currency: "EUR", value: 5000)])
+        // The gone position of a vanished account does not bring an unknown account by itself.
+        let alone = Portfolio(
+            accounts: [], investments: rows.filter { $0.id == 92 }, overrides: ClassificationOverrides())
+        #expect(alone.accounts.isEmpty && alone.allocations.isEmpty && alone.toClassifyCount == 0)
     }
 
     @Test("positions of an account the backend does not list are kept under an unknown account, to classify")

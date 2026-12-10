@@ -91,20 +91,27 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
     public let valuation: Decimal?
     /// Gain or loss as Powens gives it.
     public let diff: Decimal?
-    // The four fields below come with backend #18 (ios-app_wealth-suite_backend); an older backend does not send
-    // them. They are read leniently: absent, null or of an unexpected type gives nil (false for `isDeleted`), never
-    // a decoding failure of the whole list.
+    // The fields below come with backend #18 (ios-app_wealth-suite_backend, draft PR #20 at 8ed9add); the backend's
+    // `master` (README at 49cbfe4: "positions (ISIN, quantity, valuation, diff)") does not send them yet. They are
+    // read leniently: absent, null or of an unexpected type gives nil (false for `isDeleted`), never a decoding
+    // failure of the whole list.
     /// Powens `details.asset_category`: free text ("Actions", "Obligations"…), see `AssetClass.init(category:)`.
     public let assetCategory: String?
     /// Buy price of one unit (Powens `unitprice`).
     public let unitPrice: Decimal?
     /// Value date (Powens `vdate`), as the backend gives it.
     public let valueDate: String?
-    /// Position that no longer exists: the backend serves `deleted: true` "when Powens still lists the position with a
-    /// deletion date" (backend README, draft PR #20). A date text or a non-zero number is read as true as well, should
-    /// the raw Powens value ("Deletion date for investments that no longer exist (`null` if still present)",
-    /// https://docs.powens.com/api-reference/products/wealth-aggregation/investments) ever come through.
+    /// Position that no longer exists. Backend README (draft PR #20 at 8ed9add, › Endpoints): "A position that was
+    /// sold or vanished **stays in the list** with `deleted: true` and `deleted_at` […]: the app filters, a deleted
+    /// position is never a live one." The row keeps its last known values, so every total leaves it out
+    /// (`Portfolio`). `deleted` decides when it can be read (a date text or a non-zero number is read as true as
+    /// well, should the raw Powens deletion date ever come through:
+    /// https://docs.powens.com/api-reference/products/wealth-aggregation/investments); when it is absent, null or
+    /// unreadable, a `deleted_at` alone means gone: showing a sold position as held is the worse mistake.
     public let isDeleted: Bool
+    /// `deleted_at`: "UTC time this backend first saw it gone, else `null`" (same README), as the backend gives it.
+    /// Nil for a live position, from a backend that does not send it, or when it is not a text.
+    public let deletedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -116,6 +123,7 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
         case unitPrice = "unitprice"
         case valueDate = "vdate"
         case deleted
+        case deletedAt = "deleted_at"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -131,6 +139,8 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
         assetCategory = try? c.decodeIfPresent(String.self, forKey: .assetCategory)
         unitPrice = try? c.decodeIfPresent(Decimal.self, forKey: .unitPrice)
         valueDate = try? c.decodeIfPresent(String.self, forKey: .valueDate)
+        let goneAt = (try? c.decodeIfPresent(String.self, forKey: .deletedAt)).flatMap { $0 }
+        deletedAt = goneAt.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         if let flag = try? c.decodeIfPresent(Bool.self, forKey: .deleted) {
             isDeleted = flag
         } else if let text = try? c.decodeIfPresent(String.self, forKey: .deleted) {
@@ -138,7 +148,7 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
         } else if let number = try? c.decodeIfPresent(Double.self, forKey: .deleted) {
             isDeleted = number != 0
         } else {
-            isDeleted = false
+            isDeleted = deletedAt != nil
         }
     }
 }
