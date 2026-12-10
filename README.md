@@ -23,7 +23,9 @@ the screens come next.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.
-- 🏠 **Self-hosted end to end**: the app only talks to your backend.
+- 🏠 **Self-hosted end to end** (the "SH" of Wealth Manager SH): the app only talks to your backend.
+- 🧾 **Free Powens sandbox**: the backend runs on a free Powens sandbox domain (testing, single user), and your real
+  banks connect through it; Powens offers Production through its sales team only ([decision](docs/DECISIONS.md)).
 - 🧪 **Logic tested on Linux**: everything that is not a view lives in `WealthCore`, tested with `swift test`.
 - 🤖 **Agent-ready**: issue-first workflow, TDD, adversarial review, via the
   [Belayline](https://github.com/francoisgn/belayline-agentic-harness) harness.
@@ -37,7 +39,7 @@ the screens come next.
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), retirement projection (`RetirementProjection`: today's euros, monthly steps, expected, weaker and stronger paths, age the savings last to), synthetic household for screens and tests (`SyntheticBackend`) |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers and the monthly debit of a deferred card left out), net worth per currency computed from the accounts (`AccountTotals`, checkable against `/api/summary`), retirement projection (`RetirementProjection`: today's euros, monthly steps, expected, weaker and stronger paths, age the savings last to), synthetic household for screens and tests (`SyntheticBackend`), accounts by group with the user's order (`AccountsPresentation`, `AccountOrder`, `AccountsModel`), transaction mirror pulled from the backend feed (`TransactionMirror`), kept on disk between launches (`FileTransactionMirrorStore`), offline edit queue (`EditQueue`, `FileEditQueueStore`) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
@@ -49,14 +51,21 @@ the screens come next.
 | Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
-| Investments (ISIN, quantity, valuation) | `GET /api/investments` | ⚪ to do |
+| Transactions kept on the phone, pulled by cursor (changes and deletions only) | `GET /api/transactions/feed` | 🔵 mirror written and tested on Linux (`TransactionMirror`, in memory; on-disk store with #18) |
+| Investments: positions per tax envelope, allocation by asset class and by envelope, defaults from the bank data that you can correct | `GET /api/accounts`, `GET /api/investments` | 🔵 screen written and built on the Mac (synthetic data); not reachable from the app yet: #32 opens it (DEBUG launch argument `-investmentsFixtures` until then) |
 | Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
 | Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen |
-| Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
+| Client certificate import (`.p12` → Keychain), certificate shown (CN, expiry, 30-day warning), re-import, delete | — | 🔵 first-launch and settings screens written, checked on the simulator with a synthetic `.p12` (`SetupModel` Linux-tested); the real `.p12` on the iPhone to check |
+| Backend address (https only), changed from the settings sheet without relaunch | — | 🔵 same screens, same check |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
 | Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
-| Monthly balance: income, spending, savings capacity per month, internal transfers left out | — (computed on the phone, from `GET /api/transactions`) | 🔵 engine written and tested on synthetic data (`MonthlyBalance`), screen to do (#39) |
+| Monthly balance: income, spending, savings capacity per month, internal transfers and deferred-card monthly debits left out | — (computed on the phone, from `GET /api/transactions/feed`) | 🔵 engine written and tested on synthetic data (`MonthlyBalance`), screen to do (#39) |
 | Retirement projection with "what if": savings to retirement and through it, in today's euros | — (computed on the phone) | 🔵 engine written and tested (`RetirementProjection`), screen and stored assumptions to do (#17) |
+| Net worth over time: chart over 1M / 3M / 1Y / all, assets, liabilities, liquid net worth, debt-to-assets | `GET /api/balances/history` | 🔵 computed on the phone from the balance observations it keeps (Linux-tested), screen built and captured on the simulator; one column in every posture; opened with the launch argument `-screen history` until the app's navigation (#35) links to it |
+
+The net worth history without a backend (Debug builds only): launch with `-fixtures -screen history`, and optionally
+`-fixtureScenario` followed by `history` (default), `startsToday`, `empty`, `unreachable` or `noEndpoint`; all values
+are invented, e.g. `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -screen history`.
 
 ## Quick start
 
@@ -80,8 +89,15 @@ Running it on your phone:
 2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
    file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
 3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
-4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6). Until then, pass the
-   address as a launch argument (`-backendURL https://your-host`) with a certificate already in the Keychain.
+4. At first launch, enter your backend address (https only), choose the `.p12`, type its password and tap Import: the
+   summary opens without a relaunch. The gear on the summary screen changes the address, replaces or deletes the
+   certificate (deleting it also wipes the bank data cached on the phone).
+
+Setup check without the file picker (Debug builds only): `-p12Path <file>` picks that file, `-autoImport` also imports it,
+with the password read from the environment variable `WEALTH_P12_PASSWORD` (`SIMCTL_CHILD_WEALTH_P12_PASSWORD` for
+`simctl launch`); `-backendURL https://host` sets the address; `-openSettings` opens the settings sheet. A simulator build
+needs ad-hoc signing (`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES`) for the Keychain to accept the identity: an
+unsigned build reports "could not be saved to the Keychain".
 
 Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
 `attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.

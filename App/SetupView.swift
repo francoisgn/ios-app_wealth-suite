@@ -1,35 +1,56 @@
 import SwiftUI
 import WealthCore
 
-/// Shown until the backend address and the client certificate are set (settings screen: #5, #6).
+/// First launch, or after the certificate was deleted: the backend address and the `.p12` (#5, #6). The summary opens
+/// by itself once both are set (`RootView` watches `SetupModel.revision`).
 struct SetupView: View {
-    @State private var certificate: CertificateInfo?
+    let model: SetupModel
 
     var body: some View {
-        VStack(spacing: 24) {
-            CerneMark()
-                .frame(width: 168, height: 168)
-            Text("Wealth Manager SH")
-                .font(Theme.title())
-                .foregroundStyle(Theme.text)
-            Text(certificateLine)
-                .font(.callout)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
+        ScrollView {
+            VStack(spacing: 20) {
+                CerneMark()
+                    .frame(width: 120, height: 120)
+                    .accessibilityHidden(true)
+                Text("Wealth Manager SH")
+                    .font(Theme.title())
+                    .foregroundStyle(Theme.text)
+                Text("Enter your backend address and import the client certificate issued for this phone.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                SetupForm(model: model)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
-        .task { certificate = KeychainIdentityStore().load()?.info }
-    }
-
-    private var certificateLine: String {
-        guard let certificate else { return "No client certificate yet." }
-        let name = certificate.commonName ?? "client certificate"
-        return "\(name), valid until \(certificate.notAfter.formatted(date: .abbreviated, time: .omitted))."
     }
 }
 
-#Preview {
-    SetupView()
+/// The same form from the summary screen: change the address, replace or delete the certificate.
+struct SettingsView: View {
+    let model: SetupModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                SetupForm(model: model)
+                    .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.background)
+            // The picked file bytes do not outlive the sheet.
+            .onDisappear { model.clearSelection() }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
 }
