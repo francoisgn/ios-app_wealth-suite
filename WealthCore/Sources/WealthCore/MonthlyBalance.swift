@@ -132,7 +132,7 @@ public enum MonthlyBalance {
         var cursor: MonthKey? = from
         while let month = cursor, month <= last {
             let inMonth = byMonth[month] ?? []
-            let counted = inMonth.filter { !transfers.contains($0.id) }
+            let counted = inMonth.filter { !transfers.contains($0.id) && !$0.isCardSummary }
             let income = counted.filter { $0.value > 0 }.reduce(Decimal(0)) { $0 + $1.value }
             let spending = counted.filter { $0.value < 0 }.reduce(Decimal(0)) { $0 + $1.value }
             let status: MonthBalance.Status
@@ -179,6 +179,11 @@ public enum MonthlyBalance {
         let account: Int
         let day: LocalDay
         let value: Decimal
+        /// The monthly debit of a deferred card (Powens `summary_card`): its purchases are already counted one by
+        /// one on the card account (`deferred_card`), so it stays out of income and spending (#62,
+        /// docs/DECISIONS.md › balance.deferred-card). It pairs only with another `summary_card` (a bank that credits
+        /// the card account with it), and still counts as activity.
+        let isCardSummary: Bool
 
         var month: MonthKey { MonthKey(day) }
 
@@ -190,6 +195,7 @@ public enum MonthlyBalance {
             self.account = account
             self.day = day
             self.value = value
+            isCardSummary = transaction.type == "summary_card"
         }
     }
 
@@ -209,7 +215,9 @@ public enum MonthlyBalance {
         for debit in debits {
             for offset in -transferWindowDays...transferWindowDays {
                 let key = AmountDay(amount: -debit.value, day: debit.day.adding(days: offset))
-                for credit in creditsByKey[key] ?? [] where credit.account != debit.account {
+                // a deferred-card monthly debit pairs only with its mirror credit on the card account
+                for credit in creditsByKey[key] ?? []
+                where credit.account != debit.account && credit.isCardSummary == debit.isCardSummary {
                     candidates.append((abs(offset), debit, credit))
                 }
             }

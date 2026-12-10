@@ -48,24 +48,31 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
     public let date: String?
     public let value: Decimal?
     public let wording: String?
-    /// The Powens transaction type as received (`deposit`, `transfer`, `market_order`…; Powens may add values). Comes
-    /// with backend #18: nil from an older backend, and read leniently (an unexpected type gives nil, not a failure).
+    /// The Powens transaction type as received (`deposit`, `transfer`, `market_order`, `deferred_card`, `summary_card`…;
+    /// Powens may add values). Comes with backend #18: nil from an older backend, and read leniently (an unexpected
+    /// type gives nil, not a failure).
     public let type: String?
+    /// Not yet posted to the account (Powens `coming`); nil when the backend does not send it.
+    public let coming: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
         case idAccount = "id_account"
-        case date, value, wording, type
+        case date, value, wording, type, coming
     }
 
     /// Memberwise, for rows built in code (`SyntheticBackend`).
-    init(id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, type: String? = nil) {
+    public init(
+        id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, type: String? = nil,
+        coming: Bool? = nil
+    ) {
         self.id = id
         self.idAccount = idAccount
         self.date = date
         self.value = value
         self.wording = wording
         self.type = type
+        self.coming = coming
     }
 
     public init(from decoder: any Decoder) throws {
@@ -76,6 +83,7 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
         value = try c.decodeIfPresent(Decimal.self, forKey: .value)
         wording = try c.decodeIfPresent(String.self, forKey: .wording)
         type = try? c.decodeIfPresent(String.self, forKey: .type)
+        coming = (try? c.decodeIfPresent(Bool.self, forKey: .coming)) ?? nil
     }
 }
 
