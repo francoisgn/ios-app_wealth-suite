@@ -33,8 +33,8 @@ public enum AccountKind: Equatable, Sendable {
     /// classify: Powens' own "Unknown account type." and the deprecated "Joint account.", which says who holds the
     /// account and not what it is (issue #25 puts both under "To classify"); and the card ("Card."), which the
     /// operator's decision leaves out of the liquid accounts and issue #25 puts in the "Current" envelope: its
-    /// balance counts with its sign, so spending not yet debited (a balance below zero) lowers the assets. Whether
-    /// a card should rather be a liability is not decided (issue #33).
+    /// balance counts with its sign, so spending not yet debited (a balance below zero) lowers the assets
+    /// (docs/DECISIONS.md › networth.card).
     static let investedTypes: Set<String> = [
         "market", "pea", "lifeinsurance", "capitalisation", "per", "perp", "perco", "pee", "rsp", "madelin",
         "article83", "real_estate", "crowdlending", "joint", "unknown", "card",

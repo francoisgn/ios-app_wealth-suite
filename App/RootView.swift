@@ -29,7 +29,8 @@ struct RootView: View {
         let cache = FileSummaryCache(directory: URL.applicationSupportDirectory)
         let store = KeychainIdentityStore()
         // Bank data goes with the certificate: no certificate, no cached summary left on the phone. Only when the
-        // Keychain says there is none: while it gives no answer (phone locked, error) the cache stays.
+        // Keychain says there is none: while it gives no answer (phone locked, error), or holds a certificate the app
+        // cannot read, the cache stays (the certificate still exists) and the setup screen shows.
         if store.presence() == .absent { cache.clear() }
         guard store.load() != nil else { return nil }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),

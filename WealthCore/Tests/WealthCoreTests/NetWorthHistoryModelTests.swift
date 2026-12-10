@@ -185,7 +185,7 @@ struct NetWorthHistoryModelTests {
         #expect(m.history?.currency == "USD" && m.history?.latest?.netWorth == 40)
     }
 
-    @Test("a chosen currency that is no longer in the history falls back to the first one")
+    @Test("a chosen currency that is no longer in the history falls back to the one left")
     func currencyGone() async {
         let restored = observation(1, at: "2026-12-08T08:00:00+00:00", 5)
         let transport = HistoryTransport([
