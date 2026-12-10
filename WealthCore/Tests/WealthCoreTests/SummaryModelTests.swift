@@ -1,0 +1,157 @@
+import Foundation
+import Testing
+
+@testable import WealthCore
+
+/// Answers each call with the next scripted reply.
+private final class ScriptedTransport: Transport, @unchecked Sendable {
+    var replies: [Result<HTTPReply, APIError>]
+    var paths: [String] = []
+    init(_ replies: [Result<HTTPReply, APIError>]) { self.replies = replies }
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        paths.append(request.url.path)
+        return try replies.removeFirst().get()
+    }
+}
+
+private let summaryJSON = Data(
+    #"{"net_worth": {"EUR": 100}, "accounts": 1, "last_webhook_at": "2026-12-07T15:15:16+00:00", "connections": []}"#
+        .utf8)
+private let now = Date(timeIntervalSince1970: 1_796_660_116)  // one hour after the webhook
+
+@MainActor
+private func model(_ t: ScriptedTransport) throws -> SummaryModel {
+    SummaryModel(
+        client: APIClient(baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
+        locale: Locale(identifier: "en_US"), now: { now })
+}
+
+@Suite("Summary model")
+@MainActor
+struct SummaryModelTests {
+    @Test("a refresh loads the presentation and its age")
+    func loads() async throws {
+        let m = try model(ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON))]))
+        #expect(m.presentation == nil && !m.isLoading)
+        await m.refresh()
+        #expect(m.presentation?.totals.first?.text == "€100.00")
+        #expect(m.dataAge == .hours(1))
+        #expect(m.error == nil && !m.isLoading)
+    }
+
+    @Test("a failed refresh keeps the last values and reports the error")
+    func keepsLastValues() async throws {
+        let m = try model(
+            ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON)), .failure(.unreachable)]))
+        await m.refresh()
+        await m.refresh()
+        #expect(m.presentation?.totals.first?.text == "€100.00")
+        #expect(m.error == .unreachable)
+    }
+
+    @Test("a successful refresh clears the previous error")
+    func clearsError() async throws {
+        let m = try model(
+            ScriptedTransport([.failure(.timedOut), .success(HTTPReply(status: 200, body: summaryJSON))]))
+        await m.refresh()
+        #expect(m.error == .timedOut && m.presentation == nil)
+        await m.refresh()
+        #expect(m.error == nil && m.presentation != nil)
+    }
+
+    @Test("a cancelled refresh changes nothing")
+    func cancelled() async throws {
+        let m = try model(
+            ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON)), .failure(.cancelled)]))
+        await m.refresh()
+        await m.refresh()
+        #expect(m.error == nil && m.presentation != nil && !m.isLoading)
+    }
+
+    @Test("refresh banks: says the data comes by webhook, no lasting spinner")
+    func refreshBanks() async throws {
+        let t = ScriptedTransport([
+            .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7, 8]}"#.utf8))),
+            .success(HTTPReply(status: 202, body: Data(#"{"syncing": []}"#.utf8))),
+            .failure(.unreachable),
+        ])
+        let m = try model(t)
+        await m.refreshBanks()
+        #expect(m.syncMessage == "Refresh started for 2 connections. New data arrives in a few minutes.")
+        #expect(!m.isSyncing)
+        await m.refreshBanks()
+        #expect(m.syncMessage == "No bank connection to refresh.")
+        await m.refreshBanks()
+        #expect(m.syncMessage == nil && m.error == .unreachable && !m.isSyncing)
+        #expect(t.paths == ["/api/sync", "/api/sync", "/api/sync"])
+    }
+}
+
+@Suite("Summary model: banners and sync")
+@MainActor
+struct SummaryModelBannerTests {
+    @Test("the banner promises the last values only when there are some")
+    func banner() async throws {
+        let cold = try model(ScriptedTransport([.failure(.unreachable)]))
+        await cold.refresh()
+        #expect(cold.banner == "Backend unreachable.")
+        let warm = try model(
+            ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON)), .failure(.unreachable)]))
+        await warm.refresh()
+        #expect(warm.banner == nil)
+        await warm.refresh()
+        #expect(warm.banner == "Backend unreachable. Showing the last values.")
+    }
+
+    @Test("a cancelled sync changes nothing")
+    func syncCancelled() async throws {
+        let m = try model(
+            ScriptedTransport([
+                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))), .failure(.cancelled),
+            ]))
+        await m.refreshBanks()
+        await m.refreshBanks()
+        #expect(m.syncMessage != nil && m.error == nil)
+    }
+
+    @Test("a successful sync clears the previous error; a refresh or a dismiss clears the sync message")
+    func clears() async throws {
+        let m = try model(
+            ScriptedTransport([
+                .failure(.unreachable), .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+                .success(HTTPReply(status: 200, body: summaryJSON)),
+                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+            ]))
+        await m.refresh()
+        await m.refreshBanks()
+        #expect(m.error == nil && m.syncMessage != nil)
+        await m.refresh()
+        #expect(m.syncMessage == nil)
+        await m.refreshBanks()
+        m.dismissSyncMessage()
+        #expect(m.syncMessage == nil)
+    }
+
+    @Test("data age at a given time, for a clock-driven view")
+    func ageAt() async throws {
+        let m = try model(ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON))]))
+        #expect(m.dataAge(at: now) == nil)
+        await m.refresh()
+        #expect(m.dataAge(at: now.addingTimeInterval(86_400)) == .days(1))
+    }
+}
+
+@Suite("Error messages")
+struct ErrorMessageTests {
+    @Test("every error has a message that says what to do, and none mentions a body or a host")
+    func messages() {
+        let all: [APIError] = [
+            .certificateRequired, .certificateRefused, .unreachable, .timedOut, .serverCertificateInvalid,
+            .secureConnectionFailed, .cancelled, .protocolFailure, .server(route: "/api/summary", status: 502),
+            .badResponse(route: "/api/summary"), .invalidBaseURL,
+        ]
+        for e in all { #expect(!e.userMessage.isEmpty) }
+        #expect(Set(all.map(\.userMessage)).count >= 8)
+        #expect(APIError.server(route: "/api/summary", status: 502).userMessage.contains("502"))
+    }
+}

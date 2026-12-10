@@ -362,7 +362,7 @@ private struct PositionsList: View {
 }
 
 private struct AccountBlock: View {
-    let account: PortfolioAccount
+    let account: AccountHoldings
     let model: InvestmentsModel
     let format: PortfolioFormat
 

@@ -9,7 +9,7 @@ working detail behind them. Source of truth for values: `App/Assets.xcassets` an
 | Where | Text | Set in |
 |---|---|---|
 | Home screen, under the icon | **Wealth SH** | `INFOPLIST_KEY_CFBundleDisplayName` (Debug and Release) in `WealthManager.xcodeproj` |
-| In-app title | **Wealth Manager SH** | `App/RootView.swift` |
+| In-app title | **Wealth Manager SH** | `App/SummaryView.swift` (navigation title), `App/SetupView.swift` |
 | Xcode target, scheme, product | `WealthManager` | project |
 | Bundle id | `com.francoisgn.wealthmanager` | project |
 
@@ -64,8 +64,8 @@ Rules (operator, 2026-12-07):
 
 ### Shared pebble shading
 
-One definition: `Shading` in `docs/design/render-cerne.swift`, read by `drawMark`, which draws every PNG. `Rings` in
-`App/RootView.swift` holds a private mirror of that enum, with the same names and values: change both together.
+One definition: `Shading` in `docs/design/render-cerne.swift`, read by `drawMark`, which draws every PNG. `CerneMark` in
+`App/CerneMark.swift` holds a private mirror of that enum, with the same names and values: change both together.
 Lengths are in ring widths or design points, never in pixels, so the relief is the same at every size. The
 definition carries two sets of reflection strengths, standard and dark; `Palette.dark` picks one in the script, the
 colour scheme does in SwiftUI.
@@ -89,16 +89,16 @@ Which set each output takes:
 
 | Output | Reflection | Why |
 |---|---|---|
-| Icon dark, header dark, in-app dark | dark | mint rings on near-black |
+| Icon dark, header dark, backend header dark, in-app dark | dark | mint rings on near-black |
 | Icon light, app social preview | standard | forest green background, white rings: not the dark appearance |
-| Header light, backend social preview, in-app light | standard | paper |
+| Header light, backend header light, backend social preview, in-app light | standard | paper |
 | Icon tinted | standard | grey levels for the system tint, validated on a device as it is; its heart was already darkened so that the reflection shows |
 
 | Background | Shadow |
 |---|---|
 | Forest green (icon light, app social preview) | `#06140D` at 80 % |
-| Dark (icon dark and tinted, header dark, in-app dark) | black at 80 to 85 % |
-| Paper (header light, backend social preview, in-app light) | ink `#17231B` at 35 % |
+| Dark (icon dark and tinted, header dark, backend header dark, in-app dark) | black at 80 to 85 % |
+| Paper (header light, backend header light, backend social preview, in-app light) | ink `#17231B` at 35 % |
 
 Known, accepted differences between outputs:
 
@@ -107,10 +107,15 @@ Known, accepted differences between outputs:
   reads on the brass heart. On coloured rings (dark icon, headers, in-app) it reads on every ring.
 - **Tinted icon**: grey levels only. The heart is `#D2D2D2` (the luminance of the light icon's brass), not white, so
   that the reflection is the brightest thing on the icon and survives the system tint.
-- **SwiftUI vs CoreGraphics** (`Rings` vs the script): the light is an overlay gradient of white and black on the
+- **SwiftUI vs CoreGraphics** (`CerneMark` vs the script): the light is an overlay gradient of white and black on the
   theme colour (the same pixels as mixing the colours, and it follows the asset catalog in light and dark); the
   shadow is SwiftUI's `.shadow` filter with a radius of half the CoreGraphics blur, a close match but not the same
   kernel. Geometry, gradient stops, reflection and opacities are the same numbers.
+- **Backend header, light**: its gradients (paper background, light of each ring) are drawn without CoreGraphics'
+  dithering (`bandedGradient` in the script: flat stripes of the interpolated colour). Dithered, the paper gradient
+  under a 2560 × 960 canvas makes an 869 kB PNG, over the 500 kB the backend's pre-commit accepts; banded, 458 kB.
+  Same `Shading` numbers; measured on the app's light header drawn both ways, no pixel of the mark differs by more
+  than one 8-bit level per channel. The other outputs keep the dithered gradient, byte for byte.
 - **Size**: nothing is scaled per output, so on a small rendering the reflection is thin: about 2 px on the 60 pt
   home-screen icon at @3x, under 1 px on the 29 pt Settings icon, where it blends into the lit corner (no noise).
 
@@ -120,11 +125,12 @@ Where it lives:
 |---|---|
 | App icon, light / dark / tinted (1024 px, no alpha) | `App/Assets.xcassets/AppIcon.appiconset`, rendered |
 | README header, light / dark (2560 × 960) | `docs/design/header-light.png`, `header-dark.png`, rendered |
+| Backend README header, light / dark (2560 × 960): the app header's layout and mark, eyebrow "PERSONAL WEALTH SUITE · BACKEND", title "Wealth SH : Backend" (`app.backend-header-title`); light on the sage paper gradient of the backend social preview, dark on the app header's dark | `docs/design/header-backend-light.png`, `header-backend-dark.png`, rendered; copied by hand to the backend repository as `docs/design/header-light.png`, `header-dark.png` (its PR quotes the commit of this repository that rendered them) |
 | GitHub social previews (1280 × 640): app on forest green, backend inverted on sage paper | `docs/design/social-preview-app.png`, `social-preview-backend.png`, rendered; uploaded by hand in each repo's Settings › Social preview (no API) |
-| In-app mark | `Rings` in `App/RootView.swift` (accent rings, `CerneMarkBrass` heart, the shared pebble shading in SwiftUI) |
+| In-app mark | `CerneMark` in `App/CerneMark.swift` (accent rings, `CerneMarkBrass` heart, the shared pebble shading in SwiftUI) |
 
 Rendered by `swift docs/design/render-cerne.swift` from the repository root (macOS, no dependency): change the
-geometry, shading or colours there, rerun, commit the PNGs with it, keep `Rings` in step and retake the screenshots
+geometry, shading or colours there, rerun, commit the PNGs with it, keep `CerneMark` in step and retake the screenshots
 below. Icon colours: light = white rings and brass `#EBD38C` on forest green `#2F7A55` → `#123524`; dark = `#8FD3A8`
 rings and brass `#E3BC5A` on `#1A2B20` → `#070C09`; tinted = grey levels on near-black, rings `#D9D9D9`, heart
 `#D2D2D2` (the system tints by luminance). Header: paper background, accent rings, brass `#C9A13F` (light) or
@@ -142,3 +148,5 @@ title "Wealth Manager SH", "No client certificate yet."; home screen shows the i
 | Light | Dark |
 |---|---|
 | ![Root screen, light](root-light.png) | ![Root screen, dark](root-dark.png) |
+
+These show the setup screen (`SetupView`), the first screen until a backend address and a certificate are set.

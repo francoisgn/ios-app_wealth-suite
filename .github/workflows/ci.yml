@@ -11,9 +11,10 @@ on:
 
 permissions: {}
 
-# A new push to a PR cancels its previous run; runs on main are never cancelled.
+# A new push to a PR cancels its previous run; runs on main are never cancelled. The draft state is in the key: a
+# last push then "Ready" start two runs, and the draft one must not cancel the ready one (belayline #231).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.draft || false }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -18,8 +18,8 @@
 **TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
 authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: early;
-the `WealthCore` package (backend contract, client certificate, API client) and the app target are in place, the
-screens come next.
+the `WealthCore` package (backend contract, client certificate, API client, time-weighted return engine) and the app target are in place,
+the screens come next.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.
@@ -37,7 +37,7 @@ screens come next.
 
 | Path | Role |
 |---|---|
-| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS) |
+| `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers left out), synthetic household for screens and tests (`SyntheticBackend`) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
@@ -46,14 +46,16 @@ screens come next.
 
 | Feature | Backend route | State |
 |---|---|---|
-| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 model decoded and tested |
+| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Investments: positions per tax envelope, allocation by asset class and by envelope, defaults from the bank data that you can correct | `GET /api/accounts`, `GET /api/investments` | 🔵 screen written and built on the Mac (synthetic data); reachable from the app once the summary screen (#7) gives it a backend |
 | Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
-| Refresh now | `POST /api/sync` | ⚪ to do |
+| Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen |
 | Client certificate import (`.p12` → Keychain) | — | 🔵 core and Keychain store written and built on the Mac, screen with the app target |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
+| Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
+| Monthly balance: income, spending, savings capacity per month, internal transfers left out | — (computed on the phone, from `GET /api/transactions`) | 🔵 engine written and tested on synthetic data (`MonthlyBalance`), screen to do (#39) |
 
 ## Quick start
 
@@ -77,7 +79,14 @@ Running it on your phone:
 2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
    file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
 3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
-4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6).
+4. Enter your backend URL and import the `.p12` at first launch (screens to come, #5 and #6). Until then, pass the
+   address as a launch argument (`-backendURL https://your-host`) with a certificate already in the Keychain.
+
+Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
+`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.
+`attention` and `allGood` serve a synthetic household on every route: 24 months of accounts, transactions, balance
+history and positions (`SyntheticBackend`, deterministic), e.g.
+`xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.
 
 ## Contributing
 

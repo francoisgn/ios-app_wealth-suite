@@ -33,7 +33,7 @@ struct AssetClassMenu: View {
 /// Menu that sets the envelope of an account: "Automatic" (from the Powens account type) or one of the envelopes.
 struct EnvelopeMenu: View {
     let model: InvestmentsModel
-    let account: PortfolioAccount
+    let account: AccountHoldings
 
     var body: some View {
         Menu {

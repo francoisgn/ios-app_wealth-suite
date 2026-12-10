@@ -58,6 +58,16 @@ public struct BankTransaction: Decodable, Equatable, Sendable, Identifiable {
         case date, value, wording, type
     }
 
+    /// Memberwise, for rows built in code (`SyntheticBackend`).
+    init(id: Int, idAccount: Int?, date: String?, value: Decimal?, wording: String?, type: String? = nil) {
+        self.id = id
+        self.idAccount = idAccount
+        self.date = date
+        self.value = value
+        self.wording = wording
+        self.type = type
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)

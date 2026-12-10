@@ -2,7 +2,7 @@ import Foundation
 
 /// `GET /api/summary` of the backend (ios-app_wealth-suite_backend, `server.py` › `api_summary`).
 /// Decoding is tolerant: unknown fields are ignored, so the backend can add fields without breaking the app.
-public struct Summary: Decodable, Equatable, Sendable {
+public struct Summary: Codable, Equatable, Sendable {
     /// Sum of the balances of the enabled accounts, per ISO currency code ("?" when Powens gave none).
     public let netWorth: [String: Decimal]
     public let accounts: Int
@@ -23,7 +23,7 @@ public struct Summary: Decodable, Equatable, Sendable {
 }
 
 /// One bank connection as the backend stores it from Powens (`connections` table).
-public struct Connection: Decodable, Equatable, Sendable, Identifiable {
+public struct Connection: Codable, Equatable, Sendable, Identifiable {
     public let id: Int
     public let connector: String?
     /// Powens connection `state` and `error`, passed through by the backend. Both are null for a connection that

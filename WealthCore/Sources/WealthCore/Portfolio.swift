@@ -53,7 +53,7 @@ public struct PortfolioLine: Equatable, Sendable, Identifiable {
 
 /// An account with its lines. The positions of an account the backend does not list are gathered under one
 /// "unknown account" (`accountID` nil), so that no position disappears from the screen.
-public struct PortfolioAccount: Equatable, Sendable, Identifiable {
+public struct AccountHoldings: Equatable, Sendable, Identifiable {
     /// `Account.id`; nil for the unknown account.
     public let accountID: Int?
     public let name: String
@@ -78,7 +78,7 @@ public struct PortfolioAccount: Equatable, Sendable, Identifiable {
 public struct EnvelopeGroup: Equatable, Sendable, Identifiable {
     public let envelope: Envelope
     /// By name, then id.
-    public let accounts: [PortfolioAccount]
+    public let accounts: [AccountHoldings]
     /// One total per currency, by currency code, amounts without a currency last.
     public let totals: [CurrencyAmount]
     public var id: Envelope { envelope }
@@ -120,14 +120,14 @@ public struct Allocation: Equatable, Sendable, Identifiable {
 /// one total and one allocation per currency.
 public struct Portfolio: Equatable, Sendable {
     /// Every enabled account, by id, then the unknown account if any.
-    public let accounts: [PortfolioAccount]
+    public let accounts: [AccountHoldings]
     /// Savings and investments, in the order of `Envelope.allCases`, empty envelopes left out.
     public let envelopes: [EnvelopeGroup]
     /// One per currency, by currency code, amounts without a currency last. Only lines worth more than zero are
     /// shared out: a negative or empty line has no part of a whole.
     public let allocations: [Allocation]
     /// Accounts whose envelope is to classify (the unknown account is not one: it has no envelope to set).
-    public let accountsToClassify: [PortfolioAccount]
+    public let accountsToClassify: [AccountHoldings]
     /// Lines of `envelopes` whose asset class is to classify, in screen order. The single line of an account whose
     /// envelope is itself to classify is not listed: choosing the envelope comes first and may settle the class.
     public let linesToClassify: [PortfolioLine]
@@ -151,7 +151,7 @@ public struct Portfolio: Equatable, Sendable {
                 own.isEmpty
                 ? [Self.line(of: account, envelope: envelope, classifier: classifier)]
                 : own.map { Self.line(of: $0, envelope: envelope, currency: account.currency, classifier: classifier) }
-            return PortfolioAccount(
+            return AccountHoldings(
                 accountID: account.id, name: Self.text(account.name) ?? "Account #\(account.id)",
                 connector: Self.text(account.connector), currency: Self.text(account.currency), envelope: envelope,
                 defaultEnvelope: classifier.defaultEnvelope(of: account),
@@ -163,7 +163,7 @@ public struct Portfolio: Equatable, Sendable {
                 Self.line(of: $0, envelope: .toClassify, currency: nil, classifier: classifier)
             }
             all.append(
-                PortfolioAccount(
+                AccountHoldings(
                     accountID: nil, name: "Unknown account", connector: nil, currency: nil, envelope: .toClassify,
                     defaultEnvelope: .toClassify, isEnvelopeOverridden: false, hasPositions: true,
                     lines: Self.sorted(lines)))

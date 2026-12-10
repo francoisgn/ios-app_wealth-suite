@@ -67,7 +67,7 @@ public final class InvestmentsModel {
     }
 
     /// Sets the envelope of an account; nil goes back to the default. The unknown account has none to set.
-    public func setEnvelope(_ envelope: Envelope?, for account: PortfolioAccount) {
+    public func setEnvelope(_ envelope: Envelope?, for account: AccountHoldings) {
         guard let id = account.accountID else { return }
         commit { $0.setEnvelope(envelope, forAccount: id) }
     }
