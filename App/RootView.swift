@@ -8,16 +8,36 @@ import WealthCore
 struct RootView: View {
     @State private var setup = RootView.makeSetup()
     @State private var model: SummaryModel? = RootView.makeModel()
+    #if DEBUG
+        @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
+    #endif
 
     var body: some View {
         Group {
-            if let model {
-                SummaryView(model: model, setup: setup)
-            } else {
-                SetupView(model: setup)
-            }
+            #if DEBUG
+                // `-accounts` launch argument (with `-fixtures`): the accounts screen of #36, until the navigation of #35
+                // gives it a place. `-accountsTab current|savings|investments|credit|toClassify` and `-accountsReorder`
+                // open it on a tab or on the reorder sheet, for screenshots.
+                if let accountsModel {
+                    AccountsView(
+                        model: accountsModel, tab: Self.fixtureAccountsTab,
+                        isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder"))
+                } else {
+                    summary
+                }
+            #else
+                summary
+            #endif
         }
         .onChange(of: setup.revision) { model = Self.makeModel() }
+    }
+
+    @ViewBuilder private var summary: some View {
+        if let model {
+            SummaryView(model: model, setup: setup)
+        } else {
+            SetupView(model: setup)
+        }
     }
 
     /// UserDefaults key of the backend address; set by the settings screen (#6). Not a secret: the hostname stays on the
@@ -31,6 +51,22 @@ struct RootView: View {
             // Bank data goes with the certificate (CLAUDE.md › On-device data).
             wipeBankData: { FileSummaryCache(directory: URL.applicationSupportDirectory).clear() })
     }
+
+    #if DEBUG
+        /// The order of the fixtures lives in its own folder, so a screenshot run never touches a real saved order.
+        private static func fixtureAccountsModel() -> AccountsModel? {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard arguments.contains("-fixtures"), arguments.contains("-accounts") else { return nil }
+            let directory = URL.applicationSupportDirectory.appending(path: "fixtures")
+            return AccountsModel(
+                client: FixtureTransport.client(), store: FileAccountOrderStore(directory: directory))
+        }
+
+        private static var fixtureAccountsTab: AccountsPresentation.Tab {
+            UserDefaults.standard.string(forKey: "accountsTab").flatMap(AccountGroup.init(rawValue:)).map { .group($0) }
+                ?? .all
+        }
+    #endif
 
     private static func makeModel() -> SummaryModel? {
         #if DEBUG
