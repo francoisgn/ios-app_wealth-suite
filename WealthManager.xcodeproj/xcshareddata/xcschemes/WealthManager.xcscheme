@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "1600"
-   version = "1.7">
+   LastUpgradeVersion = "2720"
+   version = "1.8">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES">
@@ -27,6 +27,8 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
+      <Testables>
+      </Testables>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -42,10 +44,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E333A851E78FAC6845969044"
-               BuildableName = "WealthManager.app"
-               BlueprintName = "WealthManager"
-               ReferencedContainer = "container:WealthManager.xcodeproj">
+            BlueprintIdentifier = "E333A851E78FAC6845969044"
+            BuildableName = "WealthManager.app"
+            BlueprintName = "WealthManager"
+            ReferencedContainer = "container:WealthManager.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -53,16 +55,17 @@
       buildConfiguration = "Release"
       shouldUseLaunchSchemeArgsEnv = "YES"
       savedToolVersion = ""
+      savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
       <BuildableProductRunnable
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E333A851E78FAC6845969044"
-               BuildableName = "WealthManager.app"
-               BlueprintName = "WealthManager"
-               ReferencedContainer = "container:WealthManager.xcodeproj">
+            BlueprintIdentifier = "E333A851E78FAC6845969044"
+            BuildableName = "WealthManager.app"
+            BlueprintName = "WealthManager"
+            ReferencedContainer = "container:WealthManager.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

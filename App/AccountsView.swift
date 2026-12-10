@@ -1,0 +1,281 @@
+import SwiftUI
+import WealthCore
+
+/// Accounts by group (#36): tabs "All" and one per non-empty group, totals per currency, a row per account, the
+/// connections in error on top, and a sheet to reorder groups and accounts. The list-and-detail navigation is #35: this
+/// screen is reached by the DEBUG launch argument `-accounts` for now (see `RootView`).
+struct AccountsView: View {
+    let model: AccountsModel
+    @State private var tab: AccountsPresentation.Tab
+    @State private var isReordering: Bool
+
+    init(model: AccountsModel, tab: AccountsPresentation.Tab = .all, isReordering: Bool = false) {
+        self.model = model
+        _tab = State(initialValue: tab)
+        _isReordering = State(initialValue: isReordering)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    banners
+                    if let presentation = model.presentation {
+                        if presentation.groups.isEmpty {
+                            Text("No account yet.")
+                                .font(.callout)
+                                .foregroundStyle(Theme.textSecondary)
+                        } else {
+                            TabBar(tabs: presentation.tabs, selection: $tab)
+                            content(presentation)
+                        }
+                    } else if model.isLoading {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                    } else if model.error == nil {
+                        Text("Pull down to load your accounts.")
+                            .font(.callout)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Theme.background)
+            .navigationTitle("Accounts")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Reorder", systemImage: "arrow.up.arrow.down") { isReordering = true }
+                        .disabled(model.presentation?.groups.isEmpty ?? true)
+                }
+            }
+            .refreshable { await model.refresh() }
+            .task { if model.presentation == nil { await model.refresh() } }
+            .sheet(isPresented: $isReordering) { ReorderSheet(model: model) }
+            .onChange(of: model.presentation?.tabs) { _, tabs in
+                // A group that emptied or an account that left: never stay on a tab that no longer exists.
+                if let tabs, !tabs.contains(tab) { tab = .all }
+            }
+        }
+    }
+
+    @ViewBuilder private var banners: some View {
+        ForEach(model.connectionsNeedingAttention) { connection in
+            Banner(
+                text: "\(connection.connector ?? "Bank #\(connection.id)") needs your action to sync again.",
+                systemImage: "exclamationmark.triangle")
+        }
+        if let error = model.error {
+            Banner(
+                text: model.presentation == nil ? error.userMessage : error.userMessage + " Showing the last values.",
+                systemImage: "wifi.exclamationmark")
+        }
+        if !model.orderIsSaved {
+            Banner(
+                text: "The new order could not be saved on this iPhone and will be lost when the app closes.",
+                systemImage: "externaldrive.badge.exclamationmark")
+        }
+    }
+
+    @ViewBuilder private func content(_ presentation: AccountsPresentation) -> some View {
+        switch tab {
+        case .all:
+            Card {
+                Text("Total").font(.headline).foregroundStyle(Theme.textSecondary)
+                TotalLines(totals: presentation.totals)
+            }
+            ForEach(presentation.groups) { group in
+                GroupSection(group: group)
+            }
+        case .group(let selected):
+            if let group = presentation.groups.first(where: { $0.group == selected }) {
+                GroupSection(group: group)
+            }
+        }
+    }
+}
+
+private struct TabBar: View {
+    let tabs: [AccountsPresentation.Tab]
+    @Binding var selection: AccountsPresentation.Tab
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(tabs, id: \.self) { tab in
+                        Button(title(tab)) { selection = tab }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(selection == tab ? Theme.background : Theme.text)
+                            .background(selection == tab ? Color.accentColor : Theme.surface, in: .capsule)
+                            .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                            .id(tab)
+                    }
+                }
+            }
+            // The chosen tab is always in view, also when the screen opens on a tab far to the right.
+            .onChange(of: selection, initial: true) { _, tab in withAnimation { proxy.scrollTo(tab) } }
+        }
+    }
+
+    private func title(_ tab: AccountsPresentation.Tab) -> String {
+        switch tab {
+        case .all: "All"
+        case .group(let group): group.title
+        }
+    }
+}
+
+private struct GroupSection: View {
+    let group: AccountsPresentation.Group
+
+    var body: some View {
+        Card {
+            Text(group.group.title).font(.headline).foregroundStyle(Theme.textSecondary)
+            TotalLines(totals: group.totals)
+            ForEach(group.rows) { row in
+                Divider()
+                AccountRow(row: row)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The totals of a group: one amount per currency, on one line (smaller styles first, then scaled, like the summary).
+private struct TotalLines: View {
+    let totals: [SummaryPresentation.Total]
+
+    var body: some View {
+        ForEach(totals) { total in
+            VStack(alignment: .leading, spacing: 2) {
+                ViewThatFits(in: .horizontal) {
+                    amount(total, .title2)
+                    amount(total, .title3)
+                    amount(total, .headline, fitsWidth: false).minimumScaleFactor(0.5)
+                }
+                if let qualifier = total.qualifier {
+                    Text(qualifier).font(.footnote).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func amount(_ total: SummaryPresentation.Total, _ style: Font.TextStyle, fitsWidth: Bool = true)
+        -> some View
+    {
+        Text(total.amountText)
+            .font(Theme.title(style))
+            .monospacedDigit()
+            .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
+            .lineLimit(1)
+            .fixedSize(horizontal: fitsWidth, vertical: false)
+    }
+}
+
+/// Name and bank on the left, balance on the right; at large text sizes the balance drops under the name, so
+/// neither is ever cut.
+private struct AccountRow: View {
+    let row: AccountsPresentation.Row
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                label
+                Spacer(minLength: 8)
+                balance
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                label
+                balance
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+            if let bank = row.bank {
+                Text(bank).font(.footnote).foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    private var balance: some View {
+        Text(row.amountText ?? "No balance")
+            .font(.body)
+            .monospacedDigit()
+            .foregroundStyle(
+                row.amountText == nil ? Theme.textSecondary : row.isNegative ? Theme.negative : Theme.text
+            )
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct ReorderSheet: View {
+    let model: AccountsModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let presentation = model.presentation {
+                    Section("Groups") {
+                        ForEach(presentation.groups) { group in
+                            Text(group.group.title)
+                        }
+                        .onMove { model.moveGroups(fromOffsets: $0, toOffset: $1) }
+                    }
+                    ForEach(presentation.groups) { group in
+                        Section(group.group.title) {
+                            ForEach(group.rows) { row in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.name)
+                                    if let bank = row.bank {
+                                        Text(bank).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .onMove { model.moveAccounts(in: group.group, fromOffsets: $0, toOffset: $1) }
+                        }
+                    }
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Reorder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
+private struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) { content }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: .rect(cornerRadius: 20))
+    }
+}
+
+private struct Banner: View {
+    let text: String
+    let systemImage: String
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .font(.callout)
+            .foregroundStyle(Theme.text)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.warning.opacity(0.14), in: .rect(cornerRadius: 14))
+            .accessibilityAddTraits(.isStaticText)
+    }
+}

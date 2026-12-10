@@ -60,6 +60,7 @@ public struct SyntheticBackend: Sendable {
         case "/api/investments": return Self.ok(["investments": investments])
         case "/api/transactions": return transactionsReply(query)
         case "/api/balances/history": return historyReply(query)
+        case "/api/transactions/feed": return feedReply(query)
         default: return Reply(status: 404, body: Data())
         }
     }
@@ -96,6 +97,23 @@ public struct SyntheticBackend: Sendable {
         let rows = Array(got.prefix(limit))
         return Self.ok(
             HistoryBody(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: history.count))
+    }
+
+    /// Every transaction once, oldest first (`seq` 1…n): a backend whose transactions never changed after insert.
+    private func feedReply(_ query: [String: String]) -> Reply {
+        let afterText = query["after"] ?? "0"
+        let limitText = query["limit"] ?? "1000"
+        guard Self.digits(afterText, 1...18), Self.digits(limitText, 1...4), let after = Int(afterText),
+            let limit = Int(limitText), (1...5000).contains(limit)
+        else { return Self.error("after must be 0 or more, limit 1 to 5000") }
+        let all = transactions.reversed().enumerated().map { index, t in
+            FeedRow(
+                seq: index + 1, id: t.id, idAccount: t.idAccount!, date: t.date!, value: t.value!, wording: t.wording!,
+                deleted: false)
+        }
+        let got = all.filter { $0.seq > after }.prefix(limit + 1)
+        let rows = Array(got.prefix(limit))
+        return Self.ok(FeedBody(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: all.count))
     }
 
     // MARK: - JSON
@@ -475,6 +493,28 @@ private struct HistoryRow: Encodable, Sendable {
         case idAccount = "id_account"
         case observedAt = "observed_at"
     }
+}
+
+private struct FeedRow: Encodable, Sendable {
+    let seq: Int
+    let id: Int
+    let idAccount: Int
+    let date: String
+    let value: Decimal
+    let wording: String
+    let deleted: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case seq, id, date, value, wording, deleted
+        case idAccount = "id_account"
+    }
+}
+
+private struct FeedBody: Encodable, Sendable {
+    let rows: [FeedRow]
+    let next: Int
+    let more: Bool
+    let latest: Int
 }
 
 private struct HistoryBody: Encodable, Sendable {
