@@ -46,8 +46,9 @@ public struct AccountAssignment: Equatable, Sendable {
     }
 }
 
-/// One row of `GET /api/user-data` (backend README): the current value of an edited field. Only what the household
-/// views read is kept; every field is optional and unknown ones are ignored.
+/// One row of `GET /api/user-data` (backend README): the current value of an edited field, or one row of
+/// `GET /api/user-data/history` (one change, with its `made_at`). Every field is optional and unknown ones are
+/// ignored.
 public struct UserDataRow: Decodable, Sendable {
     public let seq: Int?
     /// `account`, `manual`, `rule`, …
@@ -60,9 +61,17 @@ public struct UserDataRow: Decodable, Sendable {
     public let assignment: AccountAssignment?
     /// `iphone` (pinned by the user) or `rule` (given by a rule on the host).
     public let source: String?
+    /// The item as sent: an account or transaction id (number), or a client id (text).
+    public let item: EditJSONValue?
+    /// The value as sent, whatever its shape (`CategoryBook`, `BudgetPlan` read theirs from it); nil when cleared,
+    /// deleted or absent.
+    public let value: EditJSONValue?
+    /// When the user made the change (ISO 8601 with its offset): only on rows of `/api/user-data/history`.
+    public let madeAt: String?
 
     enum CodingKeys: String, CodingKey {
         case seq, kind, item, field, value, source
+        case madeAt = "made_at"
     }
 
     private struct Value: Decodable {
@@ -77,6 +86,10 @@ public struct UserDataRow: Decodable, Sendable {
         accountID = try? c.decodeIfPresent(Int.self, forKey: .item)
         field = try? c.decodeIfPresent(String.self, forKey: .field)
         source = try? c.decodeIfPresent(String.self, forKey: .source)
+        item = try? c.decodeIfPresent(EditJSONValue.self, forKey: .item)
+        let raw = try? c.decodeIfPresent(EditJSONValue.self, forKey: .value)
+        self.value = raw == .null ? nil : raw
+        madeAt = try? c.decodeIfPresent(String.self, forKey: .madeAt)
         if let value = try? c.decodeIfPresent(Value.self, forKey: .value), let owner = Owner(rawValue: value.owner) {
             assignment = AccountAssignment(owner: owner, share: value.share)
         } else {
