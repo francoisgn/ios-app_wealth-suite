@@ -17,7 +17,8 @@ public final class InvestmentsModel {
     private let store: any ClassificationStore
     private var overrides: ClassificationOverrides
     /// False while the stored overrides exist and could not be read: nothing is saved over them. The changes made
-    /// meanwhile are kept in `unsaved` and merged into the stored overrides once they can be read.
+    /// meanwhile are kept in `unsaved` and merged into the stored overrides once they can be read, which is tried
+    /// again at every refresh and every change.
     private var storeWasRead: Bool
     private var unsaved: [@MainActor (inout ClassificationOverrides) -> Void] = []
     /// Number of the refresh started last: an older one that answers late changes nothing.
@@ -33,9 +34,18 @@ public final class InvestmentsModel {
         storeWasRead = stored != nil
     }
 
-    /// Banner text: the classification change that was not saved, else the last refresh error. It promises the last
-    /// values only when some are on screen. Never a body, a token or a host.
+    /// True while the classification stored on the phone cannot be read: the screen shows the default classes, and
+    /// the count of items to classify includes what the user had already classified.
+    public var overridesUnreadable: Bool { !storeWasRead }
+
+    /// Banner text: the stored classification that cannot be read, else the classification change that was not
+    /// saved, else the last refresh error. It promises the last values only when some are on screen. Never a body, a
+    /// token or a host.
     public var banner: String? {
+        if overridesUnreadable {
+            return "Your saved classification could not be read. Showing the default classes; "
+                + "changes are kept until the app closes."
+        }
         if saveFailed { return "Your change could not be saved on this iPhone. It will be lost when the app closes." }
         guard let error else { return nil }
         let text = error.userMessage
@@ -46,6 +56,11 @@ public final class InvestmentsModel {
     /// Reads the accounts and the positions. The portfolio changes only when both arrived: never half of it.
     /// When two refreshes overlap, only the one started last changes the state.
     public func refresh() async {
+        if readStoreAgain() {
+            if !unsaved.isEmpty { saveFailed = !store.save(overrides) }
+            unsaved = []
+            if portfolio != nil { rebuild() }
+        }
         generation += 1
         let mine = generation
         isLoading = true
@@ -83,13 +98,7 @@ public final class InvestmentsModel {
     /// Applies a change and saves. While the stored overrides cannot be read, the change only applies in memory:
     /// saving would erase the choices already on the phone.
     private func commit(_ change: @escaping @MainActor (inout ClassificationOverrides) -> Void) {
-        if !storeWasRead, var stored = store.load() {
-            // Readable again: the stored choices first, then this session's changes in order.
-            for earlier in unsaved { earlier(&stored) }
-            overrides = stored
-            unsaved = []
-            storeWasRead = true
-        }
+        if readStoreAgain() { unsaved = [] }
         change(&overrides)
         if storeWasRead {
             saveFailed = !store.save(overrides)
@@ -98,6 +107,17 @@ public final class InvestmentsModel {
             saveFailed = true
         }
         if portfolio != nil { rebuild() }
+    }
+
+    /// While the stored overrides could not be read, tries again. Readable: the stored choices first, then this
+    /// session's changes in order; the caller saves the result and forgets `unsaved`.
+    /// - Returns: true when the stored overrides were read by this call.
+    private func readStoreAgain() -> Bool {
+        guard !storeWasRead, var stored = store.load() else { return false }
+        for earlier in unsaved { earlier(&stored) }
+        overrides = stored
+        storeWasRead = true
+        return true
     }
 
     private func rebuild() {

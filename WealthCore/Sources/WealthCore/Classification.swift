@@ -163,10 +163,18 @@ public enum AssetClass: String, Codable, CaseIterable, Sendable {
     /// more generic words its labels may contain (a euro fund is "invested in bonds", an SCPI has "parts et
     /// actions", listed real estate is sold as "actions immobilières"). A euro fund is recognised by the phrase
     /// only ("fonds en euros", "euro fund"): "euro" elsewhere in a fund's name ("fonds actions zone euro") is a
-    /// currency or a region, not a capital guarantee. These are the app's own rules, written
+    /// currency or a region, not a capital guarantee. A "fonds eurocroissance" (or "euro-croissance") is not a euro
+    /// fund either: its capital is guaranteed at the term only ("une garantie à l'échéance exprimée en euros", Code
+    /// des assurances, art. L134-1, https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000038611220), and no
+    /// class of this app describes it, so the first rule leaves it to classify. These are the app's own rules, written
     /// against the two examples Powens gives; a real value that lands in "to classify" is a row to add here.
     /// Terms are compared with the words of the category in lower case, without diacritics.
     static let categoryRules: [CategoryRule] = [
+        CategoryRule(
+            assetClass: .toClassify,
+            anyOf: [
+                [.stem("eurocroissance")], [.phrase(["euro", "croissance"])], [.phrase(["euros", "croissance"])],
+            ]),
         CategoryRule(
             assetClass: .euroFund,
             anyOf: ["fonds", "fond", "support", "supports"].flatMap { noun -> [[CategoryRule.Term]] in

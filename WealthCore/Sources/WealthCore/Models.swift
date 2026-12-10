@@ -93,8 +93,8 @@ public struct Investment: Decodable, Equatable, Sendable, Identifiable {
     public let diff: Decimal?
     // The fields below come with backend #18 (ios-app_wealth-suite_backend, draft PR #20 at 8ed9add); the backend's
     // `master` (README at 49cbfe4: "positions (ISIN, quantity, valuation, diff)") does not send them yet. They are
-    // read leniently: absent, null or of an unexpected type gives nil (false for `isDeleted`), never a decoding
-    // failure of the whole list.
+    // read leniently: absent, null or of an unexpected type gives nil, never a decoding failure of the whole list.
+    // `isDeleted` is false when neither `deleted` nor `deleted_at` says otherwise (see below).
     /// Powens `details.asset_category`: free text ("Actions", "Obligations"…), see `AssetClass.init(category:)`.
     public let assetCategory: String?
     /// Buy price of one unit (Powens `unitprice`).

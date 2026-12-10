@@ -128,12 +128,49 @@ struct FileClassificationStoreTests {
         try Data("not json {".utf8).write(to: store.fileURL)
         #expect(store.load() == ClassificationOverrides())
         #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
-        let aside = dir.appendingPathComponent("classification-overrides.unreadable.json")
+        let aside = dir.appendingPathComponent("classification-overrides.unreadable-1.json")
         #expect(try Data(contentsOf: aside) == Data("not json {".utf8))
         // The next save works.
         var overrides = ClassificationOverrides()
         overrides.setEnvelope(.pea, forAccount: 1)
         #expect(store.save(overrides) && store.load() == overrides)
+    }
+
+    @Test("a second unreadable file is set aside next to the first one, which stays")
+    func corruptTwice() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = FileClassificationStore(directory: dir)
+        try Data("first {".utf8).write(to: store.fileURL)
+        #expect(store.load() == ClassificationOverrides())
+        try Data("second {".utf8).write(to: store.fileURL)
+        #expect(store.load() == ClassificationOverrides())
+        let first = dir.appendingPathComponent("classification-overrides.unreadable-1.json")
+        let second = dir.appendingPathComponent("classification-overrides.unreadable-2.json")
+        #expect(try Data(contentsOf: first) == Data("first {".utf8))
+        #expect(try Data(contentsOf: second) == Data("second {".utf8))
+    }
+
+    @Test("an unreadable file that cannot be set aside stays where it is: the store says it could not read")
+    func corruptAndNotSetAside() throws {
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = FileClassificationStore(directory: dir)
+        // Every aside name is taken: the move has nowhere to go.
+        for n in 1...20 {
+            try Data("old \(n)".utf8).write(
+                to: dir.appendingPathComponent("classification-overrides.unreadable-\(n).json"))
+        }
+        try Data("not json {".utf8).write(to: store.fileURL)
+        // Not "no override": a caller that saved now would write over the user's file.
+        #expect(store.load() == nil)
+        #expect(try Data(contentsOf: store.fileURL) == Data("not json {".utf8))
+        for n in 1...20 {
+            let aside = dir.appendingPathComponent("classification-overrides.unreadable-\(n).json")
+            #expect(try Data(contentsOf: aside) == Data("old \(n)".utf8))
+        }
     }
 
     @Test("a file that exists and cannot be read is not 'no override': the store says it could not read")

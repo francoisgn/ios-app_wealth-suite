@@ -128,6 +128,11 @@ struct AssetCategoryTests {
             ("Fonds immobilier euro", .realEstate), ("Fonds diversifié euro", .toClassify),
             ("Fonds en euro", .euroFund), ("Supports euros", .euroFund), ("Euro funds", .euroFund),
             ("Contrat : fonds en euros garanti", .euroFund),
+            // Not a euro fund: the capital is guaranteed at the term only (Code des assurances, art. L134-1).
+            ("Fonds euro-croissance", .toClassify), ("Fonds eurocroissance", .toClassify),
+            ("Support Euro Croissance", .toClassify), ("Fonds en euros croissance", .toClassify),
+            ("Eurocroissance funds", .toClassify), ("Fonds croissance", .toClassify),
+            ("Fonds eurocroissance actions", .toClassify),
         ])
     func euroFundPhrase(_ category: String, _ expected: AssetClass) {
         #expect(AssetClass(category: category) == expected)

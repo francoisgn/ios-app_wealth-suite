@@ -128,8 +128,9 @@ public protocol ClassificationStore: Sendable {
 }
 
 /// One JSON file. Unlike a cache it holds the user's own input: it is part of the backups, and a file that cannot
-/// be decoded is renamed (`classification-overrides.unreadable.json`), never deleted, and a file that cannot be read
-/// at all is left alone (`load` answers nil). It holds ids and class names, no
+/// be decoded is renamed (`classification-overrides.unreadable-1.json`, then `-2`…: an earlier one is never
+/// replaced), never deleted. A file that cannot be read at all, or that cannot be decoded and could not be renamed,
+/// is left alone and `load` answers nil, so that nothing is saved over it. It holds ids and class names, no
 /// amount. On iOS it is protected until the first unlock after a restart, not "complete": a file that is unreadable
 /// while the phone is locked would load as "no override", and the next save would then erase the user's choices.
 public struct FileClassificationStore: ClassificationStore {
@@ -143,13 +144,23 @@ public struct FileClassificationStore: ClassificationStore {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return ClassificationOverrides() }
         guard let data = try? Data(contentsOf: fileURL) else { return nil }
         guard let overrides = try? JSONDecoder().decode(ClassificationOverrides.self, from: data) else {
-            let aside = fileURL.deletingLastPathComponent()
-                .appendingPathComponent("classification-overrides.unreadable.json")
-            try? FileManager.default.removeItem(at: aside)
-            try? FileManager.default.moveItem(at: fileURL, to: aside)
-            return ClassificationOverrides()
+            return keepUnreadableFileAside() ? ClassificationOverrides() : nil
         }
         return overrides
+    }
+
+    /// Same rule as `FileAccountOrderStore.keepCorruptFileAside`: the first free numbered name, and false when the
+    /// file is still in place (no free name, or the move failed).
+    private func keepUnreadableFileAside() -> Bool {
+        let manager = FileManager.default
+        let directory = fileURL.deletingLastPathComponent()
+        for n in 1...20 {
+            let aside = directory.appendingPathComponent("classification-overrides.unreadable-\(n).json")
+            if !manager.fileExists(atPath: aside.path) {
+                return (try? manager.moveItem(at: fileURL, to: aside)) != nil
+            }
+        }
+        return false
     }
 
     public func save(_ overrides: ClassificationOverrides) -> Bool {

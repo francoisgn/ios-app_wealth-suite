@@ -243,6 +243,80 @@ struct InvestmentsModelTests {
         #expect(m.portfolio?.accountsToClassify.isEmpty == true)
     }
 
+    @Test("stored overrides that cannot be read are said so, and read again at each refresh until they can be")
+    func unreadableStoreIsReadAgain() async throws {
+        var stored = ClassificationOverrides()
+        stored.setEnvelope(.realEstate, forAccount: 6)
+        let store = MemoryStore(stored)
+        store.readable = false
+        let m = try model(
+            RoutedTransport([
+                "/api/accounts": [accountsOK, accountsOK], "/api/investments": [investmentsOK, investmentsOK],
+            ]), store: store)
+        let unreadable =
+            "Your saved classification could not be read. Showing the default classes; "
+            + "changes are kept until the app closes."
+        // Said before the first load and after it, without any change made.
+        #expect(m.overridesUnreadable && m.banner == unreadable)
+        await m.refresh()
+        #expect(m.overridesUnreadable && m.banner == unreadable && !m.saveFailed)
+        #expect(m.portfolio?.accountsToClassify.map(\.accountID) == [6])
+        let line = try #require(m.portfolio?.linesToClassify.first { $0.id == "i32" })
+        m.setAssetClass(.equities, for: line)
+        #expect(m.banner == unreadable && store.saved == stored)
+
+        // Readable again: the refresh applies what was stored, then the session's change, and saves the whole.
+        store.readable = true
+        await m.refresh()
+        #expect(!m.overridesUnreadable && !m.saveFailed && m.banner == nil)
+        #expect(m.portfolio?.accountsToClassify.isEmpty == true)
+        #expect(m.portfolio?.linesToClassify.contains { $0.id == "i32" } == false)
+        #expect(store.saved.envelope(ofAccount: 6) == .realEstate)
+        #expect(store.saved.assetClass(ofInvestment: 32) == .equities)
+    }
+
+    @Test("overrides that become readable apply to the values on screen even when the refresh itself fails")
+    func unreadableStoreThenFailedRefresh() async throws {
+        var stored = ClassificationOverrides()
+        stored.setEnvelope(.realEstate, forAccount: 6)
+        let store = MemoryStore(stored)
+        store.readable = false
+        let m = try model(
+            RoutedTransport([
+                "/api/accounts": [accountsOK, .failure(.unreachable)], "/api/investments": [investmentsOK],
+            ]), store: store)
+        await m.refresh()
+        #expect(m.portfolio?.accountsToClassify.map(\.accountID) == [6])
+        store.readable = true
+        await m.refresh()
+        #expect(m.error == .unreachable && !m.overridesUnreadable)
+        #expect(m.portfolio?.accountsToClassify.isEmpty == true)
+        #expect(m.banner == "Backend unreachable. Showing the last values.")
+        // Nothing was changed in the session: nothing to write.
+        #expect(store.saved == stored && !m.saveFailed)
+    }
+
+    @Test("a save that fails when the overrides become readable is reported, and nothing stored is lost")
+    func unreadableStoreThenSaveFails() async throws {
+        var stored = ClassificationOverrides()
+        stored.setEnvelope(.realEstate, forAccount: 6)
+        let store = MemoryStore(stored)
+        store.readable = false
+        let m = try model(
+            RoutedTransport([
+                "/api/accounts": [accountsOK, accountsOK], "/api/investments": [investmentsOK, investmentsOK],
+            ]), store: store)
+        await m.refresh()
+        let line = try #require(m.portfolio?.linesToClassify.first { $0.id == "i32" })
+        m.setAssetClass(.equities, for: line)
+        store.readable = true
+        store.accepts = false
+        await m.refresh()
+        #expect(!m.overridesUnreadable && m.saveFailed && store.saved == stored)
+        #expect(m.banner == "Your change could not be saved on this iPhone. It will be lost when the app closes.")
+        #expect(m.portfolio?.linesToClassify.contains { $0.id == "i32" } == false)
+    }
+
     @Test("two refreshes at once: the one started last decides, even when the first one answers last")
     func overlappingRefreshes() async throws {
         let transport = GatedTransport()
