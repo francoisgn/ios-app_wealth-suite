@@ -55,19 +55,25 @@ public final class SetupModel {
     private let manager: ClientCertificateManager
     private let addresses: any BackendAddressStore
     private let wipeBankData: @Sendable () -> Void
+    private let wipeBackendData: @Sendable () -> Void
     private let locale: Locale
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
 
-    /// - Parameter wipeBankData: clears what the phone keeps of the bank data (summary cache, later the mirror).
+    /// - Parameters:
+    ///   - wipeBankData: clears everything the phone keeps of the bank data; run when the certificate is deleted.
+    ///   - wipeBackendData: clears what the previous backend gave, when the address changes; defaults to
+    ///     `wipeBankData`. It must not touch the user's own setup (the account order).
     public init(
         manager: ClientCertificateManager, addresses: any BackendAddressStore,
-        wipeBankData: @escaping @Sendable () -> Void, locale: Locale = .current, timeZone: TimeZone = .current,
+        wipeBankData: @escaping @Sendable () -> Void, wipeBackendData: (@Sendable () -> Void)? = nil,
+        locale: Locale = .current, timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.manager = manager
         self.addresses = addresses
         self.wipeBankData = wipeBankData
+        self.wipeBackendData = wipeBackendData ?? wipeBankData
         self.locale = locale
         self.timeZone = timeZone
         self.now = now
@@ -105,7 +111,7 @@ public final class SetupModel {
             addresses.save(valid.url.absoluteString)
             if valid != backend {
                 // What the previous backend gave must not be shown as the new one's.
-                if backend != nil { wipeBankData() }
+                if backend != nil { wipeBackendData() }
                 backend = valid
                 revision += 1
             }

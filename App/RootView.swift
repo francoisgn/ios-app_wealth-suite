@@ -55,7 +55,8 @@ struct RootView: View {
             manager: ClientCertificateManager(importer: SecurityPKCS12Importer(), store: KeychainIdentityStore()),
             addresses: UserDefaultsAddressStore(key: backendURLKey),
             // Bank data goes with the certificate (CLAUDE.md › On-device data).
-            wipeBankData: { OnDeviceBankData.wipe(in: URL.applicationSupportDirectory) })
+            wipeBankData: { OnDeviceBankData.wipe(in: URL.applicationSupportDirectory) },
+            wipeBackendData: { OnDeviceBankData.wipeBackendData(in: URL.applicationSupportDirectory) })
     }
 
     #if DEBUG

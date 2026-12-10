@@ -39,7 +39,10 @@ private final class FakeAddresses: BackendAddressStore, @unchecked Sendable {
     func save(_ text: String?) { self.text = text }
 }
 
-private final class Counter: @unchecked Sendable { var wipes = 0 }
+private final class Counter: @unchecked Sendable {
+    var wipes = 0
+    var backendWipes = 0
+}
 
 private let now = utc(2026, 12, 9)
 
@@ -66,6 +69,7 @@ private struct Rig {
         model = SetupModel(
             manager: ClientCertificateManager(importer: importer, store: store, now: { now }),
             addresses: addresses, wipeBankData: { counter.wipes += 1 },
+            wipeBackendData: { counter.backendWipes += 1 },
             locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "UTC")!, now: { now })
     }
 }
@@ -299,12 +303,13 @@ struct SetupModelTests {
         let r = Rig()
         r.model.addressText = "https://a.example"
         r.model.commitAddress()
-        #expect(r.counter.wipes == 0)
+        #expect(r.counter.backendWipes == 0)
         r.model.commitAddress()
-        #expect(r.counter.wipes == 0)
+        #expect(r.counter.backendWipes == 0)
         r.model.addressText = "https://b.example"
         r.model.commitAddress()
-        #expect(r.counter.wipes == 1)
+        #expect(r.counter.backendWipes == 1)
+        #expect(r.counter.wipes == 0)  // the wider wipe (account order too) is for the certificate only
     }
 
     @Test("closing the settings forgets the picked file")

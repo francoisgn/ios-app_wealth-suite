@@ -86,6 +86,19 @@ struct SummaryModelTests {
         #expect(m.presentation == nil && m.error == nil && !m.isLoading)
     }
 
+    @Test("a refresh that fails after the setup changed does not report its error either")
+    func staleFailure() async throws {
+        let current = Flag(true)
+        let m = SummaryModel(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"),
+                transport: ScriptedTransport([.failure(.certificateRefused)]), hasIdentity: { true }),
+            locale: Locale(identifier: "en_US"), now: { now }, isCurrent: { current.value })
+        current.value = false
+        await m.refresh()
+        #expect(m.error == nil)
+    }
+
     @Test("a cancelled refresh changes nothing")
     func cancelled() async throws {
         let m = try model(
