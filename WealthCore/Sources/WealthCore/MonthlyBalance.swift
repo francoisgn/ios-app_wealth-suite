@@ -132,7 +132,7 @@ public enum MonthlyBalance {
         var cursor: MonthKey? = from
         while let month = cursor, month <= last {
             let inMonth = byMonth[month] ?? []
-            let counted = inMonth.filter { !transfers.contains($0.id) && !$0.isCardSummary }
+            let counted = inMonth.filter { counts($0, transfers: transfers) }
             let income = counted.filter { $0.value > 0 }.reduce(Decimal(0)) { $0 + $1.value }
             let spending = counted.filter { $0.value < 0 }.reduce(Decimal(0)) { $0 + $1.value }
             let status: MonthBalance.Status
@@ -151,6 +151,34 @@ public enum MonthlyBalance {
             cursor = month.next
         }
         return MonthlyBalanceReport(months: months, transferIDs: transfers.sorted())
+    }
+
+    /// A transaction that enters income or spending.
+    public struct Counted: Equatable, Sendable {
+        public let transaction: BankTransaction
+        /// Its date, read.
+        public let day: LocalDay
+        /// Its value: negative for a debit.
+        public let value: Decimal
+
+        public var month: MonthKey { MonthKey(day) }
+    }
+
+    /// The transactions of these accounts that enter income and spending, in their input order: the same ones
+    /// `report` sums (internal transfers between two accounts of the scope and deferred-card monthly debits left
+    /// out; those without an account, a valid date or a value ignored). Transfers are paired over everything given,
+    /// so a transfer across a month boundary is left out of both months: filter by month afterwards, not before.
+    public static func counted(transactions: [BankTransaction], accounts: Set<Int>) -> [Counted] {
+        let rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
+        let transfers = pairTransfers(rows)
+        return rows.filter { counts($0, transfers: transfers) }.map {
+            Counted(transaction: $0.transaction, day: $0.day, value: $0.value)
+        }
+    }
+
+    /// Whether a row enters income or spending (`docs/DECISIONS.md` › balance.transfer-window, balance.deferred-card).
+    private static func counts(_ row: Row, transfers: Set<Int>) -> Bool {
+        !transfers.contains(row.id) && !row.isCardSummary
     }
 
     /// An account is regular when it has transactions in at least 3 months and in at least two thirds of the months
@@ -184,6 +212,7 @@ public enum MonthlyBalance {
         /// docs/DECISIONS.md › balance.deferred-card). It pairs only with another `summary_card` (a bank that credits
         /// the card account with it), and still counts as activity.
         let isCardSummary: Bool
+        let transaction: BankTransaction
 
         var month: MonthKey { MonthKey(day) }
 
@@ -196,6 +225,7 @@ public enum MonthlyBalance {
             self.day = day
             self.value = value
             isCardSummary = transaction.type == "summary_card"
+            self.transaction = transaction
         }
     }
 
