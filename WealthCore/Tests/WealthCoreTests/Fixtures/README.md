@@ -9,5 +9,6 @@ Synthetic data only: no real account, no real certificate.
 | `cert-generalizedtime.der` | CN `far-device` (after O), notAfter 2052-12-10 13:04:14 UTC (GeneralizedTime) |
 | `cert-no-cn.der` | subject without CN |
 | `accounts.json`, `transactions.json`, `investments.json` | shapes of `GET /api/accounts`, `/api/transactions`, `/api/investments` (backend `store.py`), invented values, null in every nullable column |
+| `balance-history.json` | shape of `GET /api/balances/history` (backend `store.py` › `balance_history` at b419e90), invented values, `observed_at` with and without microseconds, null in every nullable column |
 
 Generated with `openssl req -x509` (OpenSSL 3.0); the private keys were discarded.
