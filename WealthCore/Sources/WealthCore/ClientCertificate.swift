@@ -23,6 +23,27 @@ public struct ImportedIdentity: @unchecked Sendable {
     }
 }
 
+/// What the Keychain says about the client certificate. "No answer" is kept apart from "none": a locked phone or a
+/// Keychain error must never be read as "the certificate is gone" by code that deletes data with it.
+public enum IdentityPresence: Equatable, Sendable {
+    case present
+    /// The Keychain answered that it holds no identity.
+    case absent
+    /// The Keychain did not answer the question (locked, interaction not allowed, any other error).
+    case unknown
+
+    /// From the `OSStatus` of `SecItemCopyMatching`. The two values are those of Security/SecBase.h (iOS 27.2 SDK):
+    /// `errSecSuccess` = 0 and `errSecItemNotFound` = -25300; they are written out so that this stays testable
+    /// where the Security framework does not exist.
+    public init(keychainStatus: Int32) {
+        switch keychainStatus {
+        case 0: self = .present
+        case -25300: self = .absent
+        default: self = .unknown
+        }
+    }
+}
+
 public protocol PKCS12Importer: Sendable {
     func importIdentity(pkcs12: Data, password: String) throws(CertificateImportError) -> ImportedIdentity
 }

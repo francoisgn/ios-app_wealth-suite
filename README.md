@@ -56,6 +56,11 @@ the screens come next.
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |
 | Performance: time-weighted return over 1M, 3M, year to date, 1Y and since origin (global, per asset class, per line) | — (computed on the phone) | 🔵 engine written and tested on synthetic series (`TimeWeightedReturn`), data pull and screen to do |
 | Monthly balance: income, spending, savings capacity per month, internal transfers left out | — (computed on the phone, from `GET /api/transactions`) | 🔵 engine written and tested on synthetic data (`MonthlyBalance`), screen to do (#39) |
+| Net worth over time: chart over 1M / 3M / 1Y / all, assets, liabilities, liquid net worth, debt-to-assets | `GET /api/balances/history` | 🔵 computed on the phone from the balance observations it keeps (Linux-tested), screen built and captured on the simulator; one column in every posture; opened with the launch argument `-screen history` until the app's navigation (#35) links to it |
+
+The net worth history without a backend (Debug builds only): launch with `-fixtures -screen history`, and optionally
+`-fixtureScenario` followed by `history` (default), `startsToday`, `empty`, `unreachable` or `noEndpoint`; all values
+are invented, e.g. `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -screen history`.
 
 ## Quick start
 
