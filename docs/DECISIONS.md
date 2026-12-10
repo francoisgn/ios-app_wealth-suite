@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-10 | accounts.display | An account hidden in the Powens webview (`display` false on `/api/accounts`) is shown greyed out in the accounts list and still counts in every figure (net worth, monthly balance), as in the backend totals. | chat with the operator, 2026-12-10 (form), #64 | in force |
 | 2026-12-10 | networth.card | A deferred-debit card (Powens type `card`) is an asset that is not liquid, counted with its sign: a negative balance (spending not yet debited) lowers the assets and the net worth, which stays the plain sum of the accounts; it is not a liability. | chat with the operator, 2026-12-10 (option A), recorded on PR #28: https://github.com/francoisgn/ios-app_wealth-suite/pull/28#issuecomment-7576815324 | in force |
 | 2026-12-09 | analysis.empty-category | In the analysis scope, a category choice with no enabled account shows no data and the message that no account is in that category; it never falls back to other accounts. | chat with the operator, 2026-12-09 (form), #37 | in force |
 | 2026-12-09 | household.share | An account's `share` (`account.assignment`) is my own percentage of it; the partner holds the rest (joint 60 = 60 % me, 40 % partner). | chat with the operator, 2026-12-09 (form), #8 | in force |
