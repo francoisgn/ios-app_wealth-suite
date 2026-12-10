@@ -173,6 +173,28 @@ struct FileClassificationStoreTests {
         }
     }
 
+    // A root user ignores directory permissions: the move would succeed, so the test is skipped there.
+    @Test(
+        "a free aside name but a move that fails leaves the file in place: the store says it could not read",
+        .enabled(if: geteuid() != 0))
+    func corruptAndMoveFails() throws {
+        let dir = directory()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = FileClassificationStore(directory: dir)
+        try Data("not json {".utf8).write(to: store.fileURL)
+        // The directory cannot be written: "unreadable-1" is free, but renaming into it fails.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        // Not "no override": a caller that saved now would write over the user's file.
+        #expect(store.load() == nil)
+        let aside = dir.appendingPathComponent("classification-overrides.unreadable-1.json")
+        #expect(!FileManager.default.fileExists(atPath: aside.path))
+        #expect(try Data(contentsOf: store.fileURL) == Data("not json {".utf8))
+    }
+
     @Test("a file that exists and cannot be read is not 'no override': the store says it could not read")
     func unreadable() throws {
         // A directory where the file should be: it exists, and reading it fails.

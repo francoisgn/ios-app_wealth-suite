@@ -26,9 +26,8 @@ public struct Summary: Codable, Equatable, Sendable {
 public struct Connection: Codable, Equatable, Sendable, Identifiable {
     public let id: Int
     public let connector: String?
-    /// Powens connection `state` and `error`, passed through by the backend. Both are null for a connection that
-    /// synced normally; any value (e.g. `SCARequired`) means the user has to act in the Powens webview.
-    /// To confirm against docs.powens.com (Connections › state) on the first real data (issue #3).
+    /// Powens connection `state` and `error` (deprecated duplicate of `state`), passed through by the backend.
+    /// null means a successful sync; see `needsAttention` for the values.
     public let state: String?
     public let error: String?
     public let lastUpdate: String?
@@ -38,5 +37,21 @@ public struct Connection: Codable, Equatable, Sendable, Identifiable {
         case lastUpdate = "last_update"
     }
 
-    public var needsAttention: Bool { state != nil || error != nil }
+    /// `ConnectionState` values whose documented meaning is that the user must act (re-authenticate, validate, fix
+    /// the account at the bank). Source: https://docs.powens.com/api-reference/user-connections/connections.md
+    /// (section "ConnectionState values"). Compared lowercased: the docs write both `wrongpass` and `wrongPass`.
+    private static let userActionStates: Set<String> = [
+        "scarequired", "webauthrequired", "additionalinformationneeded", "decoupled", "actionneeded",
+        "passwordexpired", "wrongpass",
+    ]
+
+    /// True when the user has to act on this connection. Not flagged: null (successful sync), `validating`
+    /// (temporary, processed by Powens), `rateLimiting`, `websiteUnavailable`, `bug`, `notSupported` (nothing the
+    /// user can resolve), and any unknown value: the docs ask for "a non-resolvable generic case for unknown
+    /// values" (same page).
+    public var needsAttention: Bool {
+        [state, error].contains { value in
+            value.map { Self.userActionStates.contains($0.lowercased()) } ?? false
+        }
+    }
 }
