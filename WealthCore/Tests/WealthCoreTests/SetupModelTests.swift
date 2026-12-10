@@ -23,9 +23,13 @@ private final class FakeImporter: PKCS12Importer, @unchecked Sendable {
 
 private final class FakeStore: IdentityStore, @unchecked Sendable {
     var saved: ImportedIdentity?
+    var failDelete = false
     func save(_ identity: ImportedIdentity) throws(CertificateImportError) { saved = identity }
     func load() -> ImportedIdentity? { saved }
-    func delete() throws(CertificateImportError) { saved = nil }
+    func delete() throws(CertificateImportError) {
+        if failDelete { throw .storeFailed }
+        saved = nil
+    }
 }
 
 private final class FakeAddresses: BackendAddressStore, @unchecked Sendable {
@@ -267,6 +271,51 @@ struct SetupModelTests {
         #expect(r.model.revision > before)
         #expect(r.model.notice == nil)
         #expect(r.addresses.text == "https://h.example")
+    }
+
+    @Test("a failed delete keeps the certificate on screen and the bank data: nothing is wiped")
+    func deleteFails() {
+        let r = Rig(address: "https://h.example", installed: identity("iphone", expires: utc(2028, 1, 1)))
+        r.store.failDelete = true
+        let before = r.model.revision
+        r.model.removeCertificate()
+        #expect(r.counter.wipes == 0)
+        #expect(r.model.certificate?.commonName == "iphone")
+        #expect(r.model.notice?.kind == .error)
+        #expect(r.model.revision == before)
+    }
+
+    @Test("an import with the address already committed still bumps the revision (the summary is rebuilt)")
+    func importBumpsRevisionAlone() {
+        let r = Rig(.success(identity("iphone", expires: utc(2028, 12, 6))), address: "https://h.example")
+        r.model.select(fileName: "iphone.p12", data: Data([1]))
+        let before = r.model.revision
+        r.model.importSelected(password: "pw")
+        #expect(r.model.revision == before + 1)
+    }
+
+    @Test("a new address wipes what the old backend gave; the first address, or the same one, wipes nothing")
+    func addressChangeWipes() {
+        let r = Rig()
+        r.model.addressText = "https://a.example"
+        r.model.commitAddress()
+        #expect(r.counter.wipes == 0)
+        r.model.commitAddress()
+        #expect(r.counter.wipes == 0)
+        r.model.addressText = "https://b.example"
+        r.model.commitAddress()
+        #expect(r.counter.wipes == 1)
+    }
+
+    @Test("closing the settings forgets the picked file")
+    func clearSelection() {
+        let r = Rig()
+        r.model.select(fileName: "iphone.p12", data: Data([1]))
+        r.model.clearSelection()
+        #expect(r.model.selectedFileName == nil)
+        r.model.addressText = "https://h.example"
+        r.model.importSelected(password: "pw")
+        #expect(r.importer.passwords.isEmpty)
     }
 
     @Test("status of the installed certificate: warning inside 30 days")

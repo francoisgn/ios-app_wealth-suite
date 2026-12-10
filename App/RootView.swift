@@ -6,11 +6,17 @@ import WealthCore
 /// change) keeps the data on screen; it is rebuilt, with no relaunch, whenever the setup changes the address or the
 /// certificate.
 struct RootView: View {
-    @State private var setup = RootView.makeSetup()
-    @State private var model: SummaryModel? = RootView.makeModel()
+    @State private var setup: SetupModel
+    @State private var model: SummaryModel?
     #if DEBUG
         @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
     #endif
+
+    init() {
+        let setup = RootView.makeSetup()
+        _setup = State(initialValue: setup)
+        _model = State(initialValue: RootView.makeModel(setup))
+    }
 
     var body: some View {
         Group {
@@ -29,7 +35,7 @@ struct RootView: View {
                 summary
             #endif
         }
-        .onChange(of: setup.revision) { model = Self.makeModel() }
+        .onChange(of: setup.revision) { model = Self.makeModel(setup) }
     }
 
     @ViewBuilder private var summary: some View {
@@ -49,7 +55,7 @@ struct RootView: View {
             manager: ClientCertificateManager(importer: SecurityPKCS12Importer(), store: KeychainIdentityStore()),
             addresses: UserDefaultsAddressStore(key: backendURLKey),
             // Bank data goes with the certificate (CLAUDE.md › On-device data).
-            wipeBankData: { FileSummaryCache(directory: URL.applicationSupportDirectory).clear() })
+            wipeBankData: { OnDeviceBankData.wipe(in: URL.applicationSupportDirectory) })
     }
 
     #if DEBUG
@@ -68,7 +74,7 @@ struct RootView: View {
         }
     #endif
 
-    private static func makeModel() -> SummaryModel? {
+    private static func makeModel(_ setup: SetupModel) -> SummaryModel? {
         #if DEBUG
             // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate.
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
@@ -80,7 +86,7 @@ struct RootView: View {
         // Bank data goes with the certificate: no certificate, no cached summary left on the phone. Only when the
         // Keychain says there is none: while it gives no answer (phone locked, error), or holds a certificate the app
         // cannot read, the cache stays (the certificate still exists) and the setup screen shows.
-        if store.presence() == .absent { cache.clear() }
+        if store.presence() == .absent { OnDeviceBankData.wipe(in: URL.applicationSupportDirectory) }
         guard store.load() != nil else { return nil }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),
             let backend = try? BackendURL(text)
@@ -88,7 +94,9 @@ struct RootView: View {
         let client = APIClient(
             baseURL: backend, transport: URLSessionTransport(backend: backend, store: store),
             hasIdentity: { store.load() != nil })
-        return SummaryModel(client: client, cache: cache)
+        // A refresh still in flight when the setup changes again (new address, certificate deleted) drops its answer.
+        let revision = setup.revision
+        return SummaryModel(client: client, cache: cache, isCurrent: { setup.revision == revision })
     }
 }
 

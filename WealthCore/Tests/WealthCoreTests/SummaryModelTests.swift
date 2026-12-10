@@ -19,6 +19,17 @@ private let summaryJSON = Data(
         .utf8)
 private let now = Date(timeIntervalSince1970: 1_796_660_116)  // one hour after the webhook
 
+private final class RecordingCache: SummaryCache, @unchecked Sendable {
+    var saved = 0
+    func load() -> CachedSummary? { nil }
+    func save(_ value: CachedSummary) { saved += 1 }
+}
+
+private final class Flag: @unchecked Sendable {
+    var value: Bool
+    init(_ value: Bool) { self.value = value }
+}
+
 @MainActor
 private func model(_ t: ScriptedTransport) throws -> SummaryModel {
     SummaryModel(
@@ -57,6 +68,22 @@ struct SummaryModelTests {
         #expect(m.error == .timedOut && m.presentation == nil)
         await m.refresh()
         #expect(m.error == nil && m.presentation != nil)
+    }
+
+    @Test("a refresh that finishes after the setup changed neither shows nor caches its result")
+    func staleRefresh() async throws {
+        let cache = RecordingCache()
+        let current = Flag(true)
+        let m = SummaryModel(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"),
+                transport: ScriptedTransport([.success(HTTPReply(status: 200, body: summaryJSON))]),
+                hasIdentity: { true }),
+            cache: cache, locale: Locale(identifier: "en_US"), now: { now }, isCurrent: { current.value })
+        current.value = false  // the certificate was deleted while the call was in flight
+        await m.refresh()
+        #expect(cache.saved == 0)
+        #expect(m.presentation == nil && m.error == nil && !m.isLoading)
     }
 
     @Test("a cancelled refresh changes nothing")

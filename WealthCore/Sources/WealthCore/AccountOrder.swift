@@ -129,6 +129,16 @@ public struct FileAccountOrderStore: AccountOrderStore {
         try? FileManager.default.removeItem(at: fileURL)
     }
 
+    /// `clear()` and the `account-order.corrupt-<n>.json` copies: the whole order goes with the certificate.
+    public func wipe() {
+        clear()
+        let directory = fileURL.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix("account-order.corrupt-") && name.hasSuffix(".json") {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
     private func keepCorruptFileAside() -> Bool {
         let manager = FileManager.default
         let directory = fileURL.deletingLastPathComponent()

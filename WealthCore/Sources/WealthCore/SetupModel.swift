@@ -26,7 +26,8 @@ public struct UserDefaultsAddressStore: BackendAddressStore, @unchecked Sendable
 
 /// First-launch and settings screens (#5, #6): the backend address and the client certificate.
 /// The `.p12` password is never a property of this model: it is a parameter of `importSelected`, used for that call
-/// only, never logged or kept. The picked file bytes stay in memory only until the import succeeds or the screen goes.
+/// only, never logged or kept. The picked file bytes stay in memory only until the import succeeds or the settings sheet
+/// closes (`clearSelection`): the model itself lives as long as the app.
 @MainActor
 @Observable
 public final class SetupModel {
@@ -103,6 +104,8 @@ public final class SetupModel {
             // Saved even when unchanged: the value in use may come from a launch argument, not from the store.
             addresses.save(valid.url.absoluteString)
             if valid != backend {
+                // What the previous backend gave must not be shown as the new one's.
+                if backend != nil { wipeBankData() }
                 backend = valid
                 revision += 1
             }
@@ -129,6 +132,12 @@ public final class SetupModel {
     }
 
     public func dismissNotice() { notice = nil }
+
+    /// Forgets the picked file (the settings sheet closed).
+    public func clearSelection() {
+        selectedFileName = nil
+        selectedData = nil
+    }
 
     public func fileUnreadable() {
         selectedFileName = nil

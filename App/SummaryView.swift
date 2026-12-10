@@ -48,7 +48,9 @@ struct SummaryView: View {
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
             .refreshable { await model.refresh() }
-            .task { if model.presentation == nil { await model.refresh() } }
+            // `id`: the model is replaced when the address or the certificate changes, and the new one must load.
+            // https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)
+            .task(id: ObjectIdentifier(model)) { if model.presentation == nil { await model.refresh() } }
             .onChange(of: scenePhase) { _, phase in
                 // Back from the background: fresh data and a fresh age.
                 if phase == .active, model.presentation != nil, !model.isLoading {
@@ -62,9 +64,29 @@ struct SummaryView: View {
         .tint(.accentColor)
     }
 
+    /// The backend answered that the certificate is missing or refused: the fix is in the settings.
+    private var certificateProblem: Bool {
+        switch model.error {
+        case .certificateRefused?, .certificateRequired?: true
+        default: false
+        }
+    }
+
+    private var bannerAction: (title: LocalizedStringKey, run: () -> Void)? {
+        guard certificateProblem else { return nil }
+        return (title: LocalizedStringKey("Open Settings"), run: openSettings)
+    }
+
+    private func openSettings() {
+        setup.dismissNotice()
+        showingSettings = true
+    }
+
     @ViewBuilder private var banners: some View {
         if let text = model.banner {
-            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning)
+            Banner(
+                text: text, systemImage: "exclamationmark.triangle", color: Theme.warning,
+                action: bannerAction)
         }
         if let notice = setup.notice, notice.kind != .error {
             // "Certificate installed: …" stays visible after the first-launch screen gave way to the summary.
@@ -223,12 +245,18 @@ private struct Banner: View {
     let systemImage: String
     let color: Color
     var dismiss: (() -> Void)?
+    var action: (title: LocalizedStringKey, run: () -> Void)?
 
     var body: some View {
         HStack(alignment: .top) {
-            Label(text, systemImage: systemImage)
-                .font(.callout)
-                .foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(text, systemImage: systemImage)
+                    .font(.callout)
+                    .foregroundStyle(Theme.text)
+                if let action {
+                    Button(action.title, action: action.run).buttonStyle(.bordered)
+                }
+            }
             Spacer(minLength: 8)
             if let dismiss {
                 Button("Dismiss", systemImage: "xmark", action: dismiss)

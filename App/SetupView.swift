@@ -42,6 +42,8 @@ struct SettingsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Theme.background)
+            // The picked file bytes do not outlive the sheet.
+            .onDisappear { model.clearSelection() }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
