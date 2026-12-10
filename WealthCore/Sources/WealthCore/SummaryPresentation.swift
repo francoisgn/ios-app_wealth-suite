@@ -109,13 +109,14 @@ public enum DataAge: Equatable, Sendable {
         }
     }
 
-    /// "Updated …" line of the summary screen.
+    /// "Updated …" line of the summary screen. A no-break space (U+00A0) joins the quantity and its unit, so the
+    /// line wraps before "ago" at accessibility text sizes, never inside "1 h" (#50).
     public var text: String {
         switch self {
         case .justNow: "Updated just now"
-        case .minutes(let n): "Updated \(n) min ago"
-        case .hours(let n): "Updated \(n) h ago"
-        case .days(let n): "Updated \(n) day\(n == 1 ? "" : "s") ago"
+        case .minutes(let n): "Updated \(n)\u{A0}min ago"
+        case .hours(let n): "Updated \(n)\u{A0}h ago"
+        case .days(let n): "Updated \(n)\u{A0}day\(n == 1 ? "" : "s") ago"
         }
     }
 
