@@ -9,11 +9,20 @@ struct WealthManagerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let history {
-                NetWorthHistoryScreen(model: history)
-            } else {
-                RootView()
-            }
+            #if DEBUG
+                // `-investmentsFixtures`: the investments screen (#25) on synthetic data, for simulator screenshots.
+                if InvestmentsFixtureRoot.isRequested { InvestmentsFixtureRoot() } else { root }
+            #else
+                root
+            #endif
+        }
+    }
+
+    @ViewBuilder private var root: some View {
+        if let history {
+            NetWorthHistoryScreen(model: history)
+        } else {
+            RootView()
         }
     }
 }
