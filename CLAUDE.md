@@ -45,8 +45,8 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
   complete Data Protection, excluded from backups, wiped with the certificate; offline edits queue (#18).
 - **Public repository**: no backend hostname, IP or certificate in git; the backend URL is entered at first launch or
   in a git-ignored `*.local.xcconfig`
-  (`Config/Signing.local.xcconfig` holds the signing team; a `DEVELOPMENT_TEAM` in `project.pbxproj` is refused by
-  pre-commit).
+  (the published app's team `6CG7VUW5Q9` is in `Config/Signing.xcconfig` for Xcode Cloud, overridable in the git-ignored
+  `Config/Signing.local.xcconfig`; a `DEVELOPMENT_TEAM` in `project.pbxproj` is refused by pre-commit).
 - Signing: `xcodebuild` in scripts and CI never signs (`CODE_SIGNING_ALLOWED=NO`); release signing is done by the
   operator on the Mac (`.harness/scripts/xcodebuild-signing.py`).
 - Redirect URI of the Powens webview: `patrimoine://powens-callback` (registered in the Powens console).
