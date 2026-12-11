@@ -21,6 +21,8 @@ public final class AccountsModel {
     private let client: APIClient
     private let store: any AccountOrderStore
     private let locale: Locale
+    private let now: @Sendable () -> Date
+    private var fetchedAt: Date?
     private var accounts: [Account] = []
     private var order = AccountOrder()
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
@@ -30,7 +32,11 @@ public final class AccountsModel {
     /// be (as `InvestmentsModel` does), then saved.
     private var unsaved: [(inout AccountOrder) -> Void] = []
 
-    public init(client: APIClient, store: any AccountOrderStore, locale: Locale = .current) {
+    public init(
+        client: APIClient, store: any AccountOrderStore, locale: Locale = .current,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
+        self.now = now
         self.client = client
         self.store = store
         self.locale = locale
@@ -56,6 +62,13 @@ public final class AccountsModel {
         return true
     }
 
+    /// A line when the last reload failed and the list on screen is older: says how old it is. nil when the list is
+    /// current or there is none.
+    public func staleNotice(at date: Date) -> String? {
+        guard error != nil, presentation != nil, let fetchedAt else { return nil }
+        return "Accounts could not be refreshed: last updated \(DataAge(from: fetchedAt, to: date).phrase)."
+    }
+
     public func refresh() async {
         isLoading = true
         defer { isLoading = false }
@@ -66,6 +79,7 @@ public final class AccountsModel {
         }
         do {
             accounts = try await client.accounts()
+            fetchedAt = now()
             rebuild()
             let summary = try await client.summary()
             connectionsNeedingAttention = summary.connections.filter(\.needsAttention)

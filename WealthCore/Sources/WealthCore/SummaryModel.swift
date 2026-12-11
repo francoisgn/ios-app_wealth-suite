@@ -24,6 +24,7 @@ public final class SummaryModel {
     private let now: @Sendable () -> Date
     private let isCurrent: @MainActor () -> Bool
     private let onMismatch: @MainActor (String) -> Void
+    private let didRefresh: @MainActor () async -> Void
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
     /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
@@ -36,11 +37,15 @@ public final class SummaryModel {
     ///   it back to the cache after the bank data was wiped.
     /// - Parameter onMismatch: called in DEBUG builds only, with a line for the log, when the totals computed on the
     ///   phone differ from `/api/summary`. Nothing is shown to the user (#19).
+    /// - Parameter didRefresh: awaited after every successful refresh: the other models that show the same accounts
+    ///   reload with it (`WealthSession`, #117).
     public init(
         client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
-        onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) }
+        onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) },
+        didRefresh: @escaping @MainActor () async -> Void = {}
     ) {
+        self.didRefresh = didRefresh
         self.isCurrent = isCurrent
         self.onMismatch = onMismatch
         self.client = client
@@ -121,6 +126,7 @@ public final class SummaryModel {
                     summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
             syncMessage = nil
+            await didRefresh()
         } catch .cancelled {
             return
         } catch {
