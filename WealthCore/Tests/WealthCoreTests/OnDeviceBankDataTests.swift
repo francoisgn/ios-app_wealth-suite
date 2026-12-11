@@ -22,6 +22,19 @@ struct OnDeviceBankDataTests {
         #expect(left == ["unrelated.txt"])
     }
 
+    @Test("an order saved by the production store (Application Support folder) is removed by the certificate wipe")
+    func wipeRemovesSavedOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "agent-r0nav-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileAccountOrderStore(directory: directory)
+        #expect(store.save(AccountOrder(groups: ["Savings"], accounts: ["Savings": [2, 1]])))
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
+        OnDeviceBankData.wipe(in: directory)
+        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
+        if case .absent = store.load() {} else { Issue.record("the order should be gone") }
+    }
+
     @Test("wipeBackendData (new address) removes the summary cache and the balance history, keeps the account order")
     func wipeBackendData() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(

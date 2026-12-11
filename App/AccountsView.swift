@@ -3,7 +3,7 @@ import WealthCore
 
 /// Accounts by group (#36): tabs "All" and one per non-empty group, totals per currency, a row per account, the
 /// connections in error on top, and a sheet to reorder groups and accounts. The list-and-detail navigation is #35: this
-/// screen is reached by the DEBUG launch argument `-accounts` for now (see `RootView`).
+/// screen is pushed from the summary (#76); the caller owns the `NavigationStack`.
 struct AccountsView: View {
     let model: AccountsModel
     @State private var tab: AccountsPresentation.Tab
@@ -16,45 +16,43 @@ struct AccountsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    banners
-                    if let presentation = model.presentation {
-                        if presentation.groups.isEmpty {
-                            Text("No account yet.")
-                                .font(.callout)
-                                .foregroundStyle(Theme.textSecondary)
-                        } else {
-                            TabBar(tabs: presentation.tabs, selection: $tab)
-                            content(presentation)
-                        }
-                    } else if model.isLoading {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-                    } else if model.error == nil {
-                        Text("Pull down to load your accounts.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                banners
+                if let presentation = model.presentation {
+                    if presentation.groups.isEmpty {
+                        Text("No account yet.")
                             .font(.callout)
                             .foregroundStyle(Theme.textSecondary)
+                    } else {
+                        TabBar(tabs: presentation.tabs, selection: $tab)
+                        content(presentation)
                     }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(Theme.background)
-            .navigationTitle("Accounts")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Reorder", systemImage: "arrow.up.arrow.down") { isReordering = true }
-                        .disabled(model.presentation?.groups.isEmpty ?? true)
+                } else if model.isLoading {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                } else if model.error == nil {
+                    Text("Pull down to load your accounts.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
-            .refreshable { await model.refresh() }
-            .task { if model.presentation == nil { await model.refresh() } }
-            .sheet(isPresented: $isReordering) { ReorderSheet(model: model) }
-            .onChange(of: model.presentation?.tabs) { _, tabs in
-                // A group that emptied or an account that left: never stay on a tab that no longer exists.
-                if let tabs, !tabs.contains(tab) { tab = .all }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.background)
+        .navigationTitle("Accounts")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Reorder", systemImage: "arrow.up.arrow.down") { isReordering = true }
+                    .disabled(model.presentation?.groups.isEmpty ?? true)
             }
+        }
+        .refreshable { await model.refresh() }
+        .task { if model.presentation == nil { await model.refresh() } }
+        .sheet(isPresented: $isReordering) { ReorderSheet(model: model) }
+        .onChange(of: model.presentation?.tabs) { _, tabs in
+            // A group that emptied or an account that left: never stay on a tab that no longer exists.
+            if let tabs, !tabs.contains(tab) { tab = .all }
         }
     }
 
