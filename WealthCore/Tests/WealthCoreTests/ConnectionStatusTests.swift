@@ -1,0 +1,107 @@
+import Foundation
+import Testing
+
+@testable import WealthCore
+
+private func connection(id: Int = 1, connector: String? = "Banque Test", state: String?, error: String? = nil)
+    -> Connection
+{
+    Connection(id: id, connector: connector, state: state, error: error, lastUpdate: nil)
+}
+
+// States: https://docs.powens.com/api-reference/user-connections/connections.md#connectionstate-values
+@Suite("Connection.status (Powens ConnectionState in words)")
+struct ConnectionStatusTests {
+    static let userAction = [
+        "SCARequired", "webauthRequired", "additionalInformationNeeded", "decoupled", "actionNeeded",
+        "passwordExpired", "wrongpass",
+    ]
+    static let retry = ["validating", "rateLimiting", "websiteUnavailable", "bug"]
+
+    @Test("a documented state that needs the user says so, in words, and keeps its code apart", arguments: userAction)
+    func userActionStates(state: String) throws {
+        let status = try #require(connection(state: state).status)
+        #expect(status.kind == .userAction)
+        #expect(status.text.hasPrefix("Needs your action."))
+        #expect(!status.text.contains(state))
+        #expect(status.code == state)
+    }
+
+    @Test("a documented state the user cannot fix does not ask for action", arguments: retry)
+    func retryStates(state: String) throws {
+        let status = try #require(connection(state: state).status)
+        #expect(status.kind == .retry)
+        #expect(!status.text.contains("Needs your action"))
+        #expect(!status.text.contains(state))
+    }
+
+    @Test("websiteUnavailable: the bank site is down and the sync retries on its own")
+    func websiteUnavailable() throws {
+        let status = try #require(connection(state: "websiteUnavailable").status)
+        #expect(status.text == "The bank's website is unavailable. The sync retries on its own.")
+    }
+
+    @Test("notSupported: nothing to retry, nothing to do")
+    func notSupported() throws {
+        let status = try #require(connection(state: "notSupported").status)
+        #expect(status.kind == .other)
+        #expect(!status.text.contains("Needs your action") && !status.text.contains("retries"))
+    }
+
+    @Test("an unknown state gets the neutral text and is not a request for action")
+    func unknown() throws {
+        let status = try #require(connection(state: "someFutureState").status)
+        #expect(status.kind == .other)
+        #expect(status.text == "Sync problem at the bank.")
+        #expect(status.code == "someFutureState")
+    }
+
+    @Test("null and empty mean a successful sync: no status")
+    func none() {
+        #expect(connection(state: nil).status == nil)
+        #expect(connection(state: "", error: "").status == nil)
+    }
+
+    @Test("the deprecated `error` field is read when `state` is empty; the code is matched case-insensitively")
+    func errorAndCase() throws {
+        #expect(try #require(connection(state: nil, error: "wrongpass").status).kind == .userAction)
+        #expect(try #require(connection(state: "wrongPass").status).kind == .userAction)
+    }
+
+    @Test("when `state` and `error` disagree, a state that needs the user wins (as needsAttention)")
+    func userActionWins() throws {
+        let status = try #require(connection(state: "websiteUnavailable", error: "wrongpass").status)
+        #expect(status.kind == .userAction && status.code == "wrongpass")
+    }
+
+    @Test("`kind == .userAction` agrees with `needsAttention` for every documented state and an unknown one")
+    func agreesWithNeedsAttention() {
+        for state in Self.userAction + Self.retry + ["notSupported", "someFutureState"] {
+            let c = connection(state: state)
+            #expect((c.status?.kind == .userAction) == c.needsAttention, "\(state)")
+        }
+    }
+
+    @Test("the VoiceOver hint carries the raw code, the text does not")
+    func hint() throws {
+        let status = try #require(connection(state: "websiteUnavailable").status)
+        #expect(status.accessibilityHint == "Powens state: websiteUnavailable")
+    }
+}
+
+@Suite("SummaryPresentation.problems")
+struct ConnectionProblemsTests {
+    @Test("every connection with a state is listed, in backend order; the healthy one is not")
+    func problems() throws {
+        let json = """
+            {"net_worth": {"EUR": 1}, "accounts": 1, "last_webhook_at": "2026-12-07T15:15:16.288195+00:00",
+             "connections": [{"id": 1, "state": null}, {"id": 2, "connector": "BoursoBank", "state": "websiteUnavailable"},
+                             {"id": 3, "error": "wrongpass"}]}
+            """
+        let p = SummaryPresentation(try Summary.decode(Data(json.utf8)), locale: Locale(identifier: "en_US"))
+        #expect(p.problems.map(\.id) == [2, 3])
+        #expect(p.problems.map(\.name) == ["BoursoBank", "Bank #3"])
+        #expect(p.problems.map(\.status.kind) == [.retry, .userAction])
+        #expect(p.attention.map(\.id) == [3])
+    }
+}
