@@ -26,6 +26,9 @@ public final class AccountsModel {
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
     /// store is read again before any write, and never written over while it stays unreadable.
     private var orderWasRead = false
+    /// The reorders made while the order could not be read: replayed, in order, on top of the stored order once it can
+    /// be (as `InvestmentsModel` does), then saved.
+    private var unsaved: [(inout AccountOrder) -> Void] = []
 
     public init(client: APIClient, store: any AccountOrderStore, locale: Locale = .current) {
         self.client = client
@@ -36,21 +39,31 @@ public final class AccountsModel {
 
     /// Reads the stored order while it has not been read yet: the model is built at launch, when the file may be
     /// locked (complete Data Protection), so a later refresh or write reads it again.
-    private func readOrderIfNeeded() {
-        guard !orderWasRead else { return }
+    /// - Returns: true when this call read it after an earlier failure; `order` then holds the stored order with
+    ///   this session's reorders replayed on top, and the caller saves it.
+    @discardableResult
+    private func readOrderIfNeeded() -> Bool {
+        guard !orderWasRead else { return false }
         switch store.load() {
-        case .stored(let saved):
+        case .stored(var saved):
+            for earlier in unsaved { earlier(&saved) }
             order = saved
-            orderWasRead = true
-        case .absent, .corrupt: orderWasRead = true
-        case .unavailable: break
+        case .absent, .corrupt:
+            for earlier in unsaved { earlier(&order) }
+        case .unavailable: return false
         }
+        orderWasRead = true
+        return true
     }
 
     public func refresh() async {
         isLoading = true
         defer { isLoading = false }
-        readOrderIfNeeded()
+        if readOrderIfNeeded() {
+            if !unsaved.isEmpty { orderIsSaved = store.save(order) }
+            unsaved = []
+            if !accounts.isEmpty { rebuild() }
+        }
         do {
             accounts = try await client.accounts()
             rebuild()
@@ -85,9 +98,10 @@ public final class AccountsModel {
         commit { $0.accounts[group.rawValue] = ids }
     }
 
-    private func commit(_ change: (inout AccountOrder) -> Void) {
-        readOrderIfNeeded()
+    private func commit(_ change: @escaping (inout AccountOrder) -> Void) {
+        if readOrderIfNeeded() { unsaved = [] }
         change(&order)
+        if !orderWasRead { unsaved.append(change) }
         rebuild()
         orderIsSaved = orderWasRead && store.save(order)
     }

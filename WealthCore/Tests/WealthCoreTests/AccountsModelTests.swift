@@ -158,4 +158,29 @@ private func model(
         m.moveAccounts(in: .current, fromOffsets: [1], toOffset: 0)
         #expect(store.saved.isEmpty && !m.orderIsSaved)
     }
+
+    @Test func reorderMadeWhileUnreadableIsReplayedWhenTheStoreCanBeRead() async throws {
+        let store = MemoryOrderStore(.unavailable)
+        let m = try model(store: store)
+        await m.refresh()
+        m.moveAccounts(in: .current, fromOffsets: [1], toOffset: 0)
+        #expect(m.presentation?.rows(for: .group(.current)).map(\.id) == [2, 1] && !m.orderIsSaved)
+        // The phone unlocks: the stored order (another group) is read, the reorder is kept on top and saved.
+        store.result = .stored(AccountOrder(accounts: ["savings": [3]]))
+        await m.refresh()
+        #expect(m.presentation?.rows(for: .group(.current)).map(\.id) == [2, 1])
+        #expect(m.orderIsSaved)
+        #expect(store.saved.last?.accounts["current"] == [2, 1])
+        #expect(store.saved.last?.accounts["savings"] == [3])
+    }
+
+    @Test func warningStaysWhileTheStoreIsStillUnreadable() async throws {
+        let store = MemoryOrderStore(.unavailable)
+        let m = try model(store: store)
+        await m.refresh()
+        m.moveAccounts(in: .current, fromOffsets: [1], toOffset: 0)
+        await m.refresh()
+        #expect(m.presentation?.rows(for: .group(.current)).map(\.id) == [2, 1])
+        #expect(!m.orderIsSaved && store.saved.isEmpty)
+    }
 }
