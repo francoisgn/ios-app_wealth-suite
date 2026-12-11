@@ -30,6 +30,9 @@ public struct SummaryPresentation: Equatable, Sendable {
     public let lastWebhookAt: Date?
     /// Connections the user has to repair, in backend order (`Connection.needsAttention`, rule to confirm in #3).
     public let attention: [Connection]
+    /// Every connection with a state, in words (`Connection.status`): those the user must act on and those that
+    /// wait or retry.
+    public let problems: [ConnectionProblem]
 
     /// The backend has not received any webhook yet (`last_webhook_at` is null): the first bank sync is pending.
     /// A date the app cannot parse still counts as received, so the totals are never hidden by a format change.
@@ -81,6 +84,11 @@ public struct SummaryPresentation: Equatable, Sendable {
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
         isWaitingFirstSync = summary.lastWebhookAt == nil
         attention = summary.connections.filter(\.needsAttention)
+        problems = summary.connections.compactMap { connection in
+            connection.status.map {
+                ConnectionProblem(id: connection.id, name: connection.connector ?? "Bank #\(connection.id)", status: $0)
+            }
+        }
     }
 
     static func format(_ amount: Decimal, _ code: String, _ locale: Locale) -> String {
