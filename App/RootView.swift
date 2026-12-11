@@ -7,7 +7,7 @@ import WealthCore
 /// certificate.
 struct RootView: View {
     @State private var setup: SetupModel
-    @State private var session: Session?
+    @State private var session: WealthSession?
     #if DEBUG
         @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
     #endif
@@ -48,14 +48,6 @@ struct RootView: View {
         }
     }
 
-    /// The models that share one backend client. All three are rebuilt together whenever `setup.revision` changes, so
-    /// no screen keeps another backend's data (#47, #76).
-    struct Session {
-        let summary: SummaryModel
-        let banks: BankConnectionsModel
-        let accounts: AccountsModel
-    }
-
     /// UserDefaults key of the backend address; set by the settings screen (#6). Not a secret: the hostname stays on the
     /// device, never in git.
     static let backendURLKey = "backendURL"
@@ -85,17 +77,15 @@ struct RootView: View {
         }
     #endif
 
-    private static func makeSession(_ setup: SetupModel) -> Session? {
+    private static func makeSession(_ setup: SetupModel) -> WealthSession? {
         let directory = URL.applicationSupportDirectory
         #if DEBUG
             // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate. The
             // order lives in its own folder, so a screenshot run never touches a real saved order.
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
                 let client = FixtureTransport.client()
-                return Session(
-                    summary: SummaryModel(client: client), banks: BankConnectionsModel(client: client),
-                    accounts: AccountsModel(
-                        client: client, store: FileAccountOrderStore(directory: directory.appending(path: "fixtures"))))
+                return WealthSession(
+                    client: client, orderStore: FileAccountOrderStore(directory: directory.appending(path: "fixtures")))
             }
         #endif
         let cache = FileSummaryCache(directory: directory)
@@ -113,11 +103,10 @@ struct RootView: View {
             hasIdentity: { store.load() != nil })
         // A refresh still in flight when the setup changes again (new address, certificate deleted) drops its answer.
         let revision = setup.revision
-        return Session(
-            summary: SummaryModel(client: client, cache: cache, isCurrent: { setup.revision == revision }),
-            banks: BankConnectionsModel(client: client),
-            // The same folder `OnDeviceBankData.wipe` cleans: the order goes with the certificate.
-            accounts: AccountsModel(client: client, store: FileAccountOrderStore(directory: directory)))
+        // The order lives in the same folder `OnDeviceBankData.wipe` cleans: it goes with the certificate.
+        return WealthSession(
+            client: client, orderStore: FileAccountOrderStore(directory: directory), cache: cache,
+            isCurrent: { setup.revision == revision })
     }
 }
 

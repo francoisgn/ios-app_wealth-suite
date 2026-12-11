@@ -48,7 +48,8 @@ struct AccountsView: View {
             }
         }
         .refreshable { await model.refresh() }
-        .task { if model.presentation == nil { await model.refresh() } }
+        // Every time the screen opens: the accounts the summary totals use may have changed since the last load (#117).
+        .task { await model.refresh() }
         .sheet(isPresented: $isReordering) { ReorderSheet(model: model) }
         .onChange(of: model.presentation?.tabs) { _, tabs in
             // A group that emptied or an account that left: never stay on a tab that no longer exists.
@@ -63,9 +64,15 @@ struct AccountsView: View {
                 systemImage: "exclamationmark.triangle")
         }
         if let error = model.error {
-            Banner(
-                text: model.presentation == nil ? error.userMessage : error.userMessage + " Showing the last values.",
-                systemImage: "wifi.exclamationmark")
+            // The age moves with the clock, as on the summary.
+            TimelineView(.everyMinute) { context in
+                Banner(
+                    text: model.presentation == nil
+                        ? error.userMessage
+                        : error.userMessage + " Showing the last values. "
+                            + (model.staleNotice(at: context.date) ?? ""),
+                    systemImage: "wifi.exclamationmark")
+            }
         }
         if !model.orderIsSaved {
             Banner(
