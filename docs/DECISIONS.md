@@ -13,6 +13,9 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-11 | profiles.scope | Several backend profiles (several people, a dev backend), only one active at a time, never a combined view across profiles. | operator in chat, 2026-12-11, on #85: "plusieurs personne, un backend de dev.. aucune vue commune un seul profil actif à la fois" | in force |
+| 2026-12-11 | profiles.max | At most 5 profiles in total (each with its own on-device cache); the settings show the storage used per profile so the user can choose what to remove. | operator in chat, 2026-12-11, on #85: "5 cache max total pas par profil, mais display par profil pour orienter les choix" | in force |
+| 2026-12-11 | profiles.switch | The active profile is switched in Settings only, not from the summary. | operator in chat, 2026-12-11, on #85: "réglages uniquement" | in force |
 | 2026-12-11 | roadmap.critical-path | Before any new lot, the blockers of the earliest open release (an unmerged PR, a deploy, an operator step) are listed and pushed first; new work starts only where it does not wait on them. | chat with the operator, 2026-12-11 (after the App Store / demo misprioritisation) | in force |
 | 2026-12-11 | roadmap.request-triage | A new request is placed in the release where its prerequisites exist, not in the current one because it was just asked; it enters the current release only if it unblocks it; when the timing is unclear, ask. | chat with the operator, 2026-12-11 (after the App Store / demo misprioritisation) | in force |
 | 2026-12-11 | roadmap.content-before-packaging | Packaging (demo mode, App Store, store assets, icon, marketing) comes after the content it packages: it is scheduled only once the screens it shows exist on the device; a demo shows what has shipped. | chat with the operator, 2026-12-11 (after the App Store / demo misprioritisation) | in force |
