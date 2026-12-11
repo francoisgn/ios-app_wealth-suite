@@ -149,6 +149,12 @@ private struct TotalsCard: View {
             }
             // Redrawn every minute, so the age moves while the screen stays open.
             TimelineView(.everyMinute) { context in
+                // The totals come from accounts older than the summary (the last refresh could not fetch them).
+                if let notice = model.accountsNotice(at: context.date) {
+                    Label(notice, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.warning)
+                }
                 if let age = model.dataAge(at: context.date) {
                     Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
                         .font(.footnote)

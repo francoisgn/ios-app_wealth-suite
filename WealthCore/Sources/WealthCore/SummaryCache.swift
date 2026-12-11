@@ -8,11 +8,15 @@ public struct CachedSummary: Codable, Equatable, Sendable {
     /// The last `GET /api/accounts` rows, the source of the totals the phone computes (#19). Optional: a file written
     /// by an earlier version has none, and loads as before.
     public let accounts: [Account]?
+    /// When `accounts` were fetched (phone clock). Older than `fetchedAt` when the last refresh could not get them:
+    /// the totals are then older than the summary, and the screen says so. Optional: nil reads as `fetchedAt`.
+    public let accountsFetchedAt: Date?
 
-    public init(summary: Summary, fetchedAt: Date, accounts: [Account]? = nil) {
+    public init(summary: Summary, fetchedAt: Date, accounts: [Account]? = nil, accountsFetchedAt: Date? = nil) {
         self.summary = summary
         self.fetchedAt = fetchedAt
         self.accounts = accounts
+        self.accountsFetchedAt = accountsFetchedAt
     }
 }
 

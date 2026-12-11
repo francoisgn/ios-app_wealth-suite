@@ -26,6 +26,9 @@ public final class SummaryModel {
     private let onMismatch: @MainActor (String) -> Void
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
+    /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
+    private var accountsFetchedAt: Date?
+    private var summaryFetchedAt: Date?
 
     /// - Parameter cache: the last summary is shown from it at once, and every successful refresh is written to it.
     /// - Parameter isCurrent: false once the address or the certificate this model was built for has changed (or the
@@ -46,11 +49,23 @@ public final class SummaryModel {
         self.now = now
         let cached = cache?.load()
         accounts = cached?.accounts
-        // A cache from before the accounts were kept has none: the backend's totals, without the fallback line.
+        summaryFetchedAt = cached?.fetchedAt
+        accountsFetchedAt = cached?.accountsFetchedAt ?? cached?.fetchedAt
+        // No cached accounts (a refresh could not get them, or a file from before they were kept): the backend's
+        // totals, with the "not checked" line, as after the failed refresh itself (summary.accounts-fallback).
         presentation = cached.map { value in
             value.accounts.map { SummaryPresentation(value.summary, totals: AccountTotals($0), locale: locale) }
-                ?? SummaryPresentation(value.summary, locale: locale)
+                ?? SummaryPresentation(accountsUnavailable: value.summary, locale: locale)
         }
+    }
+
+    /// A line under the totals when they come from accounts older than the summary beside them (the last refresh
+    /// could not fetch the accounts): says how old the totals are. nil when the accounts are as fresh as the summary.
+    public func accountsNotice(at date: Date) -> String? {
+        guard accounts != nil, let accountsFetchedAt, let summaryFetchedAt, accountsFetchedAt < summaryFetchedAt
+        else { return nil }
+        return
+            "Accounts could not be refreshed: the totals were last checked \(DataAge(from: accountsFetchedAt, to: date).phrase)."
     }
 
     /// Age of the data shown, from the backend's last webhook, now.
@@ -81,7 +96,8 @@ public final class SummaryModel {
             // the cached ones stand in; with none, the backend's totals are shown as such (summary.accounts-fallback).
             var fetched = false
             do {
-                accounts = try await client.accounts()
+                let rows = try await client.accounts()
+                accounts = rows
                 fetched = true
             } catch .cancelled {
                 return
@@ -96,7 +112,13 @@ public final class SummaryModel {
             } else {
                 presentation = SummaryPresentation(accountsUnavailable: summary, locale: locale)
             }
-            cache?.save(CachedSummary(summary: summary, fetchedAt: now(), accounts: accounts))
+            let stamp = now()
+            summaryFetchedAt = stamp
+            if fetched { accountsFetchedAt = stamp }  // else the accounts keep the time they were really fetched
+            if accounts == nil { accountsFetchedAt = nil }
+            cache?.save(
+                CachedSummary(
+                    summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
             syncMessage = nil
         } catch .cancelled {

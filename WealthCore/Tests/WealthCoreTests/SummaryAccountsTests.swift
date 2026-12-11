@@ -8,12 +8,15 @@ private final class Routes: Transport, @unchecked Sendable {
     var summary: Result<HTTPReply, APIError>
     var accounts: Result<HTTPReply, APIError>
     var paths: [String] = []
+    /// Runs when `/api/accounts` is called, before it answers.
+    var onAccounts: (() -> Void)?
     init(summary: Result<HTTPReply, APIError> = .success(ok(summaryJSON)), accounts: Result<HTTPReply, APIError>) {
         self.summary = summary
         self.accounts = accounts
     }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         paths.append(request.url.path)
+        if request.url.path == "/api/accounts" { onAccounts?() }
         return try (request.url.path == "/api/accounts" ? accounts : summary).get()
     }
 }
@@ -36,15 +39,26 @@ private final class Cache: SummaryCache, @unchecked Sendable {
     func save(_ value: CachedSummary) { stored = value }
 }
 
+private final class Clock: @unchecked Sendable {
+    var date = now
+}
+
+private let nextDay = ok(
+    #"{"net_worth": {"EUR": 900}, "accounts": 1, "last_webhook_at": "2026-12-08T15:15:16+00:00", "connections": []}"#)
+private let staleNotice = "Accounts could not be refreshed: the totals were last checked 1\u{A0}day ago."
+
 private final class Log: @unchecked Sendable {
     var lines: [String] = []
 }
 
 @MainActor
-private func model(_ t: Routes, cache: Cache? = nil, log: Log = Log()) throws -> SummaryModel {
+private func model(
+    _ t: Routes, cache: Cache? = nil, log: Log = Log(), clock: Clock? = nil
+) throws -> SummaryModel {
     SummaryModel(
         client: APIClient(baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
-        cache: cache, locale: Locale(identifier: "en_US"), now: { now }, onMismatch: { log.lines.append($0) })
+        cache: cache, locale: Locale(identifier: "en_US"), now: { clock?.date ?? now },
+        onMismatch: { log.lines.append($0) })
 }
 
 private let unavailable =
@@ -155,6 +169,102 @@ struct SummaryAccountsTests {
         #expect(m.presentation == nil && cache.stored == nil)
     }
 
+    @Test("accounts fail while the summary moved on: the old totals say how old they are, and keep their own time")
+    func staleAccounts() async throws {
+        let cache = Cache()
+        let clock = Clock()
+        let t = Routes(accounts: .success(twoAccounts))
+        let m = try model(t, cache: cache, clock: clock)
+        await m.refresh()
+        #expect(m.accountsNotice(at: clock.date) == nil)
+        clock.date = now.addingTimeInterval(86_400)
+        t.summary = .success(nextDay)
+        t.accounts = .failure(.unreachable)
+        await m.refresh()
+        #expect(m.presentation?.totals.map(\.text) == ["€150.25", "$9.00"])
+        #expect(m.accountsNotice(at: clock.date) == staleNotice)
+        #expect(cache.stored?.accountsFetchedAt == now)  // not re-stamped
+        #expect(cache.stored?.fetchedAt == clock.date)
+        clock.date = now.addingTimeInterval(3 * 86_400)
+        #expect(m.accountsNotice(at: clock.date)?.hasSuffix("3\u{A0}days ago.") == true)
+        t.accounts = .success(twoAccounts)
+        await m.refresh()
+        #expect(m.accountsNotice(at: clock.date) == nil && cache.stored?.accountsFetchedAt == clock.date)
+    }
+
+    @Test("the stale line survives a relaunch, and the next failed refresh")
+    func staleAfterRelaunch() async throws {
+        let cache = Cache()
+        let clock = Clock()
+        let t = Routes(accounts: .success(twoAccounts))
+        try await model(t, cache: cache, clock: clock).refresh()
+        clock.date = now.addingTimeInterval(86_400)
+        t.accounts = .failure(.unreachable)
+        try await model(t, cache: cache, clock: clock).refresh()
+        let relaunched = try model(t, cache: cache, clock: clock)
+        #expect(relaunched.accountsNotice(at: clock.date) == staleNotice)
+        await relaunched.refresh()
+        #expect(relaunched.accountsNotice(at: clock.date) == staleNotice)
+        #expect(relaunched.presentation?.totals.map(\.text) == ["€150.25", "$9.00"])
+    }
+
+    @Test("summary.accounts-fallback: the line survives a relaunch and a failed refresh")
+    func fallbackSurvivesRelaunch() async throws {
+        let cache = Cache()
+        let t = Routes(accounts: .failure(.unreachable))
+        try await model(t, cache: cache).refresh()
+        #expect(cache.stored?.accounts == nil)
+        let relaunched = try model(t, cache: cache)
+        #expect(relaunched.presentation?.totalsNotice == unavailable)
+        await relaunched.refresh()
+        #expect(relaunched.presentation?.totalsNotice == unavailable)
+        #expect(try model(t, cache: cache).presentation?.totalsNotice == unavailable)
+    }
+
+    @Test("a relaunch with cached accounts and an unreachable backend keeps the cached totals, not the fallback")
+    func cachedAccountsAtInit() async throws {
+        let summary = try Summary.decode(Data(summaryJSON.utf8))
+        let rows = try JSONDecoder().decode(AccountRows.self, from: twoAccounts.body).accounts
+        let m = try model(
+            Routes(accounts: .failure(.unreachable)),
+            cache: Cache(CachedSummary(summary: summary, fetchedAt: now, accounts: rows)))
+        await m.refresh()
+        #expect(m.presentation?.totals.map(\.text) == ["€150.25", "$9.00"])
+        #expect(m.presentation?.totalsNotice == nil)
+    }
+
+    @Test("a cancelled accounts call leaves the screen, the cache and the error as they were")
+    func cancelledChangesNothing() async throws {
+        let cache = Cache()
+        let clock = Clock()
+        let t = Routes(accounts: .success(twoAccounts))
+        let m = try model(t, cache: cache, clock: clock)
+        await m.refresh()
+        let before = cache.stored
+        clock.date = now.addingTimeInterval(86_400)
+        t.summary = .success(nextDay)
+        t.accounts = .failure(.cancelled)
+        await m.refresh()
+        #expect(cache.stored == before)
+        #expect(m.accountsNotice(at: clock.date) == nil)
+        #expect(m.presentation?.lastWebhookAt == before?.summary.lastWebhookAt.flatMap(BackendDate.parse))
+    }
+
+    @Test("a refresh whose setup changed during the accounts call shows and caches nothing")
+    func staleDuringAccounts() async throws {
+        final class Current: @unchecked Sendable { var value = true }
+        let current = Current()
+        let cache = Cache()
+        let t = Routes(accounts: .success(twoAccounts))
+        t.onAccounts = { current.value = false }
+        let m = SummaryModel(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
+            cache: cache, locale: Locale(identifier: "en_US"), now: { now }, isCurrent: { current.value })
+        await m.refresh()
+        #expect(m.presentation == nil && cache.stored == nil)
+    }
+
     #if DEBUG
         @Test("a difference with /api/summary is logged, without any amount; nothing is shown")
         func mismatchLog() async throws {
@@ -179,6 +289,18 @@ struct SummaryAccountsTests {
         func noLogOnFallback() async throws {
             let log = Log()
             try await model(Routes(accounts: .failure(.unreachable)), log: log).refresh()
+            #expect(log.lines.isEmpty)
+        }
+
+        @Test("nothing is logged when the accounts failed and only cached ones, which differ, are used")
+        func noLogOnCachedAccounts() async throws {
+            let log = Log()
+            let cache = Cache()
+            let t = Routes(accounts: .success(twoAccounts))
+            try await model(t, cache: cache, log: log).refresh()
+            log.lines = []
+            t.accounts = .failure(.unreachable)
+            try await model(t, cache: cache, log: log).refresh()
             #expect(log.lines.isEmpty)
         }
     #endif
