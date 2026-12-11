@@ -53,8 +53,8 @@ the screens come next.
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Transactions kept on the phone, pulled by cursor (changes and deletions only) | `GET /api/transactions/feed` | 🔵 mirror written and tested on Linux (`TransactionMirror`, in memory; on-disk store with #18) |
 | Investments: positions per tax envelope, allocation by asset class and by envelope, defaults from the bank data that you can correct | `GET /api/accounts`, `GET /api/investments` | 🔵 screen written and built on the Mac (synthetic data); not reachable from the app yet: #32 opens it (DEBUG launch argument `-investmentsFixtures` until then) |
-| Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | ⚪ to do |
-| Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen |
+| Add or repair a bank connection | `POST /api/webview/{connect,reconnect,manage}` + `patrimoine://powens-callback` | 🔵 flow and callback parsing Linux-tested (`BankConnectionsModel`, `PowensCallback`), "Banks" screen built on the Mac and captured with fixtures (Debug launch argument `-bankConnectionsFixtures`); opened from the summary screen (#15) with the real API client in #47 |
+| Refresh now | `POST /api/sync` | 🔵 "Refresh banks" on the summary screen; also after each bank flow |
 | Client certificate import (`.p12` → Keychain), certificate shown (CN, expiry, 30-day warning), re-import, delete | — | 🔵 first-launch and settings screens written, checked on the simulator with a synthetic `.p12` (`SetupModel` Linux-tested); the real `.p12` on the iPhone to check |
 | Backend address (https only), changed from the settings sheet without relaunch | — | 🔵 same screens, same check |
 | API client (all routes above, typed errors, mTLS) | `/api/*` | 🔵 client written (Linux-tested, iOS transport to build on the Mac), screens with the app target |

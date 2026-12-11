@@ -10,8 +10,15 @@ struct WealthManagerApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
+                // `-bankConnectionsFixtures`: the bank connections screen (#34) on invented data, for screenshots.
                 // `-investmentsFixtures`: the investments screen (#25) on synthetic data, for simulator screenshots.
-                if InvestmentsFixtureRoot.isRequested { InvestmentsFixtureRoot() } else { root }
+                if BankConnectionsFixtureRoot.isRequested {
+                    BankConnectionsFixtureRoot()
+                } else if InvestmentsFixtureRoot.isRequested {
+                    InvestmentsFixtureRoot()
+                } else {
+                    root
+                }
             #else
                 root
             #endif
