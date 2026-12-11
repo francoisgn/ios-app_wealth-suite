@@ -212,7 +212,16 @@ private struct AmountRow: View {
 
 private struct AttentionCard: View {
     let presentation: SummaryPresentation
-    private var connections: [Connection] { presentation.attention }
+    private var problems: [ConnectionProblem] { presentation.problems }
+
+    /// `clock` promises a retry: only `.retry` gets it; `.other` (not supported, unknown) has none to promise.
+    private func icon(for kind: ConnectionStatus.Kind) -> String {
+        switch kind {
+        case .userAction: "exclamationmark.circle"
+        case .retry: "clock"
+        case .other: "questionmark.circle"
+        }
+    }
 
     var body: some View {
         Card {
@@ -222,28 +231,32 @@ private struct AttentionCard: View {
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
                 .font(.subheadline)
                 .foregroundStyle(Theme.text)
-            if connections.isEmpty {
+            if problems.isEmpty {
                 Label("All connections are up to date.", systemImage: "checkmark.circle")
                     .foregroundStyle(Theme.positive)
             } else {
-                ForEach(connections) { connection in
+                ForEach(problems) { problem in
+                    let needsUser = problem.status.kind == .userAction
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(connection.connector ?? "Bank #\(connection.id)", systemImage: "exclamationmark.circle")
+                        Label(problem.name, systemImage: icon(for: problem.status.kind))
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.warning)
-                        Text(connection.state ?? connection.error ?? "")
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(Theme.textSecondary)
-                        Text("Needs your action to sync again.")
+                            .foregroundStyle(needsUser ? Theme.warning : Theme.textSecondary)
+                        // Words only: the raw Powens code stays in the VoiceOver hint (#84).
+                        Text(problem.status.text)
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
+                    .accessibilityHint(problem.status.accessibilityHint)
                 }
-                // The Repair button is on the Banks screen: this leads straight to it.
+                // The Repair button is on the Banks screen: this leads straight to it. "Repair" only when the
+                // user can act (#84); a bank-side outage just opens Banks.
                 NavigationLink(value: SummaryView.Destination.banks) {
-                    Label("Open Banks to repair", systemImage: "wrench.and.screwdriver")
-                        .frame(minHeight: 44)
+                    Label(
+                        problems.contains { $0.status.kind == .userAction } ? "Open Banks to repair" : "Open Banks",
+                        systemImage: "wrench.and.screwdriver"
+                    )
+                    .frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
             }
