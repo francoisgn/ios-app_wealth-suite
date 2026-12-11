@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit (.harness/docs/REVIEW-ROUNDS.md › Recommended CodeRabbit configuration). The review is requested by
+# .github/workflows/coderabbit-trigger.yml (free tier: no automatic review under 10 stars); these keys keep it to
+# ready PRs once automatic reviews start. Project file, not synced by the harness (.harness/config.json › exclude).
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false                    # like the CI: nothing on a draft
+    auto_incremental_review: false   # one review per ready head
+    base_branches:
+      - "^develop$"                  # the default branch; hotfix/* PRs to beta or master are asked for by the trigger
+  path_filters:
+    - "!.harness/**"                 # vendored harness, reviewed in its own repository
+    - "!.claude/agents/**"
+    - "!.claude/skills/**"
+    - "!**/*.png"
+    - "!**/*.svg"
+    - "!**/*.excalidraw"
+    - "!docs/diagrams/*.json"
+  path_instructions:
+    - path: "WealthCore/Sources/**"
+      instructions: >-
+        No UI and no SwiftUI here: this package is tested on Linux. Decoding stays tolerant (unknown fields ignored,
+        new fields optional). The API contract is the backend README: flag any guessed field.
+    - path: "WealthCore/Tests/**"
+      instructions: >-
+        Swift Testing. Fixtures use synthetic values only: no real amount, name, IBAN, hostname, IP or certificate.
+    - path: "App/**"
+      instructions: >-
+        Thin SwiftUI views, logic in WealthCore. The .p12 and its password live in the Keychain only; nothing
+        sensitive in logs, previews or UserDefaults.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Actions pinned by full SHA with the version in a comment, minimal permissions per job, persist-credentials:
+        false, timeout-minutes on every job, no event expression inside run:, no pull_request_target with a checkout.
+  tools:
+    swiftlint:
+      enabled: false                 # swift-format only (docs/DECISIONS.md)
+chat:
+  auto_reply: true

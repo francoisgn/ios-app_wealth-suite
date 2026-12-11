@@ -30,8 +30,9 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - iOS-only code (`#if os(iOS)`, `KeychainIdentity.swift`, `URLSessionTransport.swift`) is compiled by neither `swift test` on Linux nor on
   macOS. On the Mac: `cd WealthCore && xcodebuild build -scheme WealthCore -destination 'generic/platform=iOS Simulator'
   CODE_SIGNING_ALLOWED=NO`.
-- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift format lint --strict`
-  + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on ready-for-review PRs or the `ci: full` label.
+- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, markdownlint; gitleaks runs in the `secrets` job) +
+  `swift format lint --strict` + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on
+  ready-for-review PRs or the `ci: full` label. Nothing runs on a draft (Branches and CI below).
 - Formatting: swift-format only (`.swift-format`, 4 spaces, 120 columns), no SwiftLint (`docs/DECISIONS.md`).
 
 ## Project conventions
@@ -67,15 +68,31 @@ hotfix/* (from master) ──PR──▶ master, then the same hotfix/* branch �
   `master` ([docs/DELIVERY.md](docs/DELIVERY.md) §5). `branch-flow.yml` refuses any other PR to `beta` or
   `master`; towards `develop`, nothing is enforced automatically.
 - No direct push, force-push or deletion on `develop`, `beta`, `master`: rulesets versioned in
-  `.github/repo-settings.json` (`develop`: squash only, checks `pre-commit`, `secrets`, `wealthcore` required;
-  `beta`, `master`: merge commit only), applied by the operator with `.harness/scripts/repo-settings.py --apply`.
+  `.github/repo-settings.json` (`develop`: squash only, linear history, checks `scope`, `pre-commit`, `secrets`,
+  `wealthcore`, `dependency-review`, `codeql-actions`, `codeql-swift`, `app / build` required; `beta`, `master`: merge
+  commit only, check `Allowed source branch` required; tags `v*`: no deletion, no update; admin bypass only through a
+  PR), applied by the operator with `.harness/scripts/repo-settings.py --apply`. Security settings the script does not
+  manage (private vulnerability reporting, Dependabot alerts and security updates, secret scanning, immutable releases)
+  are listed under `$security` in the same file and applied with `gh api`.
 - A merge into `beta` ships to TestFlight (Xcode Cloud workflow "TestFlight (beta)"); a merge into `master` will go
   to the App Store once that step is wired: [docs/DELIVERY.md](docs/DELIVERY.md).
 
-CI: `.github/workflows/ci.yml` (push to `develop`, `beta`, `master` and every PR, whatever its base)
-(pre-commit, gitleaks full history, `wealthcore` = swift-format + `swift test` in the Swift image, `app` = macOS build
-via `app-build.yml`, after the Linux jobs, on "Ready for review" or the `ci: full` label on a draft, skipped when
-neither the app nor WealthCore changed, CI-BUDGET.md §2).
+CI (`.github/workflows/`, #114): checks run **once**, on the PR to `develop` when it is ready for review; a
+promotion is never re-tested.
+
+| Event | What runs |
+|---|---|
+| push to a work branch, draft PR | nothing (`scope` only, seconds); `ci: full` label on a draft = treated as ready |
+| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed: `app / build`, `codeql-swift`. `coderabbit-trigger.yml` asks CodeRabbit for a review |
+| `converted_to_draft` | cancels the run in progress |
+| PR `develop` → `beta`, `beta` → `master` | `branch-flow.yml` only ("Allowed source branch") |
+| push to `develop` | CodeQL only (baseline of code scanning; Swift only if Swift code changed) |
+| push to `beta`, `master` | nothing on GitHub (Xcode Cloud) |
+| weekly | CodeQL + `secrets` (`ci.yml`), `scorecard.yml`, `pre-commit-autoupdate.yml`, Dependabot (`github-actions`, grouped) |
+
+A skipped job counts as green for a required check: a docs-only PR stays mergeable; `scope` failing blocks the merge.
+CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
+the trigger workflow posts `@coderabbitai review` (secret `CODERABBIT_TRIGGER_TOKEN` used when present).
 
 ## Project-specific labels
 `area: api-client` (networking, mTLS, backend contract), `area: ui` (SwiftUI screens).

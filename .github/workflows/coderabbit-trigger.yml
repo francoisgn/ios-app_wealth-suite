@@ -1,0 +1,39 @@
+name: CodeRabbit trigger
+
+# CodeRabbit is installed, but its free open-source tier gives no automatic review to a repository under 10 stars
+# (its skip notice on every PR). This workflow asks for the review once a PR is reviewable: ready (never a draft), to
+# develop, or a hotfix/* to beta or master; not Dependabot, not a fork (no secret there, and no write token).
+# A burst of pushes posts once: the job waits, and a newer event cancels the waiting one.
+# Token: the optional secret CODERABBIT_TRIGGER_TOKEN (fine-grained PAT of the owner, "Pull requests: write" on this
+# repository) when CodeRabbit ignores the comment of github-actions[bot]; GITHUB_TOKEN otherwise. Not a required check.
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.base_ref == 'develop' || startsWith(github.head_ref, 'hotfix/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: coderabbit-trigger-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Ask CodeRabbit for a review of the head
+        env:
+          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          sleep 90   # let a burst of pushes settle: a newer run cancels this one
+          printf '@coderabbitai review\n\nHead: %s\n' "$HEAD_SHA" > body.md
+          gh pr comment "$PR" --repo "$REPO" --body-file body.md

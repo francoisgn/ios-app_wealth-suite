@@ -1,27 +1,95 @@
 name: CI
 
-# Linux, a few minutes per run: pre-commit hooks (safety net for --no-verify and web edits), the full-history secret
-# scan, swift-format and the tests of the WealthCore package. macOS (10x the minutes): the app build, on PRs that are
-# ready for review only, never on drafts (.harness/docs/CI-BUDGET.md §2).
-# Model A (CLAUDE.md › Branches): pushes to the three long-lived branches, and every PR, whatever its base (feature PRs
-# to develop, promotions develop → beta → master, hotfix/* → master).
+# One workflow for every check of the repository (CLAUDE.md › Branches and CI, .harness/docs/CI-BUDGET.md §2):
+# - PR to develop (or hotfix/* to beta or master) that is ready for review: full verification. Linux: pre-commit,
+#   secrets (gitleaks over the full history, the only gitleaks run of CI), wealthcore (swift-format + swift test),
+#   dependency-review (SCA), codeql-actions (SAST). macOS, after the Linux jobs and only when the app or WealthCore
+#   changed: app (unsigned build) and codeql-swift (SAST).
+# - Draft PR: only the `scope` job (seconds); the `ci: full` label makes a draft a ready one for this workflow.
+# - Promotion PR develop → beta, beta → master: nothing here (branch-flow.yml is the only check, the code was verified
+#   on its PR to develop and is never re-tested).
+# - Push to develop: CodeQL only, so code scanning has a baseline on the default branch. Push to beta or master:
+#   nothing (Xcode Cloud archives and ships).
+# - Weekly: CodeQL and the history secret scan (new rules or advisories without a commit).
+# A job that does not run reports "skipped", which a required check counts as a success: docs-only PRs stay mergeable.
 on:
-  push:
-    branches: [develop, beta, master]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [develop, beta, master]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [develop]
+  schedule:
+    - cron: "17 5 * * 1"   # Monday 05:17 UTC
+  workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
-# A new push to a PR cancels its previous run; runs on develop, beta and master are never cancelled. The draft state
-# is in the key: a last push then "Ready" start two runs, and the draft one must not cancel the ready one
-# (belayline #231).
+# One group per PR, a new event cancels the run in progress (a push, "Convert to draft"); runs on develop are never
+# cancelled. The draft state is not in the key: `scope` reads the live state of the PR, so whichever run survives a
+# race between a late `synchronize` (draft payload) and `ready_for_review` decides on the current state (belayline #231).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.draft || false }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    # Required check: if it fails, every job after it is skipped, and a skipped job would count as green.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.base_ref == 'develop' || startsWith(github.head_ref, 'hotfix/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      verify: ${{ steps.scope.outputs.verify }}
+      code: ${{ steps.scope.outputs.code }}
+      codeql: ${{ steps.scope.outputs.codeql }}
+      weekly: ${{ steps.scope.outputs.weekly }}
+    steps:
+      - name: What to run
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          # Paths that need the Swift toolchain or a Mac; anything else (docs, images, other workflows) does not.
+          code_re='^(App|Support|Config|WealthCore|WealthManager\.xcodeproj)/|^\.github/workflows/(ci|app-build)\.yml$'
+          verify=false; code=true; codeql=false; weekly=false; files=""
+          case "$EVENT" in
+            pull_request)
+              # Live state, not the event payload (see concurrency). A failed call fails the job: fail closed.
+              state=$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.draft) \(any(.labels[]; .name == "ci: full"))"')
+              read -r draft full <<< "$state"
+              if [ "$draft" = false ] || [ "$full" = true ]; then
+                verify=true; codeql=true
+                files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+                  --jq '.[] | .filename, (.previous_filename // empty)') || files=""
+              fi ;;
+            push)
+              codeql=true
+              if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+                files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[].filename') || files=""
+              fi ;;
+            *)
+              codeql=true; weekly=true ;;
+          esac
+          # No file list (call failed, first push, schedule): build anyway (.harness/docs/LESSONS.md L49).
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE "$code_re"; then code=false; fi
+          {
+            echo "verify=$verify"; echo "code=$code"; echo "codeql=$codeql"; echo "weekly=$weekly"
+          } >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT verify=$verify code=$code codeql=$codeql weekly=$weekly"
+
   pre-commit:
+    needs: scope
+    if: needs.scope.outputs.verify == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -30,10 +98,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: pre-commit (same hooks as local)
+      - name: pre-commit (same hooks as local, gitleaks left to the secrets job)
+        env:
+          SKIP: gitleaks
         run: pipx run pre-commit run --all-files --show-diff-on-failure
 
   secrets:
+    needs: scope
+    if: needs.scope.outputs.verify == 'true' || needs.scope.outputs.weekly == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -47,6 +119,8 @@ jobs:
         run: pipx run pre-commit run gitleaks-history --hook-stage manual
 
   wealthcore:
+    needs: scope
+    if: needs.scope.outputs.verify == 'true' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -63,13 +137,76 @@ jobs:
         working-directory: WealthCore
         run: swift test
 
-  app:
-    # Draft PRs: only with the `ci: full` label (set on a draft, ci-label.yml starts it at once). After the Linux jobs,
-    # so a red lint or test never starts a macOS runner (.harness/docs/CI-BUDGET.md §2).
-    needs: [pre-commit, wealthcore]
+  dependency-review:
+    # SCA: a PR that adds a dependency (action, Swift package) with a known vulnerability of moderate severity or more
+    # fails (.harness/docs/CI-BUDGET.md §3). API only, no checkout.
+    needs: scope
+    if: needs.scope.outputs.verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  codeql-actions:
+    # SAST of the workflows (advanced setup: the default setup stays off, no double analysis).
+    needs: scope
+    if: needs.scope.outputs.codeql == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: actions
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:actions
+
+  codeql-swift:
+    # SAST of the app and WealthCore: CodeQL traces an unsigned build on macOS. After the Linux jobs (a red lint or
+    # test never starts a macOS runner), only when Swift code changed (always on schedule and on a first push).
+    needs: [scope, pre-commit, wealthcore]
     if: >-
-      github.event_name == 'pull_request' &&
-      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci: full'))
+      !cancelled() && needs.scope.outputs.codeql == 'true' && needs.scope.outputs.code == 'true' &&
+      needs.pre-commit.result != 'failure' && needs.wealthcore.result != 'failure'
+    # Xcode 27 image (macOS 27, Apple Silicon), as app-build.yml.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Build the app (iOS Simulator, unsigned, traced by CodeQL)
+        run: >-
+          xcodebuild build -project WealthManager.xcodeproj -scheme WealthManager
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:swift
+
+  app:
+    # Unsigned macOS build of the app, same conditions as codeql-swift but on PRs only.
+    needs: [scope, pre-commit, wealthcore]
+    if: >-
+      !cancelled() && needs.scope.outputs.verify == 'true' && needs.scope.outputs.code == 'true' &&
+      needs.pre-commit.result == 'success' && needs.wealthcore.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/app-build.yml  # zizmor: ignore[self-repository] (local reusable workflow, same commit)
