@@ -49,7 +49,7 @@ the screens come next.
 | Feature | Backend route | State |
 |---|---|---|
 | Net worth per currency, summed on the phone from the accounts (the backend's totals, flagged as not checked, when they are unavailable); connections needing attention | `GET /api/accounts`, `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
-| Accounts by group, reorderable | `GET /api/accounts` | 🔵 "Accounts" entry on the summary opens the screen with the real client and an order file in Application Support (removed with the certificate); built on the Mac, device check pending |
+| Accounts by group, reorderable | `GET /api/accounts` | 🔵 "Accounts" entry on the summary opens the screen with the real client and an order file in Application Support (removed with the certificate); reloads with every summary refresh and each time it opens; a failed reload keeps the list and says its age (#117); built on the Mac, device check pending |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Transactions kept on the phone, pulled by cursor (changes and deletions only) | `GET /api/transactions/feed` | 🔵 mirror written and tested on Linux (`TransactionMirror`, in memory; on-disk store with #18) |
 | Investments: positions per tax envelope, allocation by asset class and by envelope, defaults from the bank data that you can correct | `GET /api/accounts`, `GET /api/investments` | 🔵 screen written and built on the Mac (synthetic data); not reachable from the app yet: #32 opens it (DEBUG launch argument `-investmentsFixtures` until then) |

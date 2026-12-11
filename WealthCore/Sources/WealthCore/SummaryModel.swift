@@ -24,6 +24,7 @@ public final class SummaryModel {
     private let now: @Sendable () -> Date
     private let isCurrent: @MainActor () -> Bool
     private let onMismatch: @MainActor (String) -> Void
+    private let didRefresh: @MainActor (Result<[Account], APIError>, Summary) -> Void
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
     /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
@@ -36,11 +37,16 @@ public final class SummaryModel {
     ///   it back to the cache after the bank data was wiped.
     /// - Parameter onMismatch: called in DEBUG builds only, with a line for the log, when the totals computed on the
     ///   phone differ from `/api/summary`. Nothing is shown to the user (#19).
+    /// - Parameter didRefresh: called after every successful refresh with the accounts it fetched (or the error) and
+    ///   the summary: the other models that show the same accounts take them from here, so every screen shows the set
+    ///   the totals use (`WealthSession`, #117).
     public init(
         client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
-        onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) }
+        onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) },
+        didRefresh: @escaping @MainActor (Result<[Account], APIError>, Summary) -> Void = { _, _ in }
     ) {
+        self.didRefresh = didRefresh
         self.isCurrent = isCurrent
         self.onMismatch = onMismatch
         self.client = client
@@ -95,13 +101,17 @@ public final class SummaryModel {
             // The totals come from the accounts (docs/DECISIONS.md › suite.architecture). When they cannot be had,
             // the cached ones stand in; with none, the backend's totals are shown as such (summary.accounts-fallback).
             var fetched = false
+            var fetchResult: Result<[Account], APIError> = .failure(.unreachable)
             do {
                 let rows = try await client.accounts()
                 accounts = rows
                 fetched = true
+                fetchResult = .success(rows)
             } catch .cancelled {
                 return
-            } catch {}
+            } catch {
+                fetchResult = .failure(error)
+            }
             guard isCurrent() else { return }
             if let accounts {
                 let totals = AccountTotals(accounts)
@@ -121,6 +131,7 @@ public final class SummaryModel {
                     summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
             syncMessage = nil
+            didRefresh(fetchResult, summary)
         } catch .cancelled {
             return
         } catch {
