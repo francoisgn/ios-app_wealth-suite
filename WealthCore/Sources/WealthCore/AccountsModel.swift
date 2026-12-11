@@ -23,6 +23,12 @@ public final class AccountsModel {
     private let locale: Locale
     private let now: @Sendable () -> Date
     private var fetchedAt: Date?
+    /// Whether the last attempt to fetch the accounts failed (not the connections call): only then is the list stale.
+    private var accountsFailed = false
+    /// Counts the reloads started (and the lists handed over by the summary): an answer older than the latest one is
+    /// dropped, so a slow reload never overwrites a newer list. `inFlight` keeps `isLoading` true until all are done.
+    private var generation = 0
+    private var inFlight = 0
     private var accounts: [Account] = []
     private var order = AccountOrder()
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
@@ -65,28 +71,64 @@ public final class AccountsModel {
     /// A line when the last reload failed and the list on screen is older: says how old it is. nil when the list is
     /// current or there is none.
     public func staleNotice(at date: Date) -> String? {
-        guard error != nil, presentation != nil, let fetchedAt else { return nil }
+        guard accountsFailed, presentation != nil, let fetchedAt else { return nil }
         return "Accounts could not be refreshed: last updated \(DataAge(from: fetchedAt, to: date).phrase)."
     }
 
+    /// Takes the accounts the summary refresh fetched (or its error), so this screen shows the set the totals use.
+    public func apply(_ fetched: Result<[Account], APIError>, summary: Summary) {
+        generation += 1
+        switch fetched {
+        case .success(let rows):
+            accounts = rows
+            fetchedAt = now()
+            accountsFailed = false
+            error = nil
+            rebuild()
+        case .failure(let failure):
+            accountsFailed = true
+            error = failure
+        }
+        connectionsNeedingAttention = summary.connections.filter(\.needsAttention)
+    }
+
     public func refresh() async {
+        generation += 1
+        let mine = generation
+        inFlight += 1
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            inFlight -= 1
+            isLoading = inFlight > 0
+        }
         if readOrderIfNeeded() {
             if !unsaved.isEmpty { orderIsSaved = store.save(order) }
             unsaved = []
             if !accounts.isEmpty { rebuild() }
         }
         do {
-            accounts = try await client.accounts()
+            let rows = try await client.accounts()
+            guard mine == generation else { return }
+            accounts = rows
             fetchedAt = now()
+            accountsFailed = false
             rebuild()
-            let summary = try await client.summary()
-            connectionsNeedingAttention = summary.connections.filter(\.needsAttention)
-            error = nil
+            do {
+                let summary = try await client.summary()
+                guard mine == generation else { return }
+                connectionsNeedingAttention = summary.connections.filter(\.needsAttention)
+                error = nil
+            } catch .cancelled {
+                return
+            } catch {
+                guard mine == generation else { return }
+                self.error = error
+            }
         } catch .cancelled {
             return
         } catch {
+            guard mine == generation else { return }
+            accountsFailed = true
             self.error = error
         }
     }

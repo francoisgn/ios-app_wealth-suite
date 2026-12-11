@@ -18,6 +18,6 @@ public final class WealthSession {
         banks = BankConnectionsModel(client: client)
         summary = SummaryModel(
             client: client, cache: cache, locale: locale, now: now, isCurrent: isCurrent,
-            didRefresh: { await accounts.refresh() })
+            didRefresh: { rows, summary in accounts.apply(rows, summary: summary) })
     }
 }

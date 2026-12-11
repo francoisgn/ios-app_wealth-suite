@@ -57,6 +57,12 @@ struct AccountsView: View {
         }
     }
 
+    private func bannerText(_ error: APIError, at date: Date) -> String {
+        guard model.presentation != nil else { return error.userMessage }
+        return ([error.userMessage + " Showing the last values."] + [model.staleNotice(at: date)].compactMap { $0 })
+            .joined(separator: " ")
+    }
+
     @ViewBuilder private var banners: some View {
         ForEach(model.connectionsNeedingAttention) { connection in
             Banner(
@@ -67,10 +73,7 @@ struct AccountsView: View {
             // The age moves with the clock, as on the summary.
             TimelineView(.everyMinute) { context in
                 Banner(
-                    text: model.presentation == nil
-                        ? error.userMessage
-                        : error.userMessage + " Showing the last values. "
-                            + (model.staleNotice(at: context.date) ?? ""),
+                    text: bannerText(error, at: context.date),
                     systemImage: "wifi.exclamationmark")
             }
         }

@@ -7,14 +7,31 @@ import Testing
 private final class ChangingBackend: Transport, @unchecked Sendable {
     var accounts: [Int] = [1, 2, 3]
     var down = false
+    var summaryDown = false
+    var accountsCalls = 0
+    /// When set, the next `/api/accounts` answer (computed now) is delivered only after `release()`.
+    var holdNext = false
+    private var held: CheckedContinuation<Void, Never>?
+    var isHolding: Bool { held != nil }
+    func release() {
+        held?.resume()
+        held = nil
+    }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         if down { throw .unreachable }
+        if summaryDown, request.url.path == "/api/summary" { throw .unreachable }
         switch request.url.path {
         case "/api/accounts":
+            accountsCalls += 1
             let rows = accounts.map {
                 #"{"id": \#($0), "name": "A\#($0)", "type": "checking", "balance": 10, "currency": "EUR", "connector": "Bank"}"#
             }
-            return HTTPReply(status: 200, body: Data(#"{"accounts": [\#(rows.joined(separator: ","))]}"#.utf8))
+            let reply = HTTPReply(status: 200, body: Data(#"{"accounts": [\#(rows.joined(separator: ","))]}"#.utf8))
+            if holdNext {
+                holdNext = false
+                await withCheckedContinuation { held = $0 }
+            }
+            return reply
         case "/api/summary":
             return HTTPReply(
                 status: 200,
@@ -67,5 +84,42 @@ private final class Clock: @unchecked Sendable {
         #expect(
             session.accounts.staleNotice(at: clock.date)
                 == "Accounts could not be refreshed: last updated 2\u{A0}h ago.")
+    }
+
+    /// Review of #118, finding 1: the accounts came fresh, only the connections call failed.
+    @Test func aFreshListIsNotStaleWhenOnlyTheConnectionsCallFails() async throws {
+        let backend = ChangingBackend()
+        let clock = Clock()
+        let session = try session(backend, clock: clock)
+        backend.summaryDown = true
+        await session.accounts.refresh()
+        #expect(ids(session) == [1, 2, 3])
+        #expect(session.accounts.staleNotice(at: clock.date) == nil)
+    }
+
+    /// Finding 2: Accounts shows the rows the summary fetched, with no second fetch of its own.
+    @Test func summaryRefreshHandsItsAccountsOverInsteadOfFetchingAgain() async throws {
+        let backend = ChangingBackend()
+        let session = try session(backend)
+        await session.summary.refresh()
+        #expect(backend.accountsCalls == 1)
+        #expect(ids(session) == [1, 2, 3])
+    }
+
+    /// Finding 2: an older answer arriving last never overwrites a newer one.
+    @Test func anOlderReloadNeverOverwritesANewerList() async throws {
+        let backend = ChangingBackend()
+        let session = try session(backend)
+        backend.holdNext = true
+        let slow = Task { await session.accounts.refresh() }
+        while !backend.isHolding { await Task.yield() }
+        backend.accounts = [7]
+        await session.summary.refresh()
+        #expect(ids(session) == [7])
+        #expect(session.accounts.isLoading)
+        backend.release()
+        await slow.value
+        #expect(ids(session) == [7])
+        #expect(!session.accounts.isLoading)
     }
 }
