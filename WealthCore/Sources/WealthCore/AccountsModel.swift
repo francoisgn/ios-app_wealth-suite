@@ -77,19 +77,29 @@ public final class AccountsModel {
 
     /// Takes the accounts the summary refresh fetched (or its error), so this screen shows the set the totals use.
     public func apply(_ fetched: Result<[Account], APIError>, summary: Summary) {
-        generation += 1
         switch fetched {
         case .success(let rows):
+            generation += 1
             accounts = rows
             fetchedAt = now()
             accountsFailed = false
             error = nil
             rebuild()
         case .failure(let failure):
-            accountsFailed = true
+            // Not a newer list: a reload in flight keeps its right to answer, and flags the list itself if it fails.
+            if inFlight == 0 { accountsFailed = true }
             error = failure
         }
         connectionsNeedingAttention = summary.connections.filter(\.needsAttention)
+    }
+
+    /// The banner for the last error, worded for what is stale: the list (with its age) or only the connections.
+    public func bannerText(at date: Date) -> String? {
+        guard let error else { return nil }
+        guard presentation != nil else { return error.userMessage }
+        if let stale = staleNotice(at: date) { return "\(error.userMessage) Showing the last values. \(stale)" }
+        // The list is fresh: only the connections to repair could not be checked.
+        return "\(error.userMessage) Bank connection status could not be refreshed."
     }
 
     public func refresh() async {

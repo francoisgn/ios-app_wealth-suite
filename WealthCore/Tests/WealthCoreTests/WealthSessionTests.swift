@@ -8,6 +8,7 @@ private final class ChangingBackend: Transport, @unchecked Sendable {
     var accounts: [Int] = [1, 2, 3]
     var down = false
     var summaryDown = false
+    var accountsDown = false
     var accountsCalls = 0
     /// When set, the next `/api/accounts` answer (computed now) is delivered only after `release()`.
     var holdNext = false
@@ -22,6 +23,7 @@ private final class ChangingBackend: Transport, @unchecked Sendable {
         if summaryDown, request.url.path == "/api/summary" { throw .unreachable }
         switch request.url.path {
         case "/api/accounts":
+            if accountsDown { throw .unreachable }
             accountsCalls += 1
             let rows = accounts.map {
                 #"{"id": \#($0), "name": "A\#($0)", "type": "checking", "balance": 10, "currency": "EUR", "connector": "Bank"}"#
@@ -121,5 +123,73 @@ private final class Clock: @unchecked Sendable {
         await slow.value
         #expect(ids(session) == [7])
         #expect(!session.accounts.isLoading)
+    }
+
+    /// Review of #118, round 2, finding 5: the summary's failed accounts call must not cancel a reload in flight.
+    @Test func aFailureHandedOverDoesNotDropAReloadInFlight() async throws {
+        let backend = ChangingBackend()
+        let clock = Clock()
+        let session = try session(backend, clock: clock)
+        await session.accounts.refresh()
+        backend.accounts = [4, 5]
+        backend.holdNext = true
+        let slow = Task { await session.accounts.refresh() }
+        while !backend.isHolding { await Task.yield() }
+        backend.accountsDown = true
+        await session.summary.refresh()
+        backend.accountsDown = false
+        #expect(session.accounts.staleNotice(at: clock.date) == nil)
+        backend.release()
+        await slow.value
+        #expect(ids(session) == [4, 5])
+        #expect(session.accounts.staleNotice(at: clock.date) == nil)
+    }
+
+    /// Finding 6: the failure handed over by the summary, with no reload in flight, flags the list as stale.
+    @Test func aFailureHandedOverWithNothingInFlightFlagsTheListStale() async throws {
+        let backend = ChangingBackend()
+        let clock = Clock()
+        let session = try session(backend, clock: clock)
+        await session.summary.refresh()
+        backend.accountsDown = true
+        clock.date.addTimeInterval(3_600)
+        await session.summary.refresh()
+        #expect(ids(session) == [1, 2, 3])
+        #expect(
+            session.accounts.staleNotice(at: clock.date)
+                == "Accounts could not be refreshed: last updated 1\u{A0}h ago.")
+    }
+
+    /// Finding 6: `isLoading` stays true until the last of two overlapping reloads is done.
+    @Test func isLoadingLastsUntilTheLastOverlappingReloadEnds() async throws {
+        let backend = ChangingBackend()
+        let session = try session(backend)
+        backend.holdNext = true
+        let first = Task { await session.accounts.refresh() }
+        while !backend.isHolding { await Task.yield() }
+        await session.accounts.refresh()
+        #expect(session.accounts.isLoading)
+        backend.release()
+        await first.value
+        #expect(!session.accounts.isLoading)
+    }
+
+    /// Finding 7: the wording fits what failed.
+    @Test func theBannerSaysWhatIsStale() async throws {
+        let backend = ChangingBackend()
+        let clock = Clock()
+        let session = try session(backend, clock: clock)
+        #expect(session.accounts.bannerText(at: clock.date) == nil)
+        backend.summaryDown = true
+        await session.accounts.refresh()
+        let fresh = try #require(session.accounts.bannerText(at: clock.date))
+        #expect(!fresh.contains("Showing the last values"))
+        #expect(fresh.contains("Backend unreachable."))
+        backend.down = true
+        await session.accounts.refresh()
+        #expect(
+            session.accounts.bannerText(at: clock.date)
+                == "Backend unreachable. Showing the last values. "
+                + "Accounts could not be refreshed: last updated just now.")
     }
 }
