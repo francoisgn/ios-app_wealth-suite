@@ -1,14 +1,15 @@
 name: CodeRabbit trigger
 
 # CodeRabbit is installed, but its free open-source tier gives no automatic review to a repository under 10 stars
-# (its skip notice on every PR). This workflow asks for the review once a PR is reviewable: ready (never a draft), to
-# develop, or a hotfix/* to beta or master; not Dependabot, not a fork (no secret there, and no write token).
-# A burst of pushes posts once: the job waits, and a newer event cancels the waiting one.
-# Token: the optional secret CODERABBIT_TRIGGER_TOKEN (fine-grained PAT of the owner, "Pull requests: write" on this
-# repository) when CodeRabbit ignores the comment of github-actions[bot]; GITHUB_TOKEN otherwise. Not a required check.
+# (its skip notice on every PR). This workflow asks for one review when a PR becomes reviewable: opened ready,
+# "Ready for review" or reopened (never on a push: free-tier quota; ask again by hand with `@coderabbitai review`).
+# Scope: PRs to develop, and hotfix/* PRs to beta or master; not Dependabot, not a fork (no secret there).
+# CodeRabbit ignores comments from github-actions[bot]: the comment is posted with the secret CODERABBIT_TRIGGER_TOKEN
+# (fine-grained PAT of the owner, "Pull requests: write" on this repository); without it, the job skips with a notice.
+# Not a required check.
 on:
   pull_request:
-    types: [opened, ready_for_review, synchronize, reopened]
+    types: [opened, ready_for_review, reopened]
 
 permissions: {}
 
@@ -24,16 +25,18 @@ jobs:
     concurrency:
       group: coderabbit-trigger-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    permissions:
-      pull-requests: write
+    permissions: {}
     steps:
       - name: Ask CodeRabbit for a review of the head
         env:
-          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          sleep 90   # let a burst of pushes settle: a newer run cancels this one
-          printf '@coderabbitai review\n\nHead: %s\n' "$HEAD_SHA" > body.md
-          gh pr comment "$PR" --repo "$REPO" --body-file body.md
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Secret CODERABBIT_TRIGGER_TOKEN missing: no CodeRabbit review requested (CodeRabbit ignores github-actions[bot])."
+            exit 0
+          fi
+          printf '@coderabbitai review\n\nHead: %s\n' "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"

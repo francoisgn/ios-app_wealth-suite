@@ -11,7 +11,7 @@
       "secret_scanning_non_provider_patterns": "disabled (needs GitHub Secret Protection, not on this plan; PATCH accepted, left disabled on 2026-12-11)",
       "secret_scanning_validity_checks": "disabled (same)"
     },
-    "code_scanning_default_setup": "not-configured (advanced setup in ci.yml: codeql-actions, codeql-swift)",
+    "code_scanning_default_setup": "not-configured (advanced setup in ci.yml: codeql-actions; codeql-swift off until vars.CODEQL_SWIFT=true, #116)",
     "actions": {
       "default_workflow_permissions": "read",
       "can_approve_pull_request_reviews": false,
@@ -28,7 +28,8 @@
     "has_wiki": false,
     "allow_rebase_merge": false,
     "allow_auto_merge": true,
-    "allow_update_branch": true
+    "allow_update_branch": true,
+    "has_discussions": true
   },
   "topics": [
     "personal-wealth-suite",
@@ -112,10 +113,6 @@
               },
               {
                 "context": "codeql-actions",
-                "integration_id": 15368
-              },
-              {
-                "context": "codeql-swift",
                 "integration_id": 15368
               },
               {

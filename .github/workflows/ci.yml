@@ -175,9 +175,13 @@ jobs:
   codeql-swift:
     # SAST of the app and WealthCore: CodeQL traces an unsigned build on macOS. After the Linux jobs (a red lint or
     # test never starts a macOS runner), only when Swift code changed (always on schedule and on a first push).
+    # OFF until the repository variable CODEQL_SWIFT is "true": on the Xcode 27 image the CodeQL tracer cannot spawn
+    # the arm64e swift-plugin-server ("Bad CPU type in executable", every @Observable macro fails), see #116.
+    # Not a required check while it is off.
     needs: [scope, pre-commit, wealthcore]
     if: >-
-      !cancelled() && needs.scope.outputs.codeql == 'true' && needs.scope.outputs.code == 'true' &&
+      !cancelled() && vars.CODEQL_SWIFT == 'true' &&
+      needs.scope.outputs.codeql == 'true' && needs.scope.outputs.code == 'true' &&
       needs.pre-commit.result != 'failure' && needs.wealthcore.result != 'failure'
     # Xcode 27 image (macOS 27, Apple Silicon), as app-build.yml.
     runs-on: xcode-27
