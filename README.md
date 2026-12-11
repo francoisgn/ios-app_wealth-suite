@@ -41,7 +41,7 @@ the screens come next.
 |---|---|
 | `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers and the monthly debit of a deferred card left out), net worth per currency computed from the accounts (`AccountTotals`, checkable against `/api/summary`), retirement projection (`RetirementProjection`: today's euros, monthly steps, expected, weaker and stronger paths, age the savings last to), transaction cache window (`CacheWindow`: 3, 6, 13, 24 months or all, with the projected disk size of each choice), manual assets and liabilities (`ManualItem`: the backend's `manual.data` contract, its validation, the mortgage amortisation estimate), synthetic household for screens and tests (`SyntheticBackend`), accounts by group with the user's order (`AccountsPresentation`, `AccountOrder`, `AccountsModel`), transaction mirror pulled from the backend feed (`TransactionMirror`), kept on disk between launches (`FileTransactionMirrorStore`), offline edit queue (`EditQueue`, `FileEditQueueStore`), categories and budgets (`CategoryBook`: the user's categories, hand-made transaction categories and budgets from `/api/user-data`; `CategorySpending`: spending and income per category and month; `BudgetPlan`, `BudgetMonth`: budget per month with rollover; `CategoryEdits`: recategorise and delete-a-category edits for the queue) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
-| `Config/` | `Signing.xcconfig`; your team id goes in the git-ignored `Signing.local.xcconfig` |
+| `Config/` | `Signing.xcconfig` (the published app's team, for Xcode Cloud); another developer's team goes in the git-ignored `Signing.local.xcconfig` |
 | `docs/diagrams/` | architecture, Excalidraw source and export |
 
 ## Features
@@ -89,7 +89,7 @@ Running it on your phone:
 
 1. Deploy the [backend](https://github.com/francoisgn/ios-app_wealth-suite_backend#run-your-own) and issue a client
    certificate for the phone (`mtls/issue-client.sh iphone <dir>` in the backend repo).
-2. `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
+2. Owner: nothing to do (the team is in `Config/Signing.xcconfig`). Another developer: `cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig` and put your Apple team id in it (the
    file is git-ignored; do not pick the team in Xcode's Signing tab, which would write it into the project).
 3. Open `WealthManager.xcodeproj`, select your iPhone, Run. If you fork it, change `PRODUCT_BUNDLE_IDENTIFIER` too.
 4. At first launch, enter your backend address (https only), choose the `.p12`, type its password and tap Import: the
@@ -112,7 +112,8 @@ history and positions (`SyntheticBackend`, deterministic), e.g.
 
 Contributions are welcome, through issues first: describe the intent and the definition of done, claim it, write
 the test before the code, open a draft PR. The full path is in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents
-also read [AGENTS.md](AGENTS.md).
+also read [AGENTS.md](AGENTS.md). PRs go to `develop`; `beta` ships to TestFlight and `master` to the App Store
+([docs/DELIVERY.md](docs/DELIVERY.md)).
 
 ## License
 
