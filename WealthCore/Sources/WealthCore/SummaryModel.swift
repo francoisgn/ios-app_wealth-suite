@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+#if canImport(os)
+    import os
+#endif
+
 /// State of the summary screen. The last values stay on screen when a refresh fails, with their age and the error
 /// for the banner; with a cache they also survive a relaunch (docs/DECISIONS.md › app.cache).
 @MainActor
@@ -19,21 +23,49 @@ public final class SummaryModel {
     private let locale: Locale
     private let now: @Sendable () -> Date
     private let isCurrent: @MainActor () -> Bool
+    private let onMismatch: @MainActor (String) -> Void
+    /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
+    private var accounts: [Account]?
+    /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
+    private var accountsFetchedAt: Date?
+    private var summaryFetchedAt: Date?
 
     /// - Parameter cache: the last summary is shown from it at once, and every successful refresh is written to it.
     /// - Parameter isCurrent: false once the address or the certificate this model was built for has changed (or the
     ///   certificate was deleted): a refresh still in flight then drops its answer instead of showing it or writing
     ///   it back to the cache after the bank data was wiped.
+    /// - Parameter onMismatch: called in DEBUG builds only, with a line for the log, when the totals computed on the
+    ///   phone differ from `/api/summary`. Nothing is shown to the user (#19).
     public init(
         client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
-        now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true }
+        now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
+        onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) }
     ) {
         self.isCurrent = isCurrent
+        self.onMismatch = onMismatch
         self.client = client
         self.cache = cache
         self.locale = locale
         self.now = now
-        presentation = cache?.load().map { SummaryPresentation($0.summary, locale: locale) }
+        let cached = cache?.load()
+        accounts = cached?.accounts
+        summaryFetchedAt = cached?.fetchedAt
+        accountsFetchedAt = cached?.accountsFetchedAt ?? cached?.fetchedAt
+        // No cached accounts (a refresh could not get them, or a file from before they were kept): the backend's
+        // totals, with the "not checked" line, as after the failed refresh itself (summary.accounts-fallback).
+        presentation = cached.map { value in
+            value.accounts.map { SummaryPresentation(value.summary, totals: AccountTotals($0), locale: locale) }
+                ?? SummaryPresentation(accountsUnavailable: value.summary, locale: locale)
+        }
+    }
+
+    /// A line under the totals when they come from accounts older than the summary beside them (the last refresh
+    /// could not fetch the accounts): says how old the totals are. nil when the accounts are as fresh as the summary.
+    public func accountsNotice(at date: Date) -> String? {
+        guard accounts != nil, let accountsFetchedAt, let summaryFetchedAt, accountsFetchedAt < summaryFetchedAt
+        else { return nil }
+        return
+            "Accounts could not be refreshed: the totals were last checked \(DataAge(from: accountsFetchedAt, to: date).phrase)."
     }
 
     /// Age of the data shown, from the backend's last webhook, now.
@@ -60,8 +92,33 @@ public final class SummaryModel {
         do {
             let summary = try await client.summary()
             guard isCurrent() else { return }
-            presentation = SummaryPresentation(summary, locale: locale)
-            cache?.save(CachedSummary(summary: summary, fetchedAt: now()))
+            // The totals come from the accounts (docs/DECISIONS.md › suite.architecture). When they cannot be had,
+            // the cached ones stand in; with none, the backend's totals are shown as such (summary.accounts-fallback).
+            var fetched = false
+            do {
+                let rows = try await client.accounts()
+                accounts = rows
+                fetched = true
+            } catch .cancelled {
+                return
+            } catch {}
+            guard isCurrent() else { return }
+            if let accounts {
+                let totals = AccountTotals(accounts)
+                presentation = SummaryPresentation(summary, totals: totals, locale: locale)
+                #if DEBUG
+                    if fetched, let line = totals.mismatchDescription(summary) { onMismatch(line) }
+                #endif
+            } else {
+                presentation = SummaryPresentation(accountsUnavailable: summary, locale: locale)
+            }
+            let stamp = now()
+            summaryFetchedAt = stamp
+            if fetched { accountsFetchedAt = stamp }  // else the accounts keep the time they were really fetched
+            if accounts == nil { accountsFetchedAt = nil }
+            cache?.save(
+                CachedSummary(
+                    summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
             syncMessage = nil
         } catch .cancelled {
@@ -69,6 +126,17 @@ public final class SummaryModel {
         } catch {
             if isCurrent() { self.error = error }
         }
+    }
+
+    /// The DEBUG log line of a mismatch: counts and currency codes only, never an amount.
+    public static func log(_ line: String) {
+        #if DEBUG
+            #if canImport(os)
+                Logger(subsystem: "WealthCore", category: "summary").debug("\(line, privacy: .public)")
+            #else
+                print(line)
+            #endif
+        #endif
     }
 
     /// Asks the backend to sync every bank. The new data arrives later by webhook, so this returns at once.
