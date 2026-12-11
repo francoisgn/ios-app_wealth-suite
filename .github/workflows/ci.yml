@@ -3,16 +3,19 @@ name: CI
 # Linux, a few minutes per run: pre-commit hooks (safety net for --no-verify and web edits), the full-history secret
 # scan, swift-format and the tests of the WealthCore package. macOS (10x the minutes): the app build, on PRs that are
 # ready for review only, never on drafts (.harness/docs/CI-BUDGET.md §2).
+# Model A (CLAUDE.md › Branches): pushes to the three long-lived branches, and every PR, whatever its base (feature PRs
+# to develop, promotions develop → beta → master, hotfix/* → master).
 on:
   push:
-    branches: [main, master]   # master until the operator renames the integration branch to main
+    branches: [develop, beta, master]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions: {}
 
-# A new push to a PR cancels its previous run; runs on main are never cancelled. The draft state is in the key: a
-# last push then "Ready" start two runs, and the draft one must not cancel the ready one (belayline #231).
+# A new push to a PR cancels its previous run; runs on develop, beta and master are never cancelled. The draft state
+# is in the key: a last push then "Ready" start two runs, and the draft one must not cancel the ready one
+# (belayline #231).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.draft || false }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

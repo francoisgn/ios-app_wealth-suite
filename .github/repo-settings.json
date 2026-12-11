@@ -1,8 +1,10 @@
 {
-  "$comment": "Repository settings, applied by the operator: GH_TOKEN=$(gh auth token) python3 .harness/scripts/repo-settings.py --apply (harness workflows are not vendored). Project file: adapt it, then change it by PR, never by hand in Settings. Add the required checks (job names) once the CI is stable: CI-BUDGET.md \u00a74.",
+  "$comment": "Repository settings, applied by the operator: GH_TOKEN=$(gh auth token) python3 .harness/scripts/repo-settings.py --repo francoisgn/ios-app_wealth-suite --apply (harness workflows are not vendored). Project file: adapt it, then change it by PR, never by hand in Settings. Branch model A (CLAUDE.md › Branches): develop = integration (squash, required checks), beta and master = promotion targets (merge commit only). A ruleset removed from this file is not deleted on GitHub: remove it by hand.",
   "repository": {
     "description": "iPhone app of the Personal wealth suite: a thin SwiftUI client of a self-hosted backend over mTLS. Single user, bank secrets never on the phone.",
-    "delete_branch_on_merge": true
+    "delete_branch_on_merge": true,
+    "allow_squash_merge": true,
+    "allow_merge_commit": true
   },
   "topics": [
     "personal-wealth-suite",
@@ -18,13 +20,13 @@
   ],
   "rulesets": [
     {
-      "name": "protected default branch",
+      "name": "develop",
       "target": "branch",
       "enforcement": "active",
       "conditions": {
         "ref_name": {
           "include": [
-            "~DEFAULT_BRANCH"
+            "refs/heads/develop"
           ],
           "exclude": []
         }
@@ -44,7 +46,100 @@
             "dismiss_stale_reviews_on_push": false,
             "require_code_owner_review": false,
             "require_last_push_approval": false,
-            "required_review_thread_resolution": true
+            "required_review_thread_resolution": true,
+            "allowed_merge_methods": [
+              "squash"
+            ]
+          }
+        },
+        {
+          "type": "required_status_checks",
+          "parameters": {
+            "strict_required_status_checks_policy": false,
+            "required_status_checks": [
+              {
+                "context": "pre-commit",
+                "integration_id": 15368
+              },
+              {
+                "context": "secrets",
+                "integration_id": 15368
+              },
+              {
+                "context": "wealthcore",
+                "integration_id": 15368
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "beta",
+      "target": "branch",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "refs/heads/beta"
+          ],
+          "exclude": []
+        }
+      },
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": false,
+            "require_code_owner_review": false,
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": false,
+            "allowed_merge_methods": [
+              "merge"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "master",
+      "target": "branch",
+      "enforcement": "active",
+      "conditions": {
+        "ref_name": {
+          "include": [
+            "refs/heads/master"
+          ],
+          "exclude": []
+        }
+      },
+      "bypass_actors": [],
+      "rules": [
+        {
+          "type": "deletion"
+        },
+        {
+          "type": "non_fast_forward"
+        },
+        {
+          "type": "pull_request",
+          "parameters": {
+            "required_approving_review_count": 0,
+            "dismiss_stale_reviews_on_push": false,
+            "require_code_owner_review": false,
+            "require_last_push_approval": false,
+            "required_review_thread_resolution": false,
+            "allowed_merge_methods": [
+              "merge"
+            ]
           }
         }
       ]

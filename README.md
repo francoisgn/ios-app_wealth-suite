@@ -112,7 +112,8 @@ history and positions (`SyntheticBackend`, deterministic), e.g.
 
 Contributions are welcome, through issues first: describe the intent and the definition of done, claim it, write
 the test before the code, open a draft PR. The full path is in [CONTRIBUTING.md](CONTRIBUTING.md); coding agents
-also read [AGENTS.md](AGENTS.md).
+also read [AGENTS.md](AGENTS.md). PRs go to `develop`; `beta` ships to TestFlight and `master` to the App Store
+([docs/DELIVERY.md](docs/DELIVERY.md)).
 
 ## License
 

@@ -52,8 +52,27 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - Redirect URI of the Powens webview: `patrimoine://powens-callback` (registered in the Powens console).
 
 ## Branches and CI
-Model B: single integration branch `main` (protected, PR only, the operator merges; still named `master` until the
-operator renames it, CI triggers on both). CI: `.github/workflows/ci.yml`
+Model A (`.harness/docs/BRANCHING-RELEASE.md` §Model A, `docs/DECISIONS.md` › `branch.model`, since 2026-12-11):
+
+```text
+feat/*, fix/*, chore/*, docs/*, lot/*, dependabot/* ──PR (squash)──▶ develop ──PR (merge commit)──▶ beta ──PR (merge commit)──▶ master
+                                                    integration, default        TestFlight            App Store
+hotfix/* (from master) ──PR──▶ master, then the same hotfix/* branch ──PR──▶ beta and ──PR──▶ develop
+```
+
+- Work branches start from an up-to-date `origin/develop` and open their PR to **`develop`** (default branch).
+  `develop` is also where the operator makes quick builds sent from Xcode.
+- **Never work on `beta` or `master`**: `beta` only receives `develop`, `master` only receives `beta`, both by a
+  **merge commit** (never a squash) opened and merged by the operator; the only exception is `hotfix/*` from
+  `master` ([docs/DELIVERY.md](docs/DELIVERY.md) §5). `branch-flow.yml` refuses any other PR to `beta` or
+  `master`; towards `develop`, nothing is enforced automatically.
+- No direct push, force-push or deletion on `develop`, `beta`, `master`: rulesets versioned in
+  `.github/repo-settings.json` (`develop`: squash only, checks `pre-commit`, `secrets`, `wealthcore` required;
+  `beta`, `master`: merge commit only), applied by the operator with `.harness/scripts/repo-settings.py --apply`.
+- A merge into `beta` ships to TestFlight (Xcode Cloud workflow "TestFlight (beta)"); a merge into `master` will go
+  to the App Store once that step is wired: [docs/DELIVERY.md](docs/DELIVERY.md).
+
+CI: `.github/workflows/ci.yml` (push to `develop`, `beta`, `master` and every PR, whatever its base)
 (pre-commit, gitleaks full history, `wealthcore` = swift-format + `swift test` in the Swift image, `app` = macOS build
 via `app-build.yml`, after the Linux jobs, on "Ready for review" or the `ci: full` label on a draft, skipped when
 neither the app nor WealthCore changed, CI-BUDGET.md §2).

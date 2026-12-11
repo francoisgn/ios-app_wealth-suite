@@ -1,8 +1,10 @@
 name: App build
 
 # The macOS build of the app, unsigned. Called by ci.yml (ready PRs, or drafts with the `ci: full` label) and by
-# ci-label.yml (the label set on a draft). Skipped when neither the app nor WealthCore changed; when the change
-# detection itself fails, it builds anyway (.harness/docs/LESSONS.md L49).
+# ci-label.yml (the label set on a draft), on PRs of any base: feature PRs to develop, promotions develop → beta and
+# beta → master, hotfix/* → master (the change is measured against the PR base). Skipped when neither the app nor
+# WealthCore changed; when the change detection itself fails, it builds anyway (.harness/docs/LESSONS.md L49). The
+# signed TestFlight and App Store builds are Xcode Cloud's, not this workflow's (docs/DELIVERY.md).
 on:
   workflow_call:
 
