@@ -141,4 +141,21 @@ private func model(
         #expect(store.saved.last?.accounts["current"] == [2, 1])
         #expect(m.orderIsSaved)
     }
+
+    @Test func orderUnreadableAtLaunchIsReadAgainByTheRefresh() async throws {
+        // Built at launch with the phone locked (complete Data Protection): the order file cannot be read yet.
+        let store = MemoryOrderStore(.unavailable)
+        let m = try model(store: store)
+        store.result = .stored(AccountOrder(accounts: ["current": [2, 1]]))
+        await m.refresh()
+        #expect(m.presentation?.rows(for: .group(.current)).map(\.id) == [2, 1])
+    }
+
+    @Test func orderStillUnreadableAfterARefreshStaysUnwritable() async throws {
+        let store = MemoryOrderStore(.unavailable)
+        let m = try model(store: store)
+        await m.refresh()
+        m.moveAccounts(in: .current, fromOffsets: [1], toOffset: 0)
+        #expect(store.saved.isEmpty && !m.orderIsSaved)
+    }
 }

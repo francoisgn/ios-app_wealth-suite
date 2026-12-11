@@ -19,7 +19,7 @@ import WealthCore
 /// the webview URL carries a single-use code, so nothing is lost by not keeping cookies.
 /// The caller owns the `NavigationStack` (the summary pushes this screen, #47).
 struct BankConnectionsView: View {
-    @State var model: BankConnectionsModel
+    let model: BankConnectionsModel
     /// Replaces the browser (fixtures only): returns a result at once, for screenshots of the states after a flow.
     var simulatedSession: ((URL) async -> WebSessionResult)?
 

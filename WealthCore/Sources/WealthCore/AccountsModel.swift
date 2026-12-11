@@ -25,24 +25,32 @@ public final class AccountsModel {
     private var order = AccountOrder()
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
     /// store is read again before any write, and never written over while it stays unreadable.
-    private var orderWasRead: Bool
+    private var orderWasRead = false
 
     public init(client: APIClient, store: any AccountOrderStore, locale: Locale = .current) {
         self.client = client
         self.store = store
         self.locale = locale
+        readOrderIfNeeded()
+    }
+
+    /// Reads the stored order while it has not been read yet: the model is built at launch, when the file may be
+    /// locked (complete Data Protection), so a later refresh or write reads it again.
+    private func readOrderIfNeeded() {
+        guard !orderWasRead else { return }
         switch store.load() {
         case .stored(let saved):
             order = saved
             orderWasRead = true
         case .absent, .corrupt: orderWasRead = true
-        case .unavailable: orderWasRead = false
+        case .unavailable: break
         }
     }
 
     public func refresh() async {
         isLoading = true
         defer { isLoading = false }
+        readOrderIfNeeded()
         do {
             accounts = try await client.accounts()
             rebuild()
@@ -78,15 +86,7 @@ public final class AccountsModel {
     }
 
     private func commit(_ change: (inout AccountOrder) -> Void) {
-        if !orderWasRead {
-            switch store.load() {
-            case .stored(let saved):
-                order = saved
-                orderWasRead = true
-            case .absent, .corrupt: orderWasRead = true
-            case .unavailable: break
-            }
-        }
+        readOrderIfNeeded()
         change(&order)
         rebuild()
         orderIsSaved = orderWasRead && store.save(order)
