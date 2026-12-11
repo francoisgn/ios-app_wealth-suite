@@ -35,6 +35,7 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - Formatting: swift-format only (`.swift-format`, 4 spaces, 120 columns), no SwiftLint (`docs/DECISIONS.md`).
 
 ## Project conventions
+- **Every operator request becomes an issue** (immutable, `docs/DECISIONS.md` › `operator.requests-to-issues`): one issue per request or piece of feedback, in the repository it concerns, before any work, quoting the request and its date; nothing is handled in chat alone.
 - **API contract**: the backend README is the source of truth for `/api/*`. A field the app needs and the backend
   does not send → an issue in the backend repository, not a guess. Decoding is tolerant (unknown fields ignored,
   new fields optional).
