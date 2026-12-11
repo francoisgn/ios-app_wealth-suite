@@ -141,6 +141,12 @@ private struct TotalsCard: View {
             ForEach(presentation.totals) { total in
                 AmountRow(total: total)
             }
+            if let notice = presentation.totalsNotice {
+                // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
+                Label(notice, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warning)
+            }
             // Redrawn every minute, so the age moves while the screen stays open.
             TimelineView(.everyMinute) { context in
                 if let age = model.dataAge(at: context.date) {

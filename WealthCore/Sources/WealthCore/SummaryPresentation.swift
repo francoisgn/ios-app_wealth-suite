@@ -35,17 +35,37 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// A date the app cannot parse still counts as received, so the totals are never hidden by a format change.
     public let isWaitingFirstSync: Bool
 
+    /// A line for the screen under the totals, nil when there is nothing to say. Set when the totals are the
+    /// backend's because the accounts could not be had (docs/DECISIONS.md › summary.accounts-fallback).
+    public let totalsNotice: String?
+
     public init(_ summary: Summary, locale: Locale) {
-        self.init(summary, netWorth: summary.netWorth, accounts: summary.accounts, locale: locale)
+        self.init(summary, netWorth: summary.netWorth, accounts: summary.accounts, notice: nil, locale: locale)
     }
+
+    /// `/api/summary` answered but `/api/accounts` did not and none are cached (docs/DECISIONS.md ›
+    /// summary.accounts-fallback): the backend's totals, with a line saying they were not checked. The next refresh
+    /// tries the accounts again.
+    public init(accountsUnavailable summary: Summary, locale: Locale) {
+        self.init(
+            summary, netWorth: summary.netWorth, accounts: summary.accounts, notice: Self.accountsUnavailableNotice,
+            locale: locale)
+    }
+
+    static let accountsUnavailableNotice =
+        "Accounts are unavailable: these totals come from the backend and have not been checked. "
+        + "Retrying at the next refresh."
 
     /// The local-first screen (docs/DECISIONS.md › suite.architecture): the totals and the account count come from
     /// the accounts the phone holds, `summary` gives the connections and the last webhook time only.
     public init(_ summary: Summary, totals: AccountTotals, locale: Locale) {
-        self.init(summary, netWorth: totals.netWorth, accounts: totals.accounts, locale: locale)
+        self.init(summary, netWorth: totals.netWorth, accounts: totals.accounts, notice: nil, locale: locale)
     }
 
-    private init(_ summary: Summary, netWorth: [String: Decimal], accounts: Int, locale: Locale) {
+    private init(
+        _ summary: Summary, netWorth: [String: Decimal], accounts: Int, notice: String?, locale: Locale
+    ) {
+        totalsNotice = notice
         totals =
             netWorth
             .map { code, amount in

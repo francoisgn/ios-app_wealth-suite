@@ -103,7 +103,7 @@ needs ad-hoc signing (`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES`) for the K
 unsigned build reports "could not be saved to the Keychain".
 
 Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
-`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.
+`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies`, `accountsUnavailable` or `unreachable`; all values are invented.
 `attention` and `allGood` serve a synthetic household on every route: 24 months of accounts, transactions, balance
 history and positions (`SyntheticBackend`, deterministic), e.g.
 `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.
