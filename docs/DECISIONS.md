@@ -13,6 +13,9 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-11 | profiles.scope | Several backend profiles (several people, a dev backend), only one active at a time, never a combined view across profiles. | operator in chat, 2026-12-11, on #85: "plusieurs personne, un backend de dev.. aucune vue commune un seul profil actif à la fois" | in force |
+| 2026-12-11 | profiles.max | At most 5 profiles in total (each with its own on-device cache); the settings show the storage used per profile so the user can choose what to remove. | operator in chat, 2026-12-11, on #85: "5 cache max total pas par profil, mais display par profil pour orienter les choix" | in force |
+| 2026-12-11 | profiles.switch | The active profile is switched in Settings only, not from the summary. | operator in chat, 2026-12-11, on #85: "réglages uniquement" | in force |
 | 2026-12-11 | roadmap.vertical-slices | Work is delivered in vertical releases (milestones R0 to R5 in both repositories), each one visible on the iPhone: engine, screen, backend deployed and checked on the device; no engine lot without its screen in the same release, and the earliest open release goes first. | chat with the operator, 2026-12-11 (form) | in force |
 | 2026-12-11 | category.rules-apply | Category rules apply field by field: the category is strict (the first rule in the user's order that sets one wins), tags stack (every matching rule adds its tags), a renamed payee, `transfer` and `out of spending` are set by the first matching rule that sets them; a manual choice on a transaction beats every rule. | chat with the operator, 2026-12-11 (form), backend #5, PR #50 | in force |
 | 2026-12-11 | category.rules-text | A text condition of a category rule matches when the text is contained, ignoring case and accents; a rule may instead use a regular expression. | chat with the operator, 2026-12-11 (form), backend #5, PR #50 | in force |
