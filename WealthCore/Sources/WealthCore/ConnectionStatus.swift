@@ -43,7 +43,7 @@ extension Connection {
         "validating": (.retry, "Your confirmation is being checked. This takes a moment."),
         "ratelimiting": (.retry, "The bank limits how often it can be synced. The sync retries on its own."),
         "websiteunavailable": (.retry, "The bank's website is unavailable. The sync retries on its own."),
-        "bug": (.retry, "The sync hit an internal error. It retries on its own."),
+        "bug": (.retry, "The sync hit an internal error."),
         "notsupported": (.other, "The sync does not support this bank source."),
     ]
 

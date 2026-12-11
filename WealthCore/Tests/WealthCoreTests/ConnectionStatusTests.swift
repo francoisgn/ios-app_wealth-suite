@@ -9,6 +9,21 @@ private func connection(id: Int = 1, connector: String? = "Banque Test", state: 
     Connection(id: id, connector: connector, state: state, error: error, lastUpdate: nil)
 }
 
+private let connectionWording: [(String, String)] = [
+    ("SCARequired", "Needs your action. Your bank asks you to confirm your identity again."),
+    ("webauthRequired", "Needs your action. Sign in to your bank again to resume the sync."),
+    ("additionalInformationNeeded", "Needs your action. Your bank asks for an extra code or answer."),
+    ("decoupled", "Needs your action. Confirm the sync in your bank's app or on your device."),
+    ("actionNeeded", "Needs your action. Your bank wants you to do something on its website."),
+    ("passwordExpired", "Needs your action. Your bank password has expired: change it at the bank."),
+    ("wrongpass", "Needs your action. Your bank refused the sign-in details: enter them again."),
+    ("validating", "Your confirmation is being checked. This takes a moment."),
+    ("rateLimiting", "The bank limits how often it can be synced. The sync retries on its own."),
+    ("websiteUnavailable", "The bank's website is unavailable. The sync retries on its own."),
+    ("bug", "The sync hit an internal error."),
+    ("notSupported", "The sync does not support this bank source."),
+]
+
 // States: https://docs.powens.com/api-reference/user-connections/connections.md#connectionstate-values
 @Suite("Connection.status (Powens ConnectionState in words)")
 struct ConnectionStatusTests {
@@ -33,6 +48,11 @@ struct ConnectionStatusTests {
         #expect(status.kind == .retry)
         #expect(!status.text.contains("Needs your action"))
         #expect(!status.text.contains(state))
+    }
+
+    @Test("the exact wording of every documented state is pinned", arguments: connectionWording)
+    func wording(state: String, text: String) throws {
+        #expect(try #require(connection(state: state).status).text == text)
     }
 
     @Test("websiteUnavailable: the bank site is down and the sync retries on its own")

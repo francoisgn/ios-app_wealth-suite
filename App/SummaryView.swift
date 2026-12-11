@@ -198,6 +198,15 @@ private struct AttentionCard: View {
     let presentation: SummaryPresentation
     private var problems: [ConnectionProblem] { presentation.problems }
 
+    /// `clock` promises a retry: only `.retry` gets it; `.other` (not supported, unknown) has none to promise.
+    private func icon(for kind: ConnectionStatus.Kind) -> String {
+        switch kind {
+        case .userAction: "exclamationmark.circle"
+        case .retry: "clock"
+        case .other: "questionmark.circle"
+        }
+    }
+
     var body: some View {
         Card {
             Text("Accounts and connections")
@@ -213,18 +222,13 @@ private struct AttentionCard: View {
                 ForEach(problems) { problem in
                     let needsUser = problem.status.kind == .userAction
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(problem.name, systemImage: needsUser ? "exclamationmark.circle" : "clock")
+                        Label(problem.name, systemImage: icon(for: problem.status.kind))
                             .font(.body.weight(.semibold))
                             .foregroundStyle(needsUser ? Theme.warning : Theme.textSecondary)
                         // Words only: the raw Powens code stays in the VoiceOver hint (#84).
                         Text(problem.status.text)
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
-                        if needsUser {
-                            Text("Repair from the app is coming.")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.textSecondary)
-                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityHint(problem.status.accessibilityHint)
