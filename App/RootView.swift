@@ -1,13 +1,14 @@
 import SwiftUI
 import WealthCore
 
-/// Chooses the first screen: the summary when a backend address and a client certificate are set, the first-launch
-/// setup otherwise (#5, #6). The summary model lives here, so folding or unfolding an iPhone Duo (a size-class
+/// Chooses the first screen: the summary when a backend address and a client certificate are set, the welcome screen
+/// otherwise (#90), which opens the first-launch setup (#5, #6). The summary model lives here, so folding or unfolding an iPhone Duo (a size-class
 /// change) keeps the data on screen; it is rebuilt, with no relaunch, whenever the setup changes the address or the
 /// certificate.
 struct RootView: View {
     @State private var setup: SetupModel
     @State private var model: SummaryModel?
+    @State private var router = FirstScreenRouter()
     #if DEBUG
         @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
     #endif
@@ -35,14 +36,27 @@ struct RootView: View {
                 summary
             #endif
         }
-        .onChange(of: setup.revision) { model = Self.makeModel(setup) }
+        .onChange(of: setup.revision) {
+            model = Self.makeModel(setup)
+            router.backendChanged(hasBackend: model != nil)
+        }
     }
 
+    /// The summary once a backend is configured; otherwise the welcome screen and the flow it opened (#90).
     @ViewBuilder private var summary: some View {
-        if let model {
-            SummaryView(model: model, setup: setup)
-        } else {
-            SetupView(model: setup)
+        switch router.screen(hasBackend: model != nil) {
+        case .summary:
+            if let model { SummaryView(model: model, setup: setup) }
+        case .welcome:
+            WelcomeView(onAddBackend: { router.choose(.addBackend) })
+        case .addBackend:
+            SetupView(
+                model: setup,
+                onBack: {
+                    // The picked file bytes do not outlive the flow.
+                    setup.clearSelection()
+                    router.back()
+                })
         }
     }
 
