@@ -17,63 +17,62 @@ import WealthCore
 /// The session is ephemeral: it "doesn't share cookies or other browsing data with a person's normal browser session"
 /// (https://developer.apple.com/documentation/authenticationservices/webauthenticationsession/browsersession/ephemeral);
 /// the webview URL carries a single-use code, so nothing is lost by not keeping cookies.
+/// The caller owns the `NavigationStack` (the summary pushes this screen, #47).
 struct BankConnectionsView: View {
-    @State var model: BankConnectionsModel
+    let model: BankConnectionsModel
     /// Replaces the browser (fixtures only): returns a result at once, for screenshots of the states after a flow.
     var simulatedSession: ((URL) async -> WebSessionResult)?
 
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let notice = model.notice {
-                    Section {
-                        Label(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "arrow.clockwise")
-                            .foregroundStyle(notice.isError ? Theme.negative : Theme.text)
-                    }
-                }
+        List {
+            if let notice = model.notice {
                 Section {
-                    if model.connections.isEmpty {
-                        Text(model.isLoading ? "Loading…" : "No bank connected yet.")
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    ForEach(model.connections) { connection in
-                        ConnectionRow(connection: connection, isBusy: model.phase != .idle) {
-                            start(.reconnect(connectionID: connection.id))
-                        }
-                    }
-                } header: {
-                    Text("Connections")
-                }
-                Section {
-                    Button {
-                        start(.connect)
-                    } label: {
-                        Label("Add a bank", systemImage: "plus.circle")
-                    }
-                    Button {
-                        start(.manage)
-                    } label: {
-                        Label("Manage connections", systemImage: "slider.horizontal.3")
-                    }
-                }
-                .disabled(model.phase != .idle)
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .tint(Theme.brass)
-            .navigationTitle("Banks")
-            .overlay {
-                if model.phase != .idle {
-                    ProgressView(progressText)
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    Label(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "arrow.clockwise")
+                        .foregroundStyle(notice.isError ? Theme.negative : Theme.text)
                 }
             }
-            .refreshable { await model.load() }
-            .task { await model.load() }
+            Section {
+                if model.connections.isEmpty {
+                    Text(model.isLoading ? "Loading…" : "No bank connected yet.")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ForEach(model.connections) { connection in
+                    ConnectionRow(connection: connection, isBusy: model.phase != .idle) {
+                        start(.reconnect(connectionID: connection.id))
+                    }
+                }
+            } header: {
+                Text("Connections")
+            }
+            Section {
+                Button {
+                    start(.connect)
+                } label: {
+                    Label("Add a bank", systemImage: "plus.circle")
+                }
+                Button {
+                    start(.manage)
+                } label: {
+                    Label("Manage connections", systemImage: "slider.horizontal.3")
+                }
+            }
+            .disabled(model.phase != .idle)
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .tint(Theme.brass)
+        .navigationTitle("Banks")
+        .overlay {
+            if model.phase != .idle {
+                ProgressView(progressText)
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .refreshable { await model.load() }
+        .task { await model.load() }
     }
 
     private var progressText: String {

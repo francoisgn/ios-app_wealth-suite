@@ -2,12 +2,12 @@ import SwiftUI
 import WealthCore
 
 /// Chooses the first screen: the summary when a backend address and a client certificate are set, the first-launch
-/// setup otherwise (#5, #6). The summary model lives here, so folding or unfolding an iPhone Duo (a size-class
+/// setup otherwise (#5, #6). The models of the summary, the accounts and the banks screens live here, so folding or unfolding an iPhone Duo (a size-class
 /// change) keeps the data on screen; it is rebuilt, with no relaunch, whenever the setup changes the address or the
 /// certificate.
 struct RootView: View {
     @State private var setup: SetupModel
-    @State private var model: SummaryModel?
+    @State private var session: Session?
     #if DEBUG
         @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
     #endif
@@ -15,7 +15,7 @@ struct RootView: View {
     init() {
         let setup = RootView.makeSetup()
         _setup = State(initialValue: setup)
-        _model = State(initialValue: RootView.makeModel(setup))
+        _session = State(initialValue: RootView.makeSession(setup))
     }
 
     var body: some View {
@@ -25,9 +25,11 @@ struct RootView: View {
                 // gives it a place. `-accountsTab current|savings|investments|credit|toClassify` and `-accountsReorder`
                 // open it on a tab or on the reorder sheet, for screenshots.
                 if let accountsModel {
-                    AccountsView(
-                        model: accountsModel, tab: Self.fixtureAccountsTab,
-                        isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder"))
+                    NavigationStack {
+                        AccountsView(
+                            model: accountsModel, tab: Self.fixtureAccountsTab,
+                            isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder"))
+                    }
                 } else {
                     summary
                 }
@@ -35,15 +37,23 @@ struct RootView: View {
                 summary
             #endif
         }
-        .onChange(of: setup.revision) { model = Self.makeModel(setup) }
+        .onChange(of: setup.revision) { session = Self.makeSession(setup) }
     }
 
     @ViewBuilder private var summary: some View {
-        if let model {
-            SummaryView(model: model, setup: setup)
+        if let session {
+            SummaryView(model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts)
         } else {
             SetupView(model: setup)
         }
+    }
+
+    /// The models that share one backend client. All three are rebuilt together whenever `setup.revision` changes, so
+    /// no screen keeps another backend's data (#47, #76).
+    struct Session {
+        let summary: SummaryModel
+        let banks: BankConnectionsModel
+        let accounts: AccountsModel
     }
 
     /// UserDefaults key of the backend address; set by the settings screen (#6). Not a secret: the hostname stays on the
@@ -75,19 +85,25 @@ struct RootView: View {
         }
     #endif
 
-    private static func makeModel(_ setup: SetupModel) -> SummaryModel? {
+    private static func makeSession(_ setup: SetupModel) -> Session? {
+        let directory = URL.applicationSupportDirectory
         #if DEBUG
-            // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate.
+            // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate. The
+            // order lives in its own folder, so a screenshot run never touches a real saved order.
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
-                return SummaryModel(client: FixtureTransport.client())
+                let client = FixtureTransport.client()
+                return Session(
+                    summary: SummaryModel(client: client), banks: BankConnectionsModel(client: client),
+                    accounts: AccountsModel(
+                        client: client, store: FileAccountOrderStore(directory: directory.appending(path: "fixtures"))))
             }
         #endif
-        let cache = FileSummaryCache(directory: URL.applicationSupportDirectory)
+        let cache = FileSummaryCache(directory: directory)
         let store = KeychainIdentityStore()
         // Bank data goes with the certificate: no certificate, no cached summary or transactions left on the phone. Only when the
         // Keychain says there is none: while it gives no answer (phone locked, error), or holds a certificate the app
         // cannot read, the cache stays (the certificate still exists) and the setup screen shows.
-        if store.presence() == .absent { OnDeviceBankData.wipe(in: URL.applicationSupportDirectory) }
+        if store.presence() == .absent { OnDeviceBankData.wipe(in: directory) }
         guard store.load() != nil else { return nil }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),
             let backend = try? BackendURL(text)
@@ -97,7 +113,11 @@ struct RootView: View {
             hasIdentity: { store.load() != nil })
         // A refresh still in flight when the setup changes again (new address, certificate deleted) drops its answer.
         let revision = setup.revision
-        return SummaryModel(client: client, cache: cache, isCurrent: { setup.revision == revision })
+        return Session(
+            summary: SummaryModel(client: client, cache: cache, isCurrent: { setup.revision == revision }),
+            banks: BankConnectionsModel(client: client),
+            // The same folder `OnDeviceBankData.wipe` cleans: the order goes with the certificate.
+            accounts: AccountsModel(client: client, store: FileAccountOrderStore(directory: directory)))
     }
 }
 

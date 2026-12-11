@@ -8,6 +8,15 @@ struct SummaryView: View {
     let model: SummaryModel
     /// Opens the settings sheet (address, certificate) from the toolbar.
     let setup: SetupModel
+    /// Pushed by the "Banks" entry and by a connection that needs attention (#47).
+    let banks: BankConnectionsModel
+    /// Pushed by the "Accounts" entry (#76).
+    let accounts: AccountsModel
+    /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
+    enum Destination: Hashable {
+        case accounts
+        case banks
+    }
     #if DEBUG
         /// `-openSettings` launch argument: opens the settings sheet at once, for simulator screenshots.
         @State private var showingSettings = ProcessInfo.processInfo.arguments.contains("-openSettings")
@@ -44,6 +53,12 @@ struct SummaryView: View {
                         Label("Refresh banks", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(model.isSyncing)
+                }
+            }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .accounts: AccountsView(model: accounts)
+                case .banks: BankConnectionsView(model: banks)
                 }
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
@@ -113,6 +128,7 @@ struct SummaryView: View {
                         + "Powens sync, usually within minutes of connecting a bank.")
             } else {
                 TotalsCard(presentation: presentation, model: model)
+                BrowseCard()
                 AttentionCard(presentation: presentation)
             }
         } else if model.isLoading {
@@ -245,8 +261,48 @@ private struct AttentionCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityHint(problem.status.accessibilityHint)
                 }
+                // The Repair button is on the Banks screen: this leads straight to it. "Repair" only when the
+                // user can act (#84); a bank-side outage just opens Banks.
+                NavigationLink(value: SummaryView.Destination.banks) {
+                    Label(
+                        problems.contains { $0.status.kind == .userAction } ? "Open Banks to repair" : "Open Banks",
+                        systemImage: "wrench.and.screwdriver"
+                    )
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
             }
         }
+    }
+}
+
+/// The two screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
+private struct BrowseCard: View {
+    var body: some View {
+        Card {
+            link("Accounts", systemImage: "list.bullet.rectangle", .accounts)
+            Divider()
+            link("Banks", systemImage: "building.columns", .banks)
+        }
+    }
+
+    private func link(_ title: LocalizedStringKey, systemImage: String, _ destination: SummaryView.Destination)
+        -> some View
+    {
+        NavigationLink(value: destination) {
+            HStack {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
