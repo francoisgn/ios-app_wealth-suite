@@ -48,7 +48,7 @@ the screens come next.
 
 | Feature | Backend route | State |
 |---|---|---|
-| Net worth per currency, connections needing attention | `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
+| Net worth per currency, summed on the phone from the accounts (the backend's totals, flagged as not checked, when they are unavailable); connections needing attention | `GET /api/accounts`, `GET /api/summary` | 🔵 summary screen written (view model Linux-tested, one column in every posture; list + detail on the iPhone Duo open comes with #35), Mac check pending |
 | Accounts | `GET /api/accounts` | ⚪ to do |
 | Transactions (since a date, per account) | `GET /api/transactions` | ⚪ to do |
 | Transactions kept on the phone, pulled by cursor (changes and deletions only) | `GET /api/transactions/feed` | 🔵 mirror written and tested on Linux (`TransactionMirror`, in memory; on-disk store with #18) |
@@ -103,7 +103,7 @@ needs ad-hoc signing (`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES`) for the K
 unsigned build reports "could not be saved to the Keychain".
 
 Screens without a backend (Debug builds only): launch with `-fixtures`, and optionally `-fixtureScenario` followed by
-`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies` or `unreachable`; all values are invented.
+`attention` (default), `allGood`, `waiting`, `noAccounts`, `currencies`, `accountsUnavailable` or `unreachable`; all values are invented.
 `attention` and `allGood` serve a synthetic household on every route: 24 months of accounts, transactions, balance
 history and positions (`SyntheticBackend`, deterministic), e.g.
 `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.

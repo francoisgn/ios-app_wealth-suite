@@ -30,6 +30,15 @@ public struct AccountTotals: Equatable, Sendable {
         accounts == summary.accounts && Self.cents(netWorth) == Self.cents(summary.netWorth)
     }
 
+    /// What to write in a DEBUG log when `matches` is false: counts and currency codes, never an amount. Nil when the
+    /// totals match.
+    public func mismatchDescription(_ summary: Summary) -> String? {
+        guard !matches(summary) else { return nil }
+        func codes(_ totals: [String: Decimal]) -> String { totals.keys.sorted().joined(separator: ", ") }
+        return "Totals on the device differ from /api/summary: accounts \(accounts) vs \(summary.accounts), "
+            + "currencies \(codes(netWorth)) vs \(codes(summary.netWorth))"
+    }
+
     private static func cents(_ totals: [String: Decimal]) -> [String: Decimal] {
         totals.mapValues { value in
             var input = value
