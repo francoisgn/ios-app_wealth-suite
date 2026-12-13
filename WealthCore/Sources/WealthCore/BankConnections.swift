@@ -103,9 +103,12 @@ public final class BankConnectionsModel {
     /// The notice is a load error: the only kind a later successful load may clear. A flow outcome (a backend
     /// error, a Powens code, "Syncing") stays until the next flow, whatever loads run meanwhile.
     private var noticeIsLoadError = false
+    /// The id of an add that completed but is not in the list yet (old backend, or Powens not listing it yet): the
+    /// screen shows an "Adding your bank…" row until the id is listed or the polling gives up (#109).
+    public private(set) var pendingConnectionID: Int?
 
-    /// Set when an add (`.connect`) ended without a completed callback: the flow to offer again with a Retry button
-    /// (#109, "The bank was not added"). Cleared by the next flow.
+    /// Set only together with the "The bank was not added." notice (an add that ended without a completed callback):
+    /// the flow to offer again with a Retry button (#109). Any other notice, a load error included, clears it.
     public private(set) var retry: WebviewFlow?
 
     private let client: APIClient
@@ -137,6 +140,8 @@ public final class BankConnectionsModel {
     /// What the screen runs when it appears or is pulled down: `load()`, then polling if a connection is syncing.
     public func refresh() async {
         await load()
+        // A refresh cancelled by the screen leaving must not start a poll nothing would stop.
+        guard !Task.isCancelled else { return }
         startPollingIfSyncing()
     }
 
@@ -153,28 +158,43 @@ public final class BankConnectionsModel {
     /// True while the backend reports a connection as syncing (`Connection.syncing`).
     public var isAnySyncing: Bool { connections.contains(where: \.syncing) }
 
-    /// Starts reloading the summary every `pollInterval` while a connection is syncing, at most `maxPolls` times.
-    /// Does nothing when nothing syncs. Stops by itself, or with `stopPolling()` (the screen disappearing).
+    private var needsWatching: Bool { isAnySyncing || pendingConnectionID != nil }
+
+    /// Starts reloading the summary every `pollInterval` while a connection is syncing or an added bank is not listed
+    /// yet, at most `maxPolls` times. Does nothing otherwise. Stops by itself, or with `stopPolling()` (the screen
+    /// disappearing). The task holds the model weakly between two reloads.
     public func startPollingIfSyncing() {
         pollTask?.cancel()
-        guard isAnySyncing else {
+        guard needsWatching else {
             pollTask = nil
             return
         }
+        let (interval, bound, pause) = (pollInterval, maxPolls, pause)
         pollTask = Task { [weak self] in
-            guard let self else { return }
-            for _ in 0..<maxPolls {
-                guard isAnySyncing else { return }
-                await pause(pollInterval)
+            for _ in 0..<bound {
+                guard let model = self, model.needsWatching else { return }
+                await pause(interval)
+                guard !Task.isCancelled, let model = self else { return }
+                let result = await model.reload()
                 guard !Task.isCancelled else { return }
-                applyLoad(await reload())
+                model.applyLoad(result)
+                model.resolvePending()
             }
+            guard !Task.isCancelled, let model = self, model.pendingConnectionID != nil else { return }
+            // Gave up: the bank never showed up in the list.
+            model.pendingConnectionID = nil
+            model.show(.info("The bank is not visible yet. Pull down to refresh in a few minutes."))
         }
     }
 
     public func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        pendingConnectionID = nil
+    }
+
+    private func resolvePending() {
+        if let id = pendingConnectionID, connections.contains(where: { $0.id == id }) { pendingConnectionID = nil }
     }
 
     /// Waits for the running polling to end; for tests.
@@ -183,6 +203,7 @@ public final class BankConnectionsModel {
     private func show(_ value: Notice?, fromLoad: Bool = false) {
         notice = value
         noticeIsLoadError = fromLoad
+        retry = nil
     }
 
     /// Runs one webview flow. Ignored while another flow runs, so two sessions never overlap.
@@ -213,7 +234,6 @@ public final class BankConnectionsModel {
             return
         case .failed:
             show(.error("The bank page could not be opened. Try again."))
-            retry = flow == .connect ? flow : nil
             return
         case .callback(let value): callback = value
         }
@@ -224,23 +244,28 @@ public final class BankConnectionsModel {
             return
         case .failed(let code):
             show(.error(Self.message(forPowensCode: code)))
-            retry = flow == .connect ? flow : nil
             // A failed reconnect may still have changed the connection state.
             await reload()
-        case .completed:
-            phase = .syncing
-            do throws(APIError) {
-                _ = try await client.sync()
+        case .completed(let connectionID):
+            switch flow {
+            case .connect:
+                // No sync call: the backend lists the new connection as syncing by itself (decision banks.syncing).
                 show(.info("Syncing: the data will appear in a few minutes."))
-            } catch .cancelled {
-            } catch {
-                let reason = Self.message(for: error)
-                show(
-                    .error(
-                        "The bank page is done, but the refresh could not start: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
-                    ))
+            case .reconnect:
+                // Asks the backend to sync, so the repaired connection is listed as syncing (backend review #62).
+                // A failure is not the flow's: the reload below still tells the truth, and no notice is shown.
+                phase = .syncing
+                do throws(APIError) {
+                    _ = try await client.sync()
+                    show(.info("Syncing: the data will appear in a few minutes."))
+                } catch {}
+            case .manage:
+                break
             }
             await reload()
+            if case .connect = flow, let id = connectionID, !connections.contains(where: { $0.id == id }) {
+                pendingConnectionID = id
+            }
             startPollingIfSyncing()
         }
     }

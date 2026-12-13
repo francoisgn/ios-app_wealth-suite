@@ -149,7 +149,9 @@ struct SyncStatusTests {
         #expect(refresh?.text == "Syncing…")
     }
 
-    @Test("the summary presentation lists the syncing connections apart from the problems")
+    @Test(
+        "the summary presentation lists the syncing connections besides the problems, without hiding the ones that need attention"
+    )
     func presentation() throws {
         let json = """
             {"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": [
@@ -160,7 +162,7 @@ struct SyncStatusTests {
         let presentation = SummaryPresentation(try Summary.decode(Data(json.utf8)), locale: Locale(identifier: "en_US"))
         #expect(presentation.syncing.map(\.id) == [1, 2])
         #expect(presentation.syncing.map(\.status.kind) == [.firstSync, .refresh])
-        #expect(presentation.problems.map(\.id) == [3])
-        #expect(presentation.attention.map(\.id) == [3])
+        #expect(presentation.problems.map(\.id) == [2, 3])
+        #expect(presentation.attention.map(\.id) == [2, 3])
     }
 }

@@ -74,11 +74,10 @@ public struct Connection: Codable, Equatable, Sendable, Identifiable {
     /// (temporary, processed by Powens), `rateLimiting`, `websiteUnavailable`, `bug`, `notSupported` (nothing the
     /// user can resolve), and any unknown value: the docs ask for "a non-resolvable generic case for unknown
     /// values" (same page).
-    /// A syncing connection (`syncing`) is never flagged: the sync is running, and the row says so instead.
+    /// Independent of `syncing`: a connection that needs the user keeps its Repair, even while it syncs.
     public var needsAttention: Bool {
-        !syncing
-            && [state, error].contains { value in
-                value.map { Self.userActionStates.contains($0.lowercased()) } ?? false
-            }
+        [state, error].contains { value in
+            value.map { Self.userActionStates.contains($0.lowercased()) } ?? false
+        }
     }
 }

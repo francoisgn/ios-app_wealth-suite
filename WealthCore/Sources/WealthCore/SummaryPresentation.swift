@@ -33,7 +33,7 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// Every connection with a state, in words (`Connection.status`): those the user must act on and those that
     /// wait or retry.
     public let problems: [ConnectionProblem]
-    /// Connections the backend is syncing now (#109), in backend order; never in `problems` or `attention`.
+    /// Connections the backend is syncing now (#109), in backend order. Independent of `problems` and `attention`: a connection can be in both.
     public let syncing: [ConnectionSyncing]
 
     /// The backend has not received any webhook yet (`last_webhook_at` is null): the first bank sync is pending.

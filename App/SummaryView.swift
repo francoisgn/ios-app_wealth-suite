@@ -62,14 +62,20 @@ struct SummaryView: View {
                 }
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refreshAndWatch() }
             // `id`: the model is replaced when the address or the certificate changes, and the new one must load.
             // https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)
-            .task(id: ObjectIdentifier(model)) { if model.presentation == nil { await model.refresh() } }
+            .task(id: ObjectIdentifier(model)) { if model.presentation == nil { await model.refreshAndWatch() } }
+            // Back from Banks (or any pushed screen): reload, so a bank just added shows its pending line, and watch
+            // the syncing connections (#109). Banks polls on its own while it is open, so Summary stops meanwhile.
+            .onAppear {
+                if model.presentation != nil, !model.isLoading { Task { await model.refreshAndWatch() } }
+            }
+            .onDisappear { model.stopPolling() }
             .onChange(of: scenePhase) { _, phase in
                 // Back from the background: fresh data and a fresh age.
                 if phase == .active, model.presentation != nil, !model.isLoading {
-                    Task { await model.refresh() }
+                    Task { await model.refreshAndWatch() }
                 }
             }
             .onChange(of: model.banner) { _, text in

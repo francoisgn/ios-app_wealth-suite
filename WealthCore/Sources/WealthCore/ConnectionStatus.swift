@@ -47,11 +47,9 @@ extension Connection {
         "notsupported": (.other, "The sync does not support this bank source."),
     ]
 
-    /// How to present this connection, nil when the last sync was successful (`state` and `error` null or empty), or
-    /// while it is syncing (`syncStatus` says so instead).
+    /// How to present this connection, nil when the last sync was successful (`state` and `error` null or empty).
     /// `state` and `error` (deprecated duplicate) are both read; one that needs the user wins, as in `needsAttention`.
     public var status: ConnectionStatus? {
-        guard !syncing else { return nil }
         let codes = [state, error].compactMap { $0 }.filter { !$0.isEmpty }
         let statuses = codes.map { code -> ConnectionStatus in
             let entry = Self.words[code.lowercased()]

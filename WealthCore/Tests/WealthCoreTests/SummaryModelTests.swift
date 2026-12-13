@@ -114,7 +114,9 @@ struct SummaryModelTests {
     func refreshBanks() async throws {
         let t = ScriptedTransport([
             .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7, 8]}"#.utf8))),
+            .success(HTTPReply(status: 200, body: summaryJSON)),
             .success(HTTPReply(status: 202, body: Data(#"{"syncing": []}"#.utf8))),
+            .success(HTTPReply(status: 200, body: summaryJSON)),
             .failure(.unreachable),
         ])
         let m = try model(t)
@@ -125,7 +127,7 @@ struct SummaryModelTests {
         #expect(m.syncMessage == "No bank connection to refresh.")
         await m.refreshBanks()
         #expect(m.syncMessage == nil && m.error == .unreachable && !m.isSyncing)
-        #expect(t.paths == ["/api/sync", "/api/sync", "/api/sync"])
+        #expect(t.paths == ["/api/sync", "/api/summary", "/api/sync", "/api/summary", "/api/sync"])
     }
 }
 
@@ -149,7 +151,8 @@ struct SummaryModelBannerTests {
     func syncCancelled() async throws {
         let m = try model(
             ScriptedTransport([
-                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))), .failure(.cancelled),
+                .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+                .success(HTTPReply(status: 200, body: summaryJSON)), .failure(.cancelled),
             ]))
         await m.refreshBanks()
         await m.refreshBanks()
@@ -162,7 +165,9 @@ struct SummaryModelBannerTests {
             ScriptedTransport([
                 .failure(.unreachable), .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
                 .success(HTTPReply(status: 200, body: summaryJSON)),
+                .success(HTTPReply(status: 200, body: summaryJSON)),
                 .success(HTTPReply(status: 202, body: Data(#"{"syncing": [7]}"#.utf8))),
+                .success(HTTPReply(status: 200, body: summaryJSON)),
             ]))
         await m.refresh()
         await m.refreshBanks()
@@ -195,5 +200,122 @@ struct ErrorMessageTests {
         for e in all { #expect(!e.userMessage.isEmpty) }
         #expect(Set(all.map(\.userMessage)).count >= 8)
         #expect(APIError.server(route: "/api/summary", status: 502).userMessage.contains("502"))
+    }
+}
+
+private func summaryBody(syncing: Bool) -> Data {
+    Data(
+        """
+        {"net_worth": {"EUR": 100}, "accounts": 1, "last_webhook_at": "2026-12-07T15:15:16+00:00", "connections": [
+          {"id": 5, "connector": "New Bank", "state": null, "last_update": null, "syncing": \(syncing)}]}
+        """.utf8)
+}
+
+/// `/api/summary` from a list (the last repeats), `/api/sync` accepted; `hold` parks the next summary call.
+private final class PollTransport: Transport, @unchecked Sendable {
+    var summaries: [Data]
+    private(set) var summaryCalls = 0
+    private(set) var syncCalls = 0
+    var hold = false
+    private(set) var heldCalls = 0
+    private var held: CheckedContinuation<Void, Never>?
+    init(_ summaries: [Data]) { self.summaries = summaries }
+    func release() {
+        hold = false
+        held?.resume()
+        held = nil
+    }
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        switch request.url.path {
+        case "/api/accounts": throw .unreachable
+        case "/api/sync":
+            syncCalls += 1
+            return HTTPReply(status: 202, body: Data(#"{"syncing": [5]}"#.utf8))
+        default:
+            if hold {
+                heldCalls += 1
+                await withCheckedContinuation { held = $0 }
+            }
+            let body = summaries[min(summaryCalls, summaries.count - 1)]
+            summaryCalls += 1
+            return HTTPReply(status: 200, body: body)
+        }
+    }
+}
+
+private final class PauseLog: @unchecked Sendable {
+    private(set) var durations: [Duration] = []
+    func record(_ value: Duration) { durations.append(value) }
+}
+
+@MainActor
+private func pollingModel(_ t: PollTransport, pauses: PauseLog = PauseLog(), maxPolls: Int = 5) throws -> SummaryModel {
+    SummaryModel(
+        client: APIClient(baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
+        locale: Locale(identifier: "en_US"), now: { now }, pollInterval: .seconds(4), maxPolls: maxPolls,
+        pause: { pauses.record($0) })
+}
+
+@Suite("Summary model: polling while a connection syncs (#109)")
+@MainActor
+struct SummaryPollingTests {
+    @Test("polls at the interval while a connection syncs, and stops when none does")
+    func pollsUntilDone() async throws {
+        let t = PollTransport([summaryBody(syncing: true), summaryBody(syncing: true), summaryBody(syncing: false)])
+        let pauses = PauseLog()
+        let m = try pollingModel(t, pauses: pauses)
+        await m.refreshAndWatch()
+        #expect(m.presentation?.syncing.map(\.id) == [5])
+        await m.finishPolling()
+        #expect(t.summaryCalls == 3)
+        #expect(pauses.durations == [.seconds(4), .seconds(4)])
+        #expect(m.presentation?.syncing.isEmpty == true)
+    }
+
+    @Test("no polling when nothing syncs")
+    func idle() async throws {
+        let t = PollTransport([summaryBody(syncing: false)])
+        let m = try pollingModel(t)
+        await m.refreshAndWatch()
+        await m.finishPolling()
+        #expect(t.summaryCalls == 1)
+    }
+
+    @Test("polling gives up after the bound")
+    func bounded() async throws {
+        let t = PollTransport([summaryBody(syncing: true)])
+        let m = try pollingModel(t, maxPolls: 3)
+        await m.refreshAndWatch()
+        await m.finishPolling()
+        #expect(t.summaryCalls == 4)
+    }
+
+    @Test("stopPolling stops it, and a cancelled refresh in flight starts none")
+    func stops() async throws {
+        let t = PollTransport([summaryBody(syncing: true)])
+        let m = try pollingModel(t)
+        await m.refresh()
+        t.hold = true
+        let task = Task { await m.refreshAndWatch() }
+        while t.heldCalls == 0 { await Task.yield() }
+        m.stopPolling()
+        task.cancel()
+        t.release()
+        await task.value
+        await m.finishPolling()
+        #expect(t.summaryCalls == 2)
+    }
+
+    @Test("Refresh banks reloads the summary, keeps its message and watches the syncing connections")
+    func refreshBanksReloads() async throws {
+        let t = PollTransport([summaryBody(syncing: true), summaryBody(syncing: false)])
+        let m = try pollingModel(t)
+        await m.refreshBanks()
+        #expect(t.syncCalls == 1)
+        #expect(m.presentation?.syncing.map(\.id) == [5])
+        #expect(m.syncMessage == "Refresh started for 1 connection. New data arrives in a few minutes.")
+        await m.finishPolling()
+        #expect(t.summaryCalls == 2)
+        #expect(m.presentation?.syncing.isEmpty == true)
     }
 }

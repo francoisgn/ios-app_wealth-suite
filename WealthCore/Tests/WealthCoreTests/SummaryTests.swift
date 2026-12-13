@@ -56,13 +56,12 @@ struct SyncingFlagTests {
         #expect(try !decode(#"{"id": 1, "connector": "Bank", "state": null}"#).syncing)
     }
 
-    @Test("a syncing connection is not one that needs attention, whatever its Powens state says")
-    func notAttention() throws {
+    @Test("syncing does not change needsAttention or the problem status: Repair stays available")
+    func attentionIndependent() throws {
         let item = try decode(#"{"id": 1, "state": "SCARequired", "syncing": true}"#)
-        #expect(item.state == "SCARequired")
-        #expect(!item.needsAttention)
-        #expect(item.status == nil)
-        #expect(try decode(#"{"id": 1, "state": "SCARequired"}"#).needsAttention)
+        #expect(item.needsAttention)
+        #expect(item.status?.kind == .userAction)
+        #expect(try !decode(#"{"id": 1, "state": null, "syncing": true}"#).needsAttention)
     }
 }
 
