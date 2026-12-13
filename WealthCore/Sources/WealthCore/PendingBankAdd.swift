@@ -9,10 +9,12 @@ import Observation
 @Observable
 public final class PendingBankAdd {
     public struct Entry: Equatable, Sendable {
-        /// The id Powens returned; nil when the callback carried none (then any id not in `knownIDs` ends it).
+        /// The id Powens returned; nil when the callback carried none (then any id not in `knownIDs` ends it, and with
+        /// no `knownIDs` nothing but expiry does).
         public let connectionID: Int?
-        /// The ids listed before the add.
-        public let knownIDs: Set<Int>
+        /// The ids listed before the add; nil when no list had loaded before the flow began, so no id can be told
+        /// from an old one.
+        public let knownIDs: Set<Int>?
         public let startedAt: Date
     }
 
@@ -34,7 +36,7 @@ public final class PendingBankAdd {
         self.lifetime = lifetime
     }
 
-    public func begin(connectionID: Int?, knownIDs: Set<Int>) {
+    public func begin(connectionID: Int?, knownIDs: Set<Int>?) {
         entry = Entry(connectionID: connectionID, knownIDs: knownIDs, startedAt: now())
     }
 
@@ -45,7 +47,8 @@ public final class PendingBankAdd {
     public func settle(listed ids: [Int]) -> Outcome {
         guard let entry else { return .none }
         let isListed =
-            entry.connectionID.map(ids.contains) ?? ids.contains { !entry.knownIDs.contains($0) }
+            entry.connectionID.map(ids.contains) ?? entry.knownIDs.map { known in ids.contains { !known.contains($0) } }
+            ?? false
         if isListed {
             self.entry = nil
             return .listed

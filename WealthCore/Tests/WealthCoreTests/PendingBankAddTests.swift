@@ -28,6 +28,24 @@ struct PendingBankAddTests {
         #expect(pending.settle(listed: [1, 7]) == .listed)
     }
 
+    @Test("with no id and no list loaded before the add, no listed id settles it: only expiry ends it (#125)")
+    func neverLoadedList() {
+        let clock = Clock()
+        let pending = PendingBankAdd(now: { clock.date }, lifetime: 180)
+        pending.begin(connectionID: nil, knownIDs: nil)
+        #expect(pending.settle(listed: [1]) == .none)
+        #expect(pending.entry != nil)
+        clock.date += 180
+        #expect(pending.settle(listed: [1]) == .expired)
+    }
+
+    @Test("with no id and a list that loaded empty, the first listed id is the new bank (#125)")
+    func loadedEmptyList() {
+        let pending = PendingBankAdd()
+        pending.begin(connectionID: nil, knownIDs: [])
+        #expect(pending.settle(listed: [3]) == .listed)
+    }
+
     @Test("it expires at the lifetime, measured with the injected clock")
     func expires() {
         let clock = Clock()

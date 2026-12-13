@@ -248,6 +248,10 @@ private final class PauseLog: @unchecked Sendable {
     func record(_ value: Duration) { durations.append(value) }
 }
 
+private final class ExpiryClock: @unchecked Sendable {
+    var date = Date(timeIntervalSince1970: 1_796_660_116)
+}
+
 @MainActor
 private func pollingModel(
     _ t: PollTransport, pauses: PauseLog = PauseLog(), maxPolls: Int = 5, pending: PendingBankAdd = PendingBankAdd()
@@ -372,6 +376,52 @@ struct SummaryPollingTests {
         await m.finishPolling()
         #expect(t.summaryCalls == 3)
         #expect(pending.entry == nil)
+    }
+
+    @Test("a pending add that expires says so on Summary, and the notice can be dismissed (#125)")
+    func expiryNotice() async throws {
+        let clock = ExpiryClock()
+        let pending = PendingBankAdd(now: { clock.date }, lifetime: 180)
+        pending.begin(connectionID: 9, knownIDs: [])
+        let t = PollTransport([summaryBody(syncing: false)])
+        let m = try pollingModel(t, pending: pending)
+        m.disappear()
+        await m.refresh()
+        #expect(m.addNotice == nil)
+        clock.date += 181
+        await m.refresh()
+        #expect(pending.entry == nil)
+        #expect(m.addNotice == "The bank is not visible yet. Pull down to refresh in a few minutes.")
+        m.dismissAddNotice()
+        #expect(m.addNotice == nil)
+    }
+
+    @Test("the poll bound reached without the bank listed gives the same notice (#125)")
+    func boundNotice() async throws {
+        let pending = PendingBankAdd()
+        pending.begin(connectionID: 9, knownIDs: [])
+        let t = PollTransport([summaryBody(syncing: false)])
+        let m = try pollingModel(t, maxPolls: 2, pending: pending)
+        await m.refreshAndWatch()
+        await m.finishPolling()
+        #expect(pending.entry == nil)
+        #expect(m.addNotice == "The bank is not visible yet. Pull down to refresh in a few minutes.")
+    }
+
+    @Test("a new pending add, or the bank listed, clears an earlier notice (#125)")
+    func noticeCleared() async throws {
+        let clock = ExpiryClock()
+        let pending = PendingBankAdd(now: { clock.date }, lifetime: 180)
+        pending.begin(connectionID: 9, knownIDs: [])
+        clock.date += 181
+        let t = PollTransport([summaryBody(syncing: false)])
+        let m = try pollingModel(t, pending: pending)
+        m.disappear()
+        await m.refresh()
+        #expect(m.addNotice != nil)
+        pending.begin(connectionID: 9, knownIDs: [])
+        await m.refresh()
+        #expect(m.addNotice == nil)
     }
 
     @Test("Refresh banks reloads the summary, keeps its message and watches the syncing connections")

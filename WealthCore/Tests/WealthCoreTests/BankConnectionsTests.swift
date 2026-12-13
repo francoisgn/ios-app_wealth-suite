@@ -647,6 +647,28 @@ struct SyncingPollingTests {
         #expect(pauses.durations.count == 2)
     }
 
+    @Test("no id in the callback and no list loaded before: an old bank in the first reload does not settle it (#125)")
+    func noIDNeverLoaded() async throws {
+        let t = SummarySequence([summaryJSON(syncing: false, lastUpdate: "x", id: 1)])
+        let m = try model(t, maxPolls: 1)
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
+        #expect(m.connections.map(\.id) == [1])
+        #expect(m.pending.entry != nil)
+        #expect(m.pending.entry?.knownIDs == nil)
+        m.disappear()
+    }
+
+    @Test("no id in the callback after a list was loaded: a bank that was not in it settles the add")
+    func noIDAfterLoad() async throws {
+        let t = SummarySequence([
+            summaryJSON(syncing: false, lastUpdate: "x", id: 1), summaryJSON(syncing: false, lastUpdate: "x", id: 2),
+        ])
+        let m = try model(t)
+        await m.load()
+        await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
+        #expect(m.pending.entry == nil)
+    }
+
     @Test("a placeholder that is never listed ends at the poll bound with the not-visible-yet notice")
     func placeholderBounded() async throws {
         let t = SummarySequence([summaryJSON(syncing: false, lastUpdate: "x", id: 1)])

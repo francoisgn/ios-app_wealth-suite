@@ -23,6 +23,8 @@ struct SummaryView: View {
     #else
         @State private var showingSettings = false
     #endif
+    /// The model this view last started, so it can be stopped when the model is replaced.
+    @State private var shown: SummaryModel?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -63,14 +65,23 @@ struct SummaryView: View {
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
             .refreshable { await model.refreshAndWatch() }
-            // `id`: the model is replaced when the address or the certificate changes, and the new one must load.
-            // https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)
             // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the
             // way back from Banks; `disappear()` stops all of it. Banks polls on its own while it is open.
             // `onChange`: the model is replaced when the address or the certificate changes, and the new one must load.
-            .onAppear { model.appear() }
-            .onDisappear { model.disappear() }
-            .onChange(of: ObjectIdentifier(model)) { model.appear() }
+            // The old one is stopped first (`shown` remembers it: `onChange` only gives the new identifier).
+            .onAppear {
+                shown = model
+                model.appear()
+            }
+            .onDisappear {
+                model.disappear()
+                shown?.disappear()
+            }
+            .onChange(of: ObjectIdentifier(model)) {
+                shown?.disappear()
+                shown = model
+                model.appear()
+            }
             .onChange(of: scenePhase) { _, phase in
                 // Back from the background: fresh data and a fresh age.
                 if phase == .active, model.presentation != nil, !model.isLoading {
@@ -115,6 +126,12 @@ struct SummaryView: View {
                 color: notice.kind == .warning ? Theme.warning : Theme.positive
             ) {
                 setup.dismissNotice()
+            }
+        }
+        if let message = model.addNotice {
+            // The pending add ended without the bank listed (#125): the same words as on Banks; pull down refreshes.
+            Banner(text: message, systemImage: "clock.badge.exclamationmark", color: Theme.warning) {
+                model.dismissAddNotice()
             }
         }
         if let message = model.syncMessage {
