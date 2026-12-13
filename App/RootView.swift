@@ -1,13 +1,15 @@
 import SwiftUI
 import WealthCore
 
-/// Chooses the first screen: the summary when a backend address and a client certificate are set, the first-launch
-/// setup otherwise (#5, #6). The models of the summary, the accounts and the banks screens live here, so folding or unfolding an iPhone Duo (a size-class
+/// Chooses the first screen: the summary when a backend address and a client certificate are set, the welcome screen
+/// otherwise (#90), which opens the first-launch setup (#5, #6). The models of the summary, the accounts and the banks
+/// screens live here, so folding or unfolding an iPhone Duo (a size-class
 /// change) keeps the data on screen; it is rebuilt, with no relaunch, whenever the setup changes the address or the
 /// certificate.
 struct RootView: View {
     @State private var setup: SetupModel
     @State private var session: WealthSession?
+    @State private var router = FirstScreenRouter()
     #if DEBUG
         @State private var accountsModel: AccountsModel? = RootView.fixtureAccountsModel()
     #endif
@@ -37,14 +39,30 @@ struct RootView: View {
                 summary
             #endif
         }
-        .onChange(of: setup.revision) { session = Self.makeSession(setup) }
+        .onChange(of: setup.revision) {
+            session = Self.makeSession(setup)
+            router.backendChanged(hasBackend: session != nil)
+        }
     }
 
+    /// The summary once a backend is configured; otherwise the welcome screen and the flow it opened (#90).
     @ViewBuilder private var summary: some View {
-        if let session {
-            SummaryView(model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts)
-        } else {
-            SetupView(model: setup)
+        switch router.screen(hasBackend: session != nil) {
+        case .summary:
+            if let session {
+                SummaryView(model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts)
+            }
+        case .welcome:
+            WelcomeView(onAddBackend: { router.choose(.addBackend) })
+        case .addBackend:
+            SetupView(
+                model: setup,
+                onBack: {
+                    // The picked file bytes do not outlive the flow.
+                    setup.clearSelection()
+                    setup.dismissNotice()
+                    router.back()
+                })
         }
     }
 
@@ -92,7 +110,7 @@ struct RootView: View {
         let store = KeychainIdentityStore()
         // Bank data goes with the certificate: no certificate, no cached summary or transactions left on the phone. Only when the
         // Keychain says there is none: while it gives no answer (phone locked, error), or holds a certificate the app
-        // cannot read, the cache stays (the certificate still exists) and the setup screen shows.
+        // cannot read, the cache stays (the certificate still exists) and the welcome screen shows.
         if store.presence() == .absent { OnDeviceBankData.wipe(in: directory) }
         guard store.load() != nil else { return nil }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),

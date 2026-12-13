@@ -2,11 +2,25 @@ import SwiftUI
 import WealthCore
 
 /// First launch, or after the certificate was deleted: the backend address and the `.p12` (#5, #6). The summary opens
-/// by itself once both are set (`RootView` watches `SetupModel.revision`).
+/// by itself once both are set (`RootView` watches `SetupModel.revision`). Opened from the welcome screen (#90): Back
+/// returns to it.
 struct SetupView: View {
     let model: SetupModel
+    let onBack: () -> Void
 
     var body: some View {
+        NavigationStack {
+            content
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Back", action: onBack)
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var content: some View {
         ScrollView {
             VStack(spacing: 20) {
                 CerneMark()
