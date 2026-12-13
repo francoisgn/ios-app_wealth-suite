@@ -29,8 +29,8 @@ struct FirstScreenTests {
         #expect(router.screen(hasBackend: false) == .welcome)
     }
 
-    @Test("after the backend is forgotten or the certificate wiped, the welcome screen comes back, not the setup flow")
-    func forgetReturnsToWelcome() {
+    @Test("after the certificate is deleted, the welcome screen comes back, not the setup flow")
+    func certificateDeletionReturnsToWelcome() {
         let router = FirstScreenRouter()
         router.choose(.addBackend)
         router.backendChanged(hasBackend: true)

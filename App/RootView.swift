@@ -60,6 +60,7 @@ struct RootView: View {
                 onBack: {
                     // The picked file bytes do not outlive the flow.
                     setup.clearSelection()
+                    setup.dismissNotice()
                     router.back()
                 })
         }
@@ -109,7 +110,7 @@ struct RootView: View {
         let store = KeychainIdentityStore()
         // Bank data goes with the certificate: no certificate, no cached summary or transactions left on the phone. Only when the
         // Keychain says there is none: while it gives no answer (phone locked, error), or holds a certificate the app
-        // cannot read, the cache stays (the certificate still exists) and the setup screen shows.
+        // cannot read, the cache stays (the certificate still exists) and the welcome screen shows.
         if store.presence() == .absent { OnDeviceBankData.wipe(in: directory) }
         guard store.load() != nil else { return nil }
         guard let text = UserDefaults.standard.string(forKey: backendURLKey),

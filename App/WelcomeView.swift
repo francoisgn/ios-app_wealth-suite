@@ -1,7 +1,7 @@
 import SwiftUI
 import WealthCore
 
-/// Shown whenever no backend is configured (#90): at first launch, and after "Forget this backend" or a certificate
+/// Shown whenever no backend is configured (#90): at first launch, and after the certificate is
 /// wipe. All the routing is in `FirstScreenRouter`; this view only shows the choices. A demo choice comes with #89.
 struct WelcomeView: View {
     let onAddBackend: () -> Void
@@ -29,7 +29,7 @@ struct WelcomeView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     Button {
-                        // The system refuses to open the link (no browser available): say so and stay here (#90).
+                        // Only a link nothing can open lands here; without a network Safari shows its own offline page (#90).
                         openURL(WelcomeLinks.backendRepository) { accepted in linkFailed = !accepted }
                     } label: {
                         Text("Set up a backend")
@@ -37,7 +37,7 @@ struct WelcomeView: View {
                     }
                     .buttonStyle(.bordered)
                     if linkFailed {
-                        Text("The link could not be opened. Check your connection and try again.")
+                        Text("This link could not be opened.")
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                             .multilineTextAlignment(.center)

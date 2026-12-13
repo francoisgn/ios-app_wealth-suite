@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// What the app shows first (#90). The welcome screen is shown whenever no backend is configured: at first launch, and
-/// after "Forget this backend" or a certificate wipe. A later state (the demo, #89) is one more case here.
+/// after the certificate is deleted. A later state (the demo, #89) is one more case here.
 public enum FirstScreen: Equatable, Sendable {
     /// A backend address and a client certificate are set.
     case summary
@@ -25,7 +25,7 @@ public enum WelcomeLinks {
 }
 
 /// Routes between the welcome screen and the flows it opens. Back always returns to the welcome screen; once a backend
-/// is configured the choice is forgotten, so forgetting the backend lands on the welcome screen and not in the setup.
+/// is configured the choice is forgotten, so deleting the certificate lands on the welcome screen and not in the setup.
 @MainActor
 @Observable
 public final class FirstScreenRouter {
