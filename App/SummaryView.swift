@@ -8,6 +8,15 @@ struct SummaryView: View {
     let model: SummaryModel
     /// Opens the settings sheet (address, certificate) from the toolbar.
     let setup: SetupModel
+    /// Pushed by the "Banks" entry and by a connection that needs attention (#47).
+    let banks: BankConnectionsModel
+    /// Pushed by the "Accounts" entry (#76).
+    let accounts: AccountsModel
+    /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
+    enum Destination: Hashable {
+        case accounts
+        case banks
+    }
     #if DEBUG
         /// `-openSettings` launch argument: opens the settings sheet at once, for simulator screenshots.
         @State private var showingSettings = ProcessInfo.processInfo.arguments.contains("-openSettings")
@@ -44,6 +53,12 @@ struct SummaryView: View {
                         Label("Refresh banks", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(model.isSyncing)
+                }
+            }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .accounts: AccountsView(model: accounts)
+                case .banks: BankConnectionsView(model: banks)
                 }
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
@@ -113,6 +128,7 @@ struct SummaryView: View {
                         + "Powens sync, usually within minutes of connecting a bank.")
             } else {
                 TotalsCard(presentation: presentation, model: model)
+                BrowseCard()
                 AttentionCard(presentation: presentation)
             }
         } else if model.isLoading {
@@ -141,8 +157,20 @@ private struct TotalsCard: View {
             ForEach(presentation.totals) { total in
                 AmountRow(total: total)
             }
+            if let notice = presentation.totalsNotice {
+                // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
+                Label(notice, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warning)
+            }
             // Redrawn every minute, so the age moves while the screen stays open.
             TimelineView(.everyMinute) { context in
+                // The totals come from accounts older than the summary (the last refresh could not fetch them).
+                if let notice = model.accountsNotice(at: context.date) {
+                    Label(notice, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.warning)
+                }
                 if let age = model.dataAge(at: context.date) {
                     Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
                         .font(.footnote)
@@ -196,7 +224,16 @@ private struct AmountRow: View {
 
 private struct AttentionCard: View {
     let presentation: SummaryPresentation
-    private var connections: [Connection] { presentation.attention }
+    private var problems: [ConnectionProblem] { presentation.problems }
+
+    /// `clock` promises a retry: only `.retry` gets it; `.other` (not supported, unknown) has none to promise.
+    private func icon(for kind: ConnectionStatus.Kind) -> String {
+        switch kind {
+        case .userAction: "exclamationmark.circle"
+        case .retry: "clock"
+        case .other: "questionmark.circle"
+        }
+    }
 
     var body: some View {
         Card {
@@ -206,26 +243,66 @@ private struct AttentionCard: View {
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
                 .font(.subheadline)
                 .foregroundStyle(Theme.text)
-            if connections.isEmpty {
+            if problems.isEmpty {
                 Label("All connections are up to date.", systemImage: "checkmark.circle")
                     .foregroundStyle(Theme.positive)
             } else {
-                ForEach(connections) { connection in
+                ForEach(problems) { problem in
+                    let needsUser = problem.status.kind == .userAction
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(connection.connector ?? "Bank #\(connection.id)", systemImage: "exclamationmark.circle")
+                        Label(problem.name, systemImage: icon(for: problem.status.kind))
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.warning)
-                        Text(connection.state ?? connection.error ?? "")
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(Theme.textSecondary)
-                        Text("Needs your action to sync again. Repair from the app is coming.")
+                            .foregroundStyle(needsUser ? Theme.warning : Theme.textSecondary)
+                        // Words only: the raw Powens code stays in the VoiceOver hint (#84).
+                        Text(problem.status.text)
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
+                    .accessibilityHint(problem.status.accessibilityHint)
                 }
+                // The Repair button is on the Banks screen: this leads straight to it. "Repair" only when the
+                // user can act (#84); a bank-side outage just opens Banks.
+                NavigationLink(value: SummaryView.Destination.banks) {
+                    Label(
+                        problems.contains { $0.status.kind == .userAction } ? "Open Banks to repair" : "Open Banks",
+                        systemImage: "wrench.and.screwdriver"
+                    )
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
             }
         }
+    }
+}
+
+/// The two screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
+private struct BrowseCard: View {
+    var body: some View {
+        Card {
+            link("Accounts", systemImage: "list.bullet.rectangle", .accounts)
+            Divider()
+            link("Banks", systemImage: "building.columns", .banks)
+        }
+    }
+
+    private func link(_ title: LocalizedStringKey, systemImage: String, _ destination: SummaryView.Destination)
+        -> some View
+    {
+        NavigationLink(value: destination) {
+            HStack {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

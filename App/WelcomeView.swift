@@ -5,6 +5,8 @@ import WealthCore
 /// wipe. All the routing is in `FirstScreenRouter`; this view only shows the choices. A demo choice comes with #89.
 struct WelcomeView: View {
     let onAddBackend: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var linkFailed = false
 
     var body: some View {
         ScrollView {
@@ -26,11 +28,20 @@ struct WelcomeView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    Link(destination: WelcomeLinks.backendRepository) {
+                    Button {
+                        // The system refuses to open the link (no browser available): say so and stay here (#90).
+                        openURL(WelcomeLinks.backendRepository) { accepted in linkFailed = !accepted }
+                    } label: {
                         Text("Set up a backend")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
+                    if linkFailed {
+                        Text("The link could not be opened. Check your connection and try again.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .controlSize(.large)
                 .tint(Theme.brass)

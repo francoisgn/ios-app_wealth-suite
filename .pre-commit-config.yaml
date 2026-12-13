@@ -56,7 +56,7 @@ repos:
 
   - repo: local
     hooks:
-      - id: no-team-in-project   # the team id lives in Config/Signing.local.xcconfig (git-ignored), not in the project
+      - id: no-team-in-project   # the team id lives in Config/Signing.xcconfig (or the git-ignored local override), not in the project
         name: No DEVELOPMENT_TEAM in the Xcode project
         language: pygrep
         entry: DEVELOPMENT_TEAM

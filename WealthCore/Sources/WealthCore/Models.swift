@@ -4,7 +4,7 @@ import Foundation
 // `investments`). Every column the backend may leave null is optional; unknown fields are ignored.
 
 /// `GET /api/accounts` row.
-public struct Account: Decodable, Equatable, Sendable, Identifiable {
+public struct Account: Codable, Equatable, Sendable, Identifiable {
     public let id: Int
     public let idConnection: Int?
     public let name: String?

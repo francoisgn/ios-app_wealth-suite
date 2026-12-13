@@ -151,7 +151,7 @@ struct BankConnectionsModelTests {
         t.replies["/api/summary"] = .failure(.unreachable)
         await m.load()
         #expect(m.connections.map(\.id) == [7, 8, 9])
-        #expect(m.notice == .error("Backend unreachable. Check the network and try again."))
+        #expect(m.notice == .error("Backend unreachable."))
     }
 
     @Test("a load that succeeds after a failed one clears its message")
@@ -184,7 +184,7 @@ struct BankConnectionsModelTests {
         await m.load()
         t.replies["/api/summary"] = .failure(.cancelled)
         await m.load()
-        #expect(m.notice == .error("Backend unreachable. Check the network and try again."))
+        #expect(m.notice == .error("Backend unreachable."))
     }
 
     @Test("a flow that fails while the first load is in flight keeps its message when that load succeeds")
@@ -320,8 +320,8 @@ struct BankConnectionsModelTests {
                 "The backend could not reach Powens (HTTP 502). Try again later."
             ),
             (json("", status: 503), "Powens is not configured on the backend yet (HTTP 503)."),
-            (.failure(.unreachable), "Backend unreachable. Check the network and try again."),
-            (.failure(.timedOut), "The backend did not answer in time. Try again."),
+            (.failure(.unreachable), "Backend unreachable."),
+            (.failure(.timedOut), "The backend did not answer in time."),
             (json("{}", status: 403), "The backend refused this iPhone's certificate. Import a valid .p12."),
             (
                 json(#"{"url": "http://insecure.example.com"}"#),
@@ -399,5 +399,40 @@ struct BankConnectionsModelTests {
         #expect(m.notice != nil)
         await m.run(.connect) { _ in .cancelled }
         #expect(m.notice == nil)
+    }
+}
+
+@Suite("One error message for the summary and the banks screen (#47)")
+@MainActor
+struct SharedErrorMessageTests {
+    nonisolated private static let errors: [APIError] = [
+        .certificateRequired, .certificateRefused, .unreachable, .timedOut, .serverCertificateInvalid,
+        .secureConnectionFailed, .protocolFailure, .server(route: "/api/summary", status: 502),
+        .server(route: "/api/summary", status: 503), .server(route: "/api/summary", status: 500),
+        .badResponse(route: "/api/summary"), .invalidBaseURL,
+    ]
+
+    @Test("the same failure reads the same on the summary banner and the banks notice", arguments: errors)
+    func sameWording(_ error: APIError) async throws {
+        let client = APIClient(
+            baseURL: try BackendURL("https://wealth.example.com"),
+            transport: RouteTransport(["/api/summary": .failure(error)]), hasIdentity: { true })
+        let banks = BankConnectionsModel(client: client)
+        let summary = SummaryModel(client: client)
+        await banks.load()
+        await summary.refresh()
+        #expect(banks.notice == .error(error.userMessage))
+        #expect(summary.banner == error.userMessage)
+    }
+
+    @Test("a 502 or 503 on the summary is a backend error; on the webview or sync it is about Powens")
+    func powensOnlyOnPowensRoutes() async throws {
+        let t = try transport(webview: json("", status: 502), sync: json("", status: 503))
+        let m = try model(t)
+        t.replies["/api/summary"] = json("", status: 502)
+        await m.load()
+        #expect(m.notice == .error("The backend returned an error (HTTP 502)."))
+        await m.run(.connect) { _ in .cancelled }
+        #expect(m.notice == .error("The backend could not reach Powens (HTTP 502). Try again later."))
     }
 }

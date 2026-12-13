@@ -197,28 +197,21 @@ public final class BankConnectionsModel {
         }
     }
 
-    /// One sentence per error: what happened and what to do. Never a body, a URL or a host.
+    /// The wording is `APIError.userMessage`, shared with the summary (one sentence per error, never a body, a URL or a
+    /// host). Only the webview and sync routes add what 502 and 503 mean there: they call Powens.
     static func message(for error: APIError) -> String {
-        switch error {
-        case .certificateRequired: "No client certificate on this iPhone. Import your .p12 first."
-        case .certificateRefused: "The backend refused this iPhone's certificate. Import a valid .p12."
-        case .unreachable: "Backend unreachable. Check the network and try again."
-        case .timedOut: "The backend did not answer in time. Try again."
-        case .serverCertificateInvalid: "The backend's certificate is not trusted. Check its domain and certificate."
-        case .secureConnectionFailed: "Secure connection to the backend failed."
-        case .cancelled: "Cancelled."
-        case .protocolFailure: "The backend answered in a way the app does not understand."
-        case .server(_, 502):
+        guard case .server(let route, let status) = error, route.hasPrefix("/api/webview/") || route == "/api/sync"
+        else { return error.userMessage }
+        switch status {
+        case 502:
             // The backend answers 502 when its Powens call fails (ios-app_wealth-suite_backend
             // `app/powens_webhook/server.py` › `api_webview`, `api_sync`, at 88fa113).
-            "The backend could not reach Powens (HTTP 502). Try again later."
-        case .server(_, 503):
+            return "The backend could not reach Powens (HTTP 502). Try again later."
+        case 503:
             // Issue #34 › error behaviours: 503 is "Powens not configured" on the backend. These routes do not send it
             // at 5be1333; a later backend may.
-            "Powens is not configured on the backend yet (HTTP 503)."
-        case .server(_, let status): "The backend returned an error (HTTP \(status))."
-        case .badResponse: "The backend's answer could not be read. Is the app up to date?"
-        case .invalidBaseURL: "The backend address must start with https://."
+            return "Powens is not configured on the backend yet (HTTP 503)."
+        default: return error.userMessage
         }
     }
 

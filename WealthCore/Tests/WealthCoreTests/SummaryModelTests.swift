@@ -3,12 +3,14 @@ import Testing
 
 @testable import WealthCore
 
-/// Answers each call with the next scripted reply.
+/// Answers each call with the next scripted reply. `/api/accounts` is not scripted: it always fails, so the screen
+/// shows the backend's totals (the fallback of #19; the accounts themselves are tested in SummaryAccountsTests).
 private final class ScriptedTransport: Transport, @unchecked Sendable {
     var replies: [Result<HTTPReply, APIError>]
     var paths: [String] = []
     init(_ replies: [Result<HTTPReply, APIError>]) { self.replies = replies }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        if request.url.path == "/api/accounts" { throw .unreachable }
         paths.append(request.url.path)
         return try replies.removeFirst().get()
     }

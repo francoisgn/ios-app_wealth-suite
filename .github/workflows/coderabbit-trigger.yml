@@ -1,0 +1,42 @@
+name: CodeRabbit trigger
+
+# CodeRabbit is installed, but its free open-source tier gives no automatic review to a repository under 10 stars
+# (its skip notice on every PR). This workflow asks for one review when a PR becomes reviewable: opened ready,
+# "Ready for review" or reopened (never on a push: free-tier quota; ask again by hand with `@coderabbitai review`).
+# Scope: PRs to develop, and hotfix/* PRs to beta or master; not Dependabot, not a fork (no secret there).
+# CodeRabbit ignores comments from github-actions[bot]: the comment is posted with the secret CODERABBIT_TRIGGER_TOKEN
+# (fine-grained PAT of the owner, "Pull requests: write" on this repository); without it, the job skips with a notice.
+# Not a required check.
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.base_ref == 'develop' || startsWith(github.head_ref, 'hotfix/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: coderabbit-trigger-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions: {}
+    steps:
+      - name: Ask CodeRabbit for a review of the head
+        env:
+          GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::Secret CODERABBIT_TRIGGER_TOKEN missing: no CodeRabbit review requested (CodeRabbit ignores github-actions[bot])."
+            exit 0
+          fi
+          printf '@coderabbitai review\n\nHead: %s\n' "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"

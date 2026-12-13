@@ -2,6 +2,15 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop   # model A: dependency PRs go to the integration branch
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-  # Add swift once the Xcode project has Swift Package dependencies.
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-patch:   # one PR for the week's minor and patch bumps; majors stay one PR each
+        update-types: [minor, patch]
+      actions-security:      # Dependabot security updates of actions, grouped too
+        applies-to: security-updates
+        patterns: ["*"]
+  # No swift ecosystem: WealthCore and the Xcode project have no remote package (local package only). Add it with the
+  # first remote dependency, same target-branch, schedule and grouping.

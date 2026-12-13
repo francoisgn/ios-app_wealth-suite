@@ -53,17 +53,20 @@
     "memory_issue": null
   },
   "protected_branches": [
-    "main"
+    "develop",
+    "beta",
+    "master"
   ],
-  "integration_branch": "main",
-  "branch_model": "B",
+  "integration_branch": "develop",
+  "branch_model": "A",
   "branch_types": [
     "lot",
     "fix",
     "feat",
     "chore",
     "docs",
-    "bootstrap"
+    "bootstrap",
+    "hotfix"
   ],
   "default_branch_check": false,
   "labels": {

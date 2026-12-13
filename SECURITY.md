@@ -3,7 +3,7 @@
 This app shows bank data for one person. Reports are welcome and handled seriously.
 
 ## Supported versions
-The `main` branch. There are no maintained releases yet.
+The `develop` branch, and `master` once the app is published on the App Store. There are no maintained releases yet.
 
 ## Reporting a vulnerability
 **In private, never in an issue, a PR or a public discussion.**

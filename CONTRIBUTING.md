@@ -20,8 +20,10 @@ harness, vendored in `.harness/`.
    `Direct-PR: <reason>` in the PR.
 2. **Claim it**: a comment whose first line is `/claim <your-id>`, then your plan in 3 to 5 bullets. First claim
    wins; `/release` hands it back.
-3. **A branch** `<type>/<short-name>` (`feat`, `fix`, `chore`, `docs`) from an up-to-date `main`. Atomic commits,
-   in English, `<area>: <what>`.
+3. **A branch** `<type>/<short-name>` (`feat`, `fix`, `chore`, `docs`) from an up-to-date `develop`, the default
+   branch, where the PR goes. Atomic commits, in English, `<area>: <what>`. `beta` (TestFlight) and `master`
+   (App Store) are only reached by promotion PRs the maintainer opens (`develop → beta → master`), or by a
+   `hotfix/*` branch from `master`: [docs/DELIVERY.md](docs/DELIVERY.md).
 4. **TDD**: write the test first and see it fail for the right reason, then write the code. Every new test must
    fail without the change. All logic lives in the `WealthCore` package, tested with `swift test` (works on Linux too).
 5. **Local checks**, the same as CI:

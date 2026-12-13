@@ -17,7 +17,7 @@
                 hasIdentity: { true }))
 
         var body: some View {
-            BankConnectionsView(model: model, simulatedSession: Self.simulatedSession)
+            NavigationStack { BankConnectionsView(model: model, simulatedSession: Self.simulatedSession) }
                 .task {
                     if let session = Self.simulatedSession { await model.run(.connect, session: session) }
                 }
