@@ -62,14 +62,19 @@ struct SummaryView: View {
                 }
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
-            .refreshable { await model.refresh() }
+            .refreshable { await model.refreshAndWatch() }
             // `id`: the model is replaced when the address or the certificate changes, and the new one must load.
             // https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)
-            .task(id: ObjectIdentifier(model)) { if model.presentation == nil { await model.refresh() } }
+            // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the
+            // way back from Banks; `disappear()` stops all of it. Banks polls on its own while it is open.
+            // `onChange`: the model is replaced when the address or the certificate changes, and the new one must load.
+            .onAppear { model.appear() }
+            .onDisappear { model.disappear() }
+            .onChange(of: ObjectIdentifier(model)) { model.appear() }
             .onChange(of: scenePhase) { _, phase in
                 // Back from the background: fresh data and a fresh age.
                 if phase == .active, model.presentation != nil, !model.isLoading {
-                    Task { await model.refresh() }
+                    Task { await model.refreshAndWatch() }
                 }
             }
             .onChange(of: model.banner) { _, text in
@@ -129,7 +134,7 @@ struct SummaryView: View {
             } else {
                 TotalsCard(presentation: presentation, model: model)
                 BrowseCard()
-                AttentionCard(presentation: presentation)
+                AttentionCard(presentation: presentation, pending: model.pending)
             }
         } else if model.isLoading {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -224,6 +229,7 @@ private struct AmountRow: View {
 
 private struct AttentionCard: View {
     let presentation: SummaryPresentation
+    let pending: PendingBankAdd
     private var problems: [ConnectionProblem] { presentation.problems }
 
     /// `clock` promises a retry: only `.retry` gets it; `.other` (not supported, unknown) has none to promise.
@@ -243,9 +249,38 @@ private struct AttentionCard: View {
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
                 .font(.subheadline)
                 .foregroundStyle(Theme.text)
+            // A bank just added that the backend does not list yet (#109), shared with the Banks screen.
+            if pending.entry != nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    Text("Adding your bank…")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.text)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            // Connections the backend is syncing now (#109): a loading animation and the same words as on Banks.
+            ForEach(presentation.syncing) { item in
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(item.status.text)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             if problems.isEmpty {
-                Label("All connections are up to date.", systemImage: "checkmark.circle")
-                    .foregroundStyle(Theme.positive)
+                if presentation.syncing.isEmpty && pending.entry == nil {
+                    Label("All connections are up to date.", systemImage: "checkmark.circle")
+                        .foregroundStyle(Theme.positive)
+                }
             } else {
                 ForEach(problems) { problem in
                     let needsUser = problem.status.kind == .userAction

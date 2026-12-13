@@ -59,3 +59,33 @@ extension Connection {
         return statuses.first { $0.kind == .userAction } ?? statuses.first
     }
 }
+
+/// A connection the backend is syncing, ready for a row with a loading animation (#109, decision `banks.syncing`).
+public struct SyncStatus: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// No data yet (`last_update` empty): the first sync after an add.
+        case firstSync
+        /// Data already shown, a refresh is running.
+        case refresh
+    }
+
+    public let kind: Kind
+    /// The line shown next to the animation, and read by VoiceOver.
+    public let text: String
+}
+
+/// A syncing connection on the summary screen.
+public struct ConnectionSyncing: Equatable, Sendable, Identifiable {
+    public let id: Int
+    public let name: String
+    public let status: SyncStatus
+}
+
+extension Connection {
+    /// nil when the connection is not syncing.
+    public var syncStatus: SyncStatus? {
+        guard syncing else { return nil }
+        if lastUpdate?.isEmpty ?? true { return SyncStatus(kind: .firstSync, text: "First sync running…") }
+        return SyncStatus(kind: .refresh, text: "Syncing…")
+    }
+}

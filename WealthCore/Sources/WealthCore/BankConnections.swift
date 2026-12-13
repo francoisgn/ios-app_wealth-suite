@@ -96,32 +96,144 @@ public final class BankConnectionsModel {
     public private(set) var connections: [Connection] = []
     public private(set) var phase: Phase = .idle
     /// A connection reload is in flight.
-    public private(set) var isLoading = false
+    public var isLoading: Bool { loadsInFlight > 0 }
     /// Outcome of the last flow or load; nil when there is nothing to say (user cancel, a load that recovered).
     /// Written only through `show(_:fromLoad:)`.
     public private(set) var notice: Notice?
     /// The notice is a load error: the only kind a later successful load may clear. A flow outcome (a backend
     /// error, a Powens code, "Syncing") stays until the next flow, whatever loads run meanwhile.
     private var noticeIsLoadError = false
+    /// The add that completed but is not in the list yet, shared with the summary and outliving this screen (#109).
+    public let pending: PendingBankAdd
+
+    /// Set only together with the "The bank was not added." notice (an add that ended without a completed callback):
+    /// the flow to offer again with a Retry button (#109). Any other notice, a load error included, clears it.
+    public private(set) var retry: WebviewFlow?
 
     private let client: APIClient
+    private let pollInterval: Duration
+    private let maxPolls: Int
+    private let pause: @Sendable (Duration) async -> Void
+    /// The only task that loads on its own or polls; starting another cancels this one.
+    private var pollTask: Task<Void, Never>?
+    /// Whether the screen is on show. The model owns this, so no path (a load started by the view, a flow ending, a
+    /// poll tick) can start or continue polling once the screen is left. A model starts visible: its screen is the
+    /// only thing that runs it.
+    private var isVisible = true
+    /// Each load takes the next number and is applied only if it is still the latest when its answer lands.
+    private var generation = 0
+    private var loadsInFlight = 0
 
-    public init(client: APIClient) { self.client = client }
+    /// - Parameters:
+    ///   - pollInterval: wait between two summary reloads while a connection is syncing (#109).
+    ///   - maxPolls: reloads after which the polling gives up, so a flag that never drops cannot poll forever. At 5 s
+    ///     and 36 tries, three minutes: the backend's own flag is bounded by a timeout (backend #53).
+    ///   - pause: the wait itself; tests inject one that returns at once.
+    ///   - pending: the pending add, shared with the summary model.
+    public init(
+        client: APIClient, pollInterval: Duration = .seconds(5), maxPolls: Int = 36,
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        pending: PendingBankAdd = PendingBankAdd()
+    ) {
+        self.client = client
+        self.pollInterval = pollInterval
+        self.maxPolls = maxPolls
+        self.pause = pause
+        self.pending = pending
+    }
+
+    // MARK: Screen lifecycle
+
+    /// The screen appeared: reload, then watch the syncing connections.
+    public func appear() {
+        isVisible = true
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in await self?.refresh() }
+    }
+
+    /// The screen was left: no load result starts or continues a poll from here on. The pending add stays.
+    public func disappear() {
+        isVisible = false
+        pollTask?.cancel()
+        pollTask = nil
+    }
 
     /// Reloads the connections. On failure the last list stays and the notice says why.
     public func load() async {
-        switch await reload() {
+        applyLoad(await reload())
+    }
+
+    /// `load()`, then polling if a connection is syncing and the screen is still on show.
+    public func refresh() async {
+        await load()
+        startPollingIfSyncing()
+    }
+
+    private func applyLoad(_ result: ReloadResult) {
+        switch result {
         case .failed(let error): show(.error(Self.message(for: error)), fromLoad: true)
         // A load error describes a list that is now fresh; any other notice is not the load's to clear.
-        case .loaded: if noticeIsLoadError { show(nil) }
-        // Nothing was reloaded, so whatever the notice says still holds.
+        case .loaded:
+            if noticeIsLoadError { show(nil) }
+            settlePending()
+        // Nothing was reloaded (cancelled, or an older load that a newer one replaced): whatever the notice says holds.
         case .cancelled: break
+        }
+    }
+
+    private func settlePending() {
+        if pending.settle(listed: connections.map(\.id)) == .expired { show(.info(Self.notVisibleYet)) }
+    }
+
+    private static let notVisibleYet = "The bank is not visible yet. Pull down to refresh in a few minutes."
+
+    /// True while the backend reports a connection as syncing (`Connection.syncing`).
+    public var isAnySyncing: Bool { connections.contains(where: \.syncing) }
+
+    private var needsWatching: Bool { isAnySyncing || pending.entry != nil }
+
+    /// Starts reloading the summary every `pollInterval` while a connection is syncing or an added bank is not listed
+    /// yet, at most `maxPolls` times. Does nothing when the screen is not on show or nothing needs watching. The task
+    /// holds the model weakly between two reloads.
+    public func startPollingIfSyncing() {
+        pollTask?.cancel()
+        pollTask = nil
+        guard isVisible, needsWatching else { return }
+        let (interval, bound, pause) = (pollInterval, maxPolls, pause)
+        pollTask = Task { [weak self] in
+            for _ in 0..<bound {
+                guard let model = self, model.isVisible, model.needsWatching else { return }
+                await pause(interval)
+                guard !Task.isCancelled, let model = self, model.isVisible else { return }
+                let result = await model.reload()
+                guard !Task.isCancelled, model.isVisible else { return }
+                model.applyLoad(result)
+            }
+            guard !Task.isCancelled, let model = self, model.isVisible, model.pending.entry != nil else { return }
+            // Gave up: the bank never showed up in the list.
+            model.pending.clear()
+            model.show(.info(Self.notVisibleYet))
+        }
+    }
+
+    private func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    /// Waits for the polling, and for the one a load started after it, to end; for tests.
+    public func finishPolling() async {
+        var last: Task<Void, Never>?
+        while let task = pollTask, task != last {
+            last = task
+            await task.value
         }
     }
 
     private func show(_ value: Notice?, fromLoad: Bool = false) {
         notice = value
         noticeIsLoadError = fromLoad
+        retry = nil
     }
 
     /// Runs one webview flow. Ignored while another flow runs, so two sessions never overlap.
@@ -129,6 +241,8 @@ public final class BankConnectionsModel {
     public func run(_ flow: WebviewFlow, session: (URL) async -> WebSessionResult) async {
         guard phase == .idle else { return }
         show(nil)
+        stopPolling()
+        let knownIDs = Set(connections.map(\.id))
         phase = .preparing(flow)
         defer { phase = .idle }
 
@@ -145,7 +259,9 @@ public final class BankConnectionsModel {
         phase = .inWebview(flow)
         let callback: URL
         switch await session(url) {
-        case .cancelled: return
+        case .cancelled:
+            notAdded(flow)
+            return
         case .failed:
             show(.error("The bank page could not be opened. Try again."))
             return
@@ -154,26 +270,43 @@ public final class BankConnectionsModel {
 
         switch PowensCallback.parse(callback) {
         case .cancelled:
+            notAdded(flow)
             return
         case .failed(let code):
             show(.error(Self.message(forPowensCode: code)))
             // A failed reconnect may still have changed the connection state.
             await reload()
-        case .completed:
-            phase = .syncing
-            do throws(APIError) {
-                _ = try await client.sync()
+        case .completed(let connectionID):
+            switch flow {
+            case .connect:
+                // No sync call: the backend lists the new connection as syncing by itself (decision banks.syncing).
                 show(.info("Syncing: the data will appear in a few minutes."))
-            } catch .cancelled {
-            } catch {
-                let reason = Self.message(for: error)
-                show(
-                    .error(
-                        "The bank page is done, but the refresh could not start: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
-                    ))
+            case .reconnect:
+                // Asks the backend to sync, so the repaired connection is listed as syncing (backend review #62).
+                // A failed sync call alone stays silent; the reload below says if the backend is down.
+                phase = .syncing
+                do throws(APIError) {
+                    _ = try await client.sync()
+                    show(.info("Syncing: the data will appear in a few minutes."))
+                } catch {}
+            case .manage:
+                break
             }
-            await reload()
+            applyLoad(await reload())
+            if case .connect = flow {
+                pending.begin(connectionID: connectionID, knownIDs: knownIDs)
+                settlePending()
+            }
+            startPollingIfSyncing()
         }
+    }
+
+    /// The user left the bank page without finishing. Only an add says so (#109): a repair or a manage that is
+    /// cancelled changes nothing the user is waiting for.
+    private func notAdded(_ flow: WebviewFlow) {
+        guard flow == .connect else { return }
+        show(.info("The bank was not added."))
+        retry = flow
     }
 
     private enum ReloadResult {
@@ -182,17 +315,23 @@ public final class BankConnectionsModel {
         case failed(APIError)
     }
 
-    /// Fetches the connections; returns the outcome instead of showing it, so a flow keeps its own notice.
+    /// Fetches the connections; returns the outcome instead of showing it, so a flow keeps its own notice. An answer
+    /// that lands after a newer load started is dropped.
     @discardableResult
     private func reload() async -> ReloadResult {
-        isLoading = true
-        defer { isLoading = false }
+        generation += 1
+        let mine = generation
+        loadsInFlight += 1
+        defer { loadsInFlight -= 1 }
         do throws(APIError) {
-            connections = try await client.summary().connections
+            let loaded = try await client.summary().connections
+            guard mine == generation else { return .cancelled }
+            connections = loaded
             return .loaded
         } catch .cancelled {
             return .cancelled
         } catch {
+            guard mine == generation else { return .cancelled }
             return .failed(error)
         }
     }

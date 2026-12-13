@@ -31,12 +31,29 @@ struct BankConnectionsView: View {
                 Section {
                     Label(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "arrow.clockwise")
                         .foregroundStyle(notice.isError ? Theme.negative : Theme.text)
+                    if let flow = model.retry {
+                        Button("Retry") { start(flow) }
+                            .disabled(model.phase != .idle)
+                    }
                 }
             }
             Section {
-                if model.connections.isEmpty {
+                if model.connections.isEmpty && model.pending.entry == nil {
                     Text(model.isLoading ? "Loading…" : "No bank connected yet.")
                         .foregroundStyle(Theme.textSecondary)
+                }
+                if model.pending.entry != nil {
+                    // The add completed but the backend does not list the bank yet (#109).
+                    HStack(spacing: 12) {
+                        Text("Adding your bank…")
+                            .foregroundStyle(Theme.text)
+                        Spacer(minLength: 8)
+                        ProgressView()
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityElement(children: .combine)
+                    .listRowBackground(Theme.surface)
                 }
                 ForEach(model.connections) { connection in
                     ConnectionRow(connection: connection, isBusy: model.phase != .idle) {
@@ -71,8 +88,10 @@ struct BankConnectionsView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .refreshable { await model.load() }
-        .task { await model.load() }
+        .refreshable { await model.refresh() }
+        // The model owns the lifecycle: it loads and polls while the screen is on show, and nothing after it (#109).
+        .onAppear { model.appear() }
+        .onDisappear { model.disappear() }
     }
 
     private var progressText: String {
@@ -104,6 +123,8 @@ struct BankConnectionsView: View {
 }
 
 /// One connection: bank name, last update, and a Repair button when it needs the user (`Connection.needsAttention`).
+/// While the backend syncs it (`Connection.syncStatus`, #109) the row shows a loading animation and says "First sync
+/// running…" or "Syncing…"; VoiceOver reads the bank name and that sentence as one element.
 private struct ConnectionRow: View {
     let connection: Connection
     let isBusy: Bool
@@ -111,20 +132,34 @@ private struct ConnectionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            // Name and status read as one VoiceOver element ("Bank name, First sync running…"); the Repair button
+            // stays a separate one.
             VStack(alignment: .leading, spacing: 2) {
                 Text(connection.connector ?? "Bank \(connection.id)")
                     .foregroundStyle(Theme.text)
+                if let sync = connection.syncStatus {
+                    Text(sync.text)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
                 if connection.needsAttention {
                     Text("Needs your action to sync again.")
                         .font(.footnote)
                         .foregroundStyle(Theme.warning)
-                } else if let lastUpdate = connection.lastUpdate {
+                } else if connection.syncStatus == nil, let lastUpdate = connection.lastUpdate {
                     Text("Updated \(lastUpdate)")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
+            if connection.syncStatus != nil {
+                // The sentence next to the bank name carries the meaning; the spinner is decoration. A connection
+                // that needs the user keeps its Repair button beside it.
+                ProgressView()
+                    .accessibilityHidden(true)
+            }
             if connection.needsAttention {
                 Button("Repair", action: repair)
                     .buttonStyle(.bordered)
