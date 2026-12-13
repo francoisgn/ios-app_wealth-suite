@@ -487,6 +487,7 @@ private final class SummarySequence: Transport, @unchecked Sendable {
     private(set) var summaryCalls = 0
     /// With `hold`, the next summary call waits for `release()`: a refresh in flight.
     var hold = false
+    var failSummary = false
     private(set) var heldCalls = 0
     private var held: CheckedContinuation<Void, Never>?
     init(_ summaries: [String]) { self.summaries = summaries }
@@ -498,14 +499,17 @@ private final class SummarySequence: Transport, @unchecked Sendable {
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         switch request.url.path {
         case "/api/summary":
+            if failSummary { throw .unreachable }
+            // The answer is fixed when the call starts, so a held call returns what it was asked for.
+            let body = summaries[min(summaryCalls, summaries.count - 1)]
+            summaryCalls += 1
             if hold {
                 heldCalls += 1
                 await withCheckedContinuation { held = $0 }
             }
-            let body = summaries[min(summaryCalls, summaries.count - 1)]
-            summaryCalls += 1
             return HTTPReply(status: 200, body: Data(body.utf8))
-        case "/api/webview/connect": return HTTPReply(status: 200, body: Data(#"{"url": "\#(webviewURL)"}"#.utf8))
+        case "/api/webview/connect", "/api/webview/reconnect":
+            return HTTPReply(status: 200, body: Data(#"{"url": "\#(webviewURL)"}"#.utf8))
         case "/api/sync": return HTTPReply(status: 202, body: Data(#"{"syncing": [1]}"#.utf8))
         default: return HTTPReply(status: 404, body: Data())
         }
@@ -585,7 +589,7 @@ struct SyncingPollingTests {
         let t = SummarySequence([summaryJSON(syncing: true)])
         let m = try model(t)
         await m.run(.connect) { _ in .callback(completedConnect) }
-        m.stopPolling()
+        m.disappear()
         await m.finishPolling()
         #expect(t.summaryCalls == 1)
     }
@@ -619,7 +623,7 @@ struct SyncingPollingTests {
         t.hold = true
         let refresh = Task { await m.refresh() }
         while t.heldCalls == 0 { await Task.yield() }
-        m.stopPolling()
+        m.disappear()
         refresh.cancel()
         t.release()
         await refresh.value
@@ -636,9 +640,9 @@ struct SyncingPollingTests {
         let pauses = Pauses()
         let m = try model(t, pauses: pauses)
         await m.run(.connect) { _ in .callback(completedConnect) }
-        #expect(m.pendingConnectionID == 5)
+        #expect(m.pending.entry?.connectionID == 5)
         await m.finishPolling()
-        #expect(m.pendingConnectionID == nil)
+        #expect(m.pending.entry == nil)
         #expect(m.connections.map(\.id) == [5])
         #expect(pauses.durations.count == 2)
     }
@@ -648,20 +652,97 @@ struct SyncingPollingTests {
         let t = SummarySequence([summaryJSON(syncing: false, lastUpdate: "x", id: 1)])
         let m = try model(t, maxPolls: 2)
         await m.run(.connect) { _ in .callback(completedConnect) }
-        #expect(m.pendingConnectionID == 5)
+        #expect(m.pending.entry?.connectionID == 5)
         await m.finishPolling()
         #expect(t.summaryCalls == 3)
-        #expect(m.pendingConnectionID == nil)
+        #expect(m.pending.entry == nil)
         #expect(m.notice == .info("The bank is not visible yet. Pull down to refresh in a few minutes."))
     }
 
-    @Test("leaving the screen drops the placeholder")
-    func placeholderDroppedOnLeave() async throws {
+    @Test("leaving the screen keeps the pending add: it outlives the screen")
+    func placeholderSurvivesLeave() async throws {
         let t = SummarySequence([summaryJSON(syncing: false, lastUpdate: "x", id: 1)])
         let m = try model(t)
         await m.run(.connect) { _ in .callback(completedConnect) }
-        m.stopPolling()
-        #expect(m.pendingConnectionID == nil)
+        m.disappear()
+        #expect(m.pending.entry?.connectionID == 5)
+    }
+
+    @Test("an unstructured load that outlives the screen starts no poll (the view's Task is not cancelled)")
+    func noPollFromUnstructuredLoad() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true)])
+        let m = try model(t)
+        await m.load()
+        t.hold = true
+        let refresh = Task { await m.refresh() }  // never cancelled
+        while t.heldCalls == 0 { await Task.yield() }
+        m.disappear()
+        t.release()
+        await refresh.value
+        await m.finishPolling()
+        #expect(t.summaryCalls == 2)
+    }
+
+    @Test("a flow that completes after the screen was left starts no poll, and still records the pending add")
+    func noPollFromFlowAfterLeaving() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true, id: 1)])
+        let m = try model(t)
+        t.hold = true
+        let flow = Task { await m.run(.connect) { _ in .callback(completedConnect) } }
+        while t.heldCalls == 0 { await Task.yield() }
+        m.disappear()
+        t.release()
+        await flow.value
+        await m.finishPolling()
+        #expect(t.summaryCalls == 1)
+        #expect(m.pending.entry?.connectionID == 5)
+    }
+
+    @Test("appear reloads and watches again after the screen was left")
+    func appearAgain() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true), summaryJSON(syncing: false, lastUpdate: "x")])
+        let m = try model(t)
+        m.disappear()
+        m.appear()
+        await m.finishPolling()
+        #expect(t.summaryCalls == 2)
+    }
+
+    @Test("an older load that lands last is dropped")
+    func olderLoadDropped() async throws {
+        let t = SummarySequence([
+            summaryJSON(syncing: false, lastUpdate: "x", id: 1), summaryJSON(syncing: false, lastUpdate: "x", id: 2),
+        ])
+        let m = try model(t)
+        t.hold = true
+        let older = Task { await m.load() }
+        while t.heldCalls == 0 { await Task.yield() }
+        t.hold = false
+        await m.load()
+        #expect(m.connections.map(\.id) == [2])
+        t.release()
+        await older.value
+        #expect(m.connections.map(\.id) == [2])
+        #expect(!m.isLoading)
+    }
+
+    @Test("a plain refresh settles the pending add without waiting for a poll tick")
+    func refreshSettles() async throws {
+        let t = SummarySequence([summaryJSON(syncing: false, lastUpdate: "x", id: 5)])
+        let m = try model(t)
+        m.pending.begin(connectionID: 5, knownIDs: [])
+        await m.refresh()
+        #expect(m.pending.entry == nil)
+        #expect(m.connections.map(\.id) == [5])
+    }
+
+    @Test("a reconnect when the backend is down says so: the reload failure is shown, not swallowed")
+    func reconnectBackendDown() async throws {
+        let t = SummarySequence(["unused"])
+        t.failSummary = true
+        let m = try model(t)
+        await m.run(.reconnect(connectionID: 8)) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
+        #expect(m.notice == .error("Backend unreachable."))
     }
 
     @Test("an add that does not complete never polls")

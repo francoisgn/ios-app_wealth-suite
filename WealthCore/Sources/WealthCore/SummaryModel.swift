@@ -28,7 +28,14 @@ public final class SummaryModel {
     private let pollInterval: Duration
     private let maxPolls: Int
     private let pause: @Sendable (Duration) async -> Void
+    /// The only task that loads on its own or polls; starting another cancels this one.
     private var pollTask: Task<Void, Never>?
+    /// Whether the screen is on show (see `BankConnectionsModel`): no path starts or continues polling once it is left.
+    private var isVisible = true
+    /// Each refresh takes the next number and is applied only if it is still the latest when its answer lands.
+    private var generation = 0
+    /// The add that completed but is not listed yet, shared with the Banks model and outliving either screen.
+    public let pending: PendingBankAdd
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
     /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
@@ -50,8 +57,10 @@ public final class SummaryModel {
         onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) },
         didRefresh: @escaping @MainActor (Result<[Account], APIError>, Summary) -> Void = { _, _ in },
         pollInterval: Duration = .seconds(5), maxPolls: Int = 36,
-        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        pending: PendingBankAdd = PendingBankAdd()
     ) {
+        self.pending = pending
         self.pollInterval = pollInterval
         self.maxPolls = maxPolls
         self.pause = pause
@@ -101,12 +110,17 @@ public final class SummaryModel {
 
     public func dismissSyncMessage() { syncMessage = nil }
 
-    public func refresh() async {
+    public func refresh() async { await refresh(clearingMessage: true) }
+
+    /// - Parameter clearingMessage: false for a poll tick, which never clears the "Refresh banks" answer.
+    private func refresh(clearingMessage: Bool) async {
+        generation += 1
+        let mine = generation
         isLoading = true
-        defer { isLoading = false }
+        defer { if mine == generation { isLoading = false } }
         do {
             let summary = try await client.summary()
-            guard isCurrent() else { return }
+            guard isCurrent(), mine == generation else { return }
             // The totals come from the accounts (docs/DECISIONS.md › suite.architecture). When they cannot be had,
             // the cached ones stand in; with none, the backend's totals are shown as such (summary.accounts-fallback).
             var fetched = false
@@ -121,7 +135,8 @@ public final class SummaryModel {
             } catch {
                 fetchResult = .failure(error)
             }
-            guard isCurrent() else { return }
+            guard isCurrent(), mine == generation else { return }
+            pending.settle(listed: summary.connections.map(\.id))
             if let accounts {
                 let totals = AccountTotals(accounts)
                 presentation = SummaryPresentation(summary, totals: totals, locale: locale)
@@ -139,51 +154,68 @@ public final class SummaryModel {
                 CachedSummary(
                     summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
-            syncMessage = nil
+            if clearingMessage { syncMessage = nil }
             didRefresh(fetchResult, summary)
         } catch .cancelled {
             return
         } catch {
-            if isCurrent() { self.error = error }
+            if isCurrent(), mine == generation { self.error = error }
         }
+    }
+
+    // MARK: Screen lifecycle
+
+    /// The screen appeared: reload, then watch the syncing connections.
+    public func appear() {
+        isVisible = true
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in await self?.refreshAndWatch() }
+    }
+
+    /// The screen was left: no load result starts or continues a poll from here on. The pending add stays.
+    public func disappear() {
+        isVisible = false
+        pollTask?.cancel()
+        pollTask = nil
     }
 
     /// Reloads, then watches the connections the backend is syncing (#109): the same bounds as the Banks screen.
     public func refreshAndWatch() async {
         await refresh()
-        // A refresh cancelled by the screen leaving must not start a poll nothing would stop.
-        guard !Task.isCancelled else { return }
         startPollingIfSyncing()
     }
 
-    /// Reloads every `pollInterval` while a connection syncs, at most `maxPolls` times; stops when none does.
+    /// Reloads every `pollInterval` while a connection syncs or an added bank is not listed, at most `maxPolls`
+    /// times. Does nothing when the screen is not on show or nothing needs watching.
     public func startPollingIfSyncing() {
         pollTask?.cancel()
-        guard isWatching else {
-            pollTask = nil
-            return
-        }
+        pollTask = nil
+        guard isVisible, isWatching else { return }
         let (interval, bound, pause) = (pollInterval, maxPolls, pause)
         pollTask = Task { [weak self] in
             for _ in 0..<bound {
-                guard let model = self, model.isWatching else { return }
+                guard let model = self, model.isVisible, model.isWatching else { return }
                 await pause(interval)
-                guard !Task.isCancelled, let model = self else { return }
-                await model.refresh()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let model = self, model.isVisible else { return }
+                await model.refresh(clearingMessage: false)
+                guard !Task.isCancelled, model.isVisible else { return }
             }
+            guard !Task.isCancelled, let model = self else { return }
+            // Gave up: the bank never showed up in the list.
+            model.pending.clear()
         }
     }
 
-    public func stopPolling() {
-        pollTask?.cancel()
-        pollTask = nil
+    /// Waits for the polling, and for the one a load started after it, to end; for tests.
+    public func finishPolling() async {
+        var last: Task<Void, Never>?
+        while let task = pollTask, task != last {
+            last = task
+            await task.value
+        }
     }
 
-    /// Waits for the running polling to end; for tests.
-    public func finishPolling() async { await pollTask?.value }
-
-    private var isWatching: Bool { presentation?.syncing.isEmpty == false }
+    private var isWatching: Bool { presentation?.syncing.isEmpty == false || pending.entry != nil }
 
     /// The DEBUG log line of a mismatch: counts and currency codes only, never an amount.
     public static func log(_ line: String) {
@@ -210,7 +242,6 @@ public final class SummaryModel {
             syncMessage = message
             // The backend now lists them as syncing: reload to show it, keeping the answer above the reload.
             await refresh()
-            guard !Task.isCancelled else { return }
             if error == nil { syncMessage = message }
             startPollingIfSyncing()
         } catch .cancelled {

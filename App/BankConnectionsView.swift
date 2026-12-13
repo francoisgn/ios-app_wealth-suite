@@ -38,11 +38,11 @@ struct BankConnectionsView: View {
                 }
             }
             Section {
-                if model.connections.isEmpty && model.pendingConnectionID == nil {
+                if model.connections.isEmpty && model.pending.entry == nil {
                     Text(model.isLoading ? "Loading…" : "No bank connected yet.")
                         .foregroundStyle(Theme.textSecondary)
                 }
-                if model.pendingConnectionID != nil {
+                if model.pending.entry != nil {
                     // The add completed but the backend does not list the bank yet (#109).
                     HStack(spacing: 12) {
                         Text("Adding your bank…")
@@ -89,9 +89,9 @@ struct BankConnectionsView: View {
             }
         }
         .refreshable { await model.refresh() }
-        .task { await model.refresh() }
-        // Leaving the screen stops the polling of a syncing connection (#109).
-        .onDisappear { model.stopPolling() }
+        // The model owns the lifecycle: it loads and polls while the screen is on show, and nothing after it (#109).
+        .onAppear { model.appear() }
+        .onDisappear { model.disappear() }
     }
 
     private var progressText: String {

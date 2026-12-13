@@ -15,9 +15,11 @@ public final class WealthSession {
     ) {
         let accounts = AccountsModel(client: client, store: orderStore, locale: locale, now: now)
         self.accounts = accounts
-        banks = BankConnectionsModel(client: client)
+        // One pending add for both screens, outliving either (#109).
+        let pending = PendingBankAdd(now: now)
+        banks = BankConnectionsModel(client: client, pending: pending)
         summary = SummaryModel(
             client: client, cache: cache, locale: locale, now: now, isCurrent: isCurrent,
-            didRefresh: { rows, summary in accounts.apply(rows, summary: summary) })
+            didRefresh: { rows, summary in accounts.apply(rows, summary: summary) }, pending: pending)
     }
 }

@@ -203,11 +203,11 @@ struct ErrorMessageTests {
     }
 }
 
-private func summaryBody(syncing: Bool) -> Data {
+private func summaryBody(syncing: Bool, id: Int = 5) -> Data {
     Data(
         """
         {"net_worth": {"EUR": 100}, "accounts": 1, "last_webhook_at": "2026-12-07T15:15:16+00:00", "connections": [
-          {"id": 5, "connector": "New Bank", "state": null, "last_update": null, "syncing": \(syncing)}]}
+          {"id": \(id), "connector": "New Bank", "state": null, "last_update": null, "syncing": \(syncing)}]}
         """.utf8)
 }
 
@@ -232,12 +232,12 @@ private final class PollTransport: Transport, @unchecked Sendable {
             syncCalls += 1
             return HTTPReply(status: 202, body: Data(#"{"syncing": [5]}"#.utf8))
         default:
+            let body = summaries[min(summaryCalls, summaries.count - 1)]
+            summaryCalls += 1
             if hold {
                 heldCalls += 1
                 await withCheckedContinuation { held = $0 }
             }
-            let body = summaries[min(summaryCalls, summaries.count - 1)]
-            summaryCalls += 1
             return HTTPReply(status: 200, body: body)
         }
     }
@@ -249,11 +249,13 @@ private final class PauseLog: @unchecked Sendable {
 }
 
 @MainActor
-private func pollingModel(_ t: PollTransport, pauses: PauseLog = PauseLog(), maxPolls: Int = 5) throws -> SummaryModel {
+private func pollingModel(
+    _ t: PollTransport, pauses: PauseLog = PauseLog(), maxPolls: Int = 5, pending: PendingBankAdd = PendingBankAdd()
+) throws -> SummaryModel {
     SummaryModel(
         client: APIClient(baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
         locale: Locale(identifier: "en_US"), now: { now }, pollInterval: .seconds(4), maxPolls: maxPolls,
-        pause: { pauses.record($0) })
+        pause: { pauses.record($0) }, pending: pending)
 }
 
 @Suite("Summary model: polling while a connection syncs (#109)")
@@ -290,20 +292,86 @@ struct SummaryPollingTests {
         #expect(t.summaryCalls == 4)
     }
 
-    @Test("stopPolling stops it, and a cancelled refresh in flight starts none")
-    func stops() async throws {
+    @Test("an unstructured refresh that outlives the screen starts no poll (the view's Task is not cancelled)")
+    func noPollFromUnstructuredRefresh() async throws {
         let t = PollTransport([summaryBody(syncing: true)])
         let m = try pollingModel(t)
         await m.refresh()
         t.hold = true
-        let task = Task { await m.refreshAndWatch() }
+        let task = Task { await m.refreshAndWatch() }  // never cancelled
         while t.heldCalls == 0 { await Task.yield() }
-        m.stopPolling()
-        task.cancel()
+        m.disappear()
         t.release()
         await task.value
         await m.finishPolling()
         #expect(t.summaryCalls == 2)
+    }
+
+    @Test("Refresh banks finishing after the screen was left starts no poll")
+    func noPollFromRefreshBanks() async throws {
+        let t = PollTransport([summaryBody(syncing: true)])
+        let m = try pollingModel(t)
+        t.hold = true
+        let task = Task { await m.refreshBanks() }
+        while t.heldCalls == 0 { await Task.yield() }
+        m.disappear()
+        t.release()
+        await task.value
+        await m.finishPolling()
+        #expect(t.summaryCalls == 1)
+    }
+
+    @Test("appear reloads and watches")
+    func appearReloads() async throws {
+        let t = PollTransport([summaryBody(syncing: true), summaryBody(syncing: false)])
+        let m = try pollingModel(t)
+        m.disappear()
+        m.appear()
+        await m.finishPolling()
+        #expect(t.summaryCalls == 2)
+    }
+
+    @Test("an older refresh that lands last is dropped")
+    func olderRefreshDropped() async throws {
+        let t = PollTransport([summaryBody(syncing: true), summaryBody(syncing: false)])
+        let m = try pollingModel(t)
+        t.hold = true
+        let older = Task { await m.refresh() }
+        while t.heldCalls == 0 { await Task.yield() }
+        t.hold = false
+        await m.refresh()
+        #expect(m.presentation?.syncing.isEmpty == true)
+        t.release()
+        await older.value
+        #expect(m.presentation?.syncing.isEmpty == true)
+        #expect(!m.isLoading)
+    }
+
+    @Test("a poll tick never clears the Refresh banks message")
+    func tickKeepsMessage() async throws {
+        let t = PollTransport([summaryBody(syncing: true), summaryBody(syncing: true), summaryBody(syncing: false)])
+        let m = try pollingModel(t)
+        await m.refreshBanks()
+        await m.finishPolling()
+        #expect(t.summaryCalls == 3)
+        #expect(m.syncMessage == "Refresh started for 1 connection. New data arrives in a few minutes.")
+        await m.refresh()
+        #expect(m.syncMessage == nil)
+    }
+
+    @Test("a pending add keeps the summary watching until it is listed, then drops")
+    func pendingWatched() async throws {
+        let pending = PendingBankAdd()
+        pending.begin(connectionID: 9, knownIDs: [])
+        let t = PollTransport([
+            summaryBody(syncing: false), summaryBody(syncing: false), summaryBody(syncing: false, id: 9),
+        ])
+        let m = try pollingModel(t, pending: pending)
+        await m.refreshAndWatch()
+        #expect(pending.entry != nil)
+        await m.finishPolling()
+        #expect(t.summaryCalls == 3)
+        #expect(pending.entry == nil)
     }
 
     @Test("Refresh banks reloads the summary, keeps its message and watches the syncing connections")
