@@ -41,6 +41,31 @@ struct SummaryTests {
     }
 }
 
+@Suite("Connection.syncing (#109, decision banks.syncing)")
+struct SyncingFlagTests {
+    private func decode(_ item: String) throws -> Connection {
+        let json = #"{"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": [\#(item)]}"#
+        return try #require(Summary.decode(Data(json.utf8)).connections.first)
+    }
+
+    @Test("the optional syncing flag decodes; absent, false and null mean not syncing (older backend)")
+    func decodes() throws {
+        #expect(try decode(#"{"id": 1, "syncing": true, "last_update": null}"#).syncing)
+        #expect(try !decode(#"{"id": 1, "syncing": false}"#).syncing)
+        #expect(try !decode(#"{"id": 1, "syncing": null}"#).syncing)
+        #expect(try !decode(#"{"id": 1, "connector": "Bank", "state": null}"#).syncing)
+    }
+
+    @Test("a syncing connection is not one that needs attention, whatever its Powens state says")
+    func notAttention() throws {
+        let item = try decode(#"{"id": 1, "state": "SCARequired", "syncing": true}"#)
+        #expect(item.state == "SCARequired")
+        #expect(!item.needsAttention)
+        #expect(item.status == nil)
+        #expect(try decode(#"{"id": 1, "state": "SCARequired"}"#).needsAttention)
+    }
+}
+
 @Suite("Connection.needsAttention (Powens ConnectionState)")
 struct NeedsAttentionTests {
     private func connection(state: String?, error: String? = nil) -> Connection {

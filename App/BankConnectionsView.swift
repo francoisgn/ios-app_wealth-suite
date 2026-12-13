@@ -31,6 +31,10 @@ struct BankConnectionsView: View {
                 Section {
                     Label(notice.text, systemImage: notice.isError ? "exclamationmark.triangle" : "arrow.clockwise")
                         .foregroundStyle(notice.isError ? Theme.negative : Theme.text)
+                    if let flow = model.retry {
+                        Button("Retry") { start(flow) }
+                            .disabled(model.phase != .idle)
+                    }
                 }
             }
             Section {
@@ -71,8 +75,10 @@ struct BankConnectionsView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .refreshable { await model.load() }
-        .task { await model.load() }
+        .refreshable { await model.refresh() }
+        .task { await model.refresh() }
+        // Leaving the screen stops the polling of a syncing connection (#109).
+        .onDisappear { model.stopPolling() }
     }
 
     private var progressText: String {
@@ -104,6 +110,8 @@ struct BankConnectionsView: View {
 }
 
 /// One connection: bank name, last update, and a Repair button when it needs the user (`Connection.needsAttention`).
+/// While the backend syncs it (`Connection.syncStatus`, #109) the row shows a loading animation and says "First sync
+/// running…" or "Syncing…"; VoiceOver reads the bank name and that sentence as one element.
 private struct ConnectionRow: View {
     let connection: Connection
     let isBusy: Bool
@@ -114,7 +122,11 @@ private struct ConnectionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(connection.connector ?? "Bank \(connection.id)")
                     .foregroundStyle(Theme.text)
-                if connection.needsAttention {
+                if let sync = connection.syncStatus {
+                    Text(sync.text)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                } else if connection.needsAttention {
                     Text("Needs your action to sync again.")
                         .font(.footnote)
                         .foregroundStyle(Theme.warning)
@@ -125,7 +137,11 @@ private struct ConnectionRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if connection.needsAttention {
+            if connection.syncStatus != nil {
+                // The sentence next to the bank name carries the meaning; the spinner is decoration.
+                ProgressView()
+                    .accessibilityHidden(true)
+            } else if connection.needsAttention {
                 Button("Repair", action: repair)
                     .buttonStyle(.bordered)
                     .disabled(isBusy)
@@ -133,7 +149,22 @@ private struct ConnectionRow: View {
             }
         }
         .frame(minHeight: 44)
+        .modifier(CombinedWhenSyncing(isSyncing: connection.syncStatus != nil))
         .listRowBackground(Theme.surface)
+    }
+}
+
+/// Makes the syncing row one VoiceOver element ("Bank name, First sync running…"); other rows keep their Repair button
+/// as a separate element.
+private struct CombinedWhenSyncing: ViewModifier {
+    let isSyncing: Bool
+
+    func body(content: Content) -> some View {
+        if isSyncing {
+            content.accessibilityElement(children: .combine)
+        } else {
+            content
+        }
     }
 }
 

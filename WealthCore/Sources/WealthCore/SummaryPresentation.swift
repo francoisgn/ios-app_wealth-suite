@@ -33,6 +33,8 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// Every connection with a state, in words (`Connection.status`): those the user must act on and those that
     /// wait or retry.
     public let problems: [ConnectionProblem]
+    /// Connections the backend is syncing now (#109), in backend order; never in `problems` or `attention`.
+    public let syncing: [ConnectionSyncing]
 
     /// The backend has not received any webhook yet (`last_webhook_at` is null): the first bank sync is pending.
     /// A date the app cannot parse still counts as received, so the totals are never hidden by a format change.
@@ -84,6 +86,11 @@ public struct SummaryPresentation: Equatable, Sendable {
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
         isWaitingFirstSync = summary.lastWebhookAt == nil
         attention = summary.connections.filter(\.needsAttention)
+        syncing = summary.connections.compactMap { connection in
+            connection.syncStatus.map {
+                ConnectionSyncing(id: connection.id, name: connection.connector ?? "Bank #\(connection.id)", status: $0)
+            }
+        }
         problems = summary.connections.compactMap { connection in
             connection.status.map {
                 ConnectionProblem(id: connection.id, name: connection.connector ?? "Bank #\(connection.id)", status: $0)

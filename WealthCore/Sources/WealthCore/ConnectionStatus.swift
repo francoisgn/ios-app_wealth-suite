@@ -47,9 +47,11 @@ extension Connection {
         "notsupported": (.other, "The sync does not support this bank source."),
     ]
 
-    /// How to present this connection, nil when the last sync was successful (`state` and `error` null or empty).
+    /// How to present this connection, nil when the last sync was successful (`state` and `error` null or empty), or
+    /// while it is syncing (`syncStatus` says so instead).
     /// `state` and `error` (deprecated duplicate) are both read; one that needs the user wins, as in `needsAttention`.
     public var status: ConnectionStatus? {
+        guard !syncing else { return nil }
         let codes = [state, error].compactMap { $0 }.filter { !$0.isEmpty }
         let statuses = codes.map { code -> ConnectionStatus in
             let entry = Self.words[code.lowercased()]
@@ -57,5 +59,35 @@ extension Connection {
                 kind: entry?.0 ?? .other, text: entry?.1 ?? "Sync problem at the bank.", code: code)
         }
         return statuses.first { $0.kind == .userAction } ?? statuses.first
+    }
+}
+
+/// A connection the backend is syncing, ready for a row with a loading animation (#109, decision `banks.syncing`).
+public struct SyncStatus: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// No data yet (`last_update` empty): the first sync after an add.
+        case firstSync
+        /// Data already shown, a refresh is running.
+        case refresh
+    }
+
+    public let kind: Kind
+    /// The line shown next to the animation, and read by VoiceOver.
+    public let text: String
+}
+
+/// A syncing connection on the summary screen.
+public struct ConnectionSyncing: Equatable, Sendable, Identifiable {
+    public let id: Int
+    public let name: String
+    public let status: SyncStatus
+}
+
+extension Connection {
+    /// nil when the connection is not syncing.
+    public var syncStatus: SyncStatus? {
+        guard syncing else { return nil }
+        if lastUpdate?.isEmpty ?? true { return SyncStatus(kind: .firstSync, text: "First sync running…") }
+        return SyncStatus(kind: .refresh, text: "Syncing…")
     }
 }

@@ -243,9 +243,27 @@ private struct AttentionCard: View {
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
                 .font(.subheadline)
                 .foregroundStyle(Theme.text)
+            // Connections the backend is syncing now (#109): a loading animation and the same words as on Banks.
+            ForEach(presentation.syncing) { item in
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(item.status.text)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             if problems.isEmpty {
-                Label("All connections are up to date.", systemImage: "checkmark.circle")
-                    .foregroundStyle(Theme.positive)
+                if presentation.syncing.isEmpty {
+                    Label("All connections are up to date.", systemImage: "checkmark.circle")
+                        .foregroundStyle(Theme.positive)
+                }
             } else {
                 ForEach(problems) { problem in
                     let needsUser = problem.status.kind == .userAction
