@@ -185,7 +185,12 @@ public final class BankConnectionsModel {
     }
 
     private func settlePending() {
-        if pending.settle(listed: connections.map(\.id)) == .expired { show(.info(Self.notVisibleYet)) }
+        switch pending.settle(listed: connections.map(\.id)) {
+        case .expired: show(.info(Self.notVisibleYet))
+        // The expired add's bank is listed now: the notice that said it was not is no longer true.
+        case .listed: if notice == .info(Self.notVisibleYet) { show(nil) }
+        case .none: break
+        }
     }
 
     static let notVisibleYet = "The bank is not visible yet. Pull down to refresh in a few minutes."

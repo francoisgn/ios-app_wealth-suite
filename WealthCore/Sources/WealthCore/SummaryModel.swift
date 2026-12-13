@@ -214,8 +214,8 @@ public final class SummaryModel {
                 await model.refresh(clearingMessage: false)
                 guard !Task.isCancelled, model.isVisible else { return }
             }
-            guard !Task.isCancelled, let model = self else { return }
-            // Gave up: the bank never showed up in the list.
+            guard !Task.isCancelled, let model = self, model.pending.entry != nil else { return }
+            // Gave up: the bank never showed up in the list (no add pending: a long sync is not a missing bank).
             model.pending.clear()
             model.addNotice = Self.notVisibleYet
         }

@@ -531,6 +531,10 @@ private func summaryJSON(syncing: Bool, lastUpdate: String? = nil, id: Int = 5) 
 
 private let completedConnect = URL(string: "patrimoine://powens-callback?connection_id=5")!
 
+private final class ExpiryBox: @unchecked Sendable {
+    var date = Date(timeIntervalSince1970: 1_796_660_116)
+}
+
 @Suite("Bank connections polling while syncing (#109)")
 @MainActor
 struct SyncingPollingTests {
@@ -667,6 +671,26 @@ struct SyncingPollingTests {
         await m.load()
         await m.run(.connect) { _ in .callback(URL(string: "patrimoine://powens-callback")!) }
         #expect(m.pending.entry == nil)
+    }
+
+    @Test("after the not-visible-yet notice, a load that lists the expired id clears it (#126)")
+    func listedAfterExpiryClears() async throws {
+        let box = ExpiryBox()
+        let pending = PendingBankAdd(now: { box.date }, lifetime: 180)
+        let t = SummarySequence([
+            summaryJSON(syncing: false, lastUpdate: "x", id: 1), summaryJSON(syncing: false, lastUpdate: "x", id: 5),
+        ])
+        let m = BankConnectionsModel(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true }),
+            pause: { _ in }, pending: pending)
+        m.disappear()
+        pending.begin(connectionID: 5, knownIDs: [1])
+        box.date += 181
+        await m.load()
+        #expect(m.notice == .info("The bank is not visible yet. Pull down to refresh in a few minutes."))
+        await m.load()
+        #expect(m.notice == nil)
     }
 
     @Test("a placeholder that is never listed ends at the poll bound with the not-visible-yet notice")
