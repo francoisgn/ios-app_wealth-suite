@@ -18,6 +18,10 @@ public final class SummaryModel {
     /// Answer to "Refresh banks"; cleared by the next successful refresh, a dismiss, or a failed attempt (see `error`).
     public private(set) var syncMessage: String?
 
+    /// Set when the pending add ended without the bank being listed ("not visible yet"), as on Banks; cleared by a
+    /// dismiss or by a new pending add.
+    public private(set) var addNotice: String?
+
     private let client: APIClient
     private let cache: (any SummaryCache)?
     private let locale: Locale
@@ -108,7 +112,12 @@ public final class SummaryModel {
         return error.userMessage + " Showing the last values."
     }
 
+    // The wording of Banks (`BankConnectionsModel`): the same end, the same sentence.
+    private static let notVisibleYet = BankConnectionsModel.notVisibleYet
+
     public func dismissSyncMessage() { syncMessage = nil }
+
+    public func dismissAddNotice() { addNotice = nil }
 
     public func refresh() async { await refresh(clearingMessage: true) }
 
@@ -136,7 +145,12 @@ public final class SummaryModel {
                 fetchResult = .failure(error)
             }
             guard isCurrent(), mine == generation else { return }
-            pending.settle(listed: summary.connections.map(\.id))
+            switch pending.settle(listed: summary.connections.map(\.id)) {
+            case .expired: addNotice = Self.notVisibleYet
+            case .listed: addNotice = nil
+            // Still waiting for a new add: an older notice is not about it.
+            case .none: if pending.entry != nil { addNotice = nil }
+            }
             if let accounts {
                 let totals = AccountTotals(accounts)
                 presentation = SummaryPresentation(summary, totals: totals, locale: locale)
@@ -200,9 +214,10 @@ public final class SummaryModel {
                 await model.refresh(clearingMessage: false)
                 guard !Task.isCancelled, model.isVisible else { return }
             }
-            guard !Task.isCancelled, let model = self else { return }
-            // Gave up: the bank never showed up in the list.
+            guard !Task.isCancelled, let model = self, model.pending.entry != nil else { return }
+            // Gave up: the bank never showed up in the list (no add pending: a long sync is not a missing bank).
             model.pending.clear()
+            model.addNotice = Self.notVisibleYet
         }
     }
 

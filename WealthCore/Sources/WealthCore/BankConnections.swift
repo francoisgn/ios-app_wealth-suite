@@ -122,6 +122,9 @@ public final class BankConnectionsModel {
     private var isVisible = true
     /// Each load takes the next number and is applied only if it is still the latest when its answer lands.
     private var generation = 0
+    /// A list was loaded at least once: before that, `connections` is empty because nothing was asked, not because
+    /// the user has no bank.
+    private var hasLoaded = false
     private var loadsInFlight = 0
 
     /// - Parameters:
@@ -182,10 +185,15 @@ public final class BankConnectionsModel {
     }
 
     private func settlePending() {
-        if pending.settle(listed: connections.map(\.id)) == .expired { show(.info(Self.notVisibleYet)) }
+        switch pending.settle(listed: connections.map(\.id)) {
+        case .expired: show(.info(Self.notVisibleYet))
+        // The expired add's bank is listed now: the notice that said it was not is no longer true.
+        case .listed: if notice == .info(Self.notVisibleYet) { show(nil) }
+        case .none: break
+        }
     }
 
-    private static let notVisibleYet = "The bank is not visible yet. Pull down to refresh in a few minutes."
+    static let notVisibleYet = "The bank is not visible yet. Pull down to refresh in a few minutes."
 
     /// True while the backend reports a connection as syncing (`Connection.syncing`).
     public var isAnySyncing: Bool { connections.contains(where: \.syncing) }
@@ -242,7 +250,8 @@ public final class BankConnectionsModel {
         guard phase == .idle else { return }
         show(nil)
         stopPolling()
-        let knownIDs = Set(connections.map(\.id))
+        // nil when no list ever loaded: an id in the first reload could then be an old bank (#125).
+        let knownIDs = hasLoaded ? Set(connections.map(\.id)) : nil
         phase = .preparing(flow)
         defer { phase = .idle }
 
@@ -327,6 +336,7 @@ public final class BankConnectionsModel {
             let loaded = try await client.summary().connections
             guard mine == generation else { return .cancelled }
             connections = loaded
+            hasLoaded = true
             return .loaded
         } catch .cancelled {
             return .cancelled
