@@ -63,6 +63,10 @@ struct SummaryView: View {
                 case .banks: BankConnectionsView(model: banks)
                 }
             }
+            // A tap on a bank in Banks (#123).
+            .navigationDestination(for: BankAccountsDestination.self) { destination in
+                BankAccountsView(connectionID: destination.connectionID, accounts: accounts, banks: banks)
+            }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
             .refreshable { await model.refreshAndWatch() }
             // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the

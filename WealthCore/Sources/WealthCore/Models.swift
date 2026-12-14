@@ -16,11 +16,14 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     public let disabled: Bool
     public let lastUpdate: String?
     public let connector: String?
+    /// Powens `display`: false when the user hid the account in the webview (decision `accounts.display`). The
+    /// backend sends a boolean or null; nil (null, absent, an older backend) is shown as usual.
+    public let display: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
         case idConnection = "id_connection"
-        case name, type, balance, currency, iban, disabled
+        case name, type, balance, currency, iban, disabled, display
         case lastUpdate = "last_update"
         case connector
     }
@@ -37,6 +40,8 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
         disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
         lastUpdate = try c.decodeIfPresent(String.self, forKey: .lastUpdate)
         connector = try c.decodeIfPresent(String.self, forKey: .connector)
+        // Lenient: a value that is not a boolean is no flag.
+        display = try? c.decodeIfPresent(Bool.self, forKey: .display)
     }
 }
 

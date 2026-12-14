@@ -47,7 +47,8 @@ public enum AccountGroup: String, Codable, CaseIterable, Sendable {
 }
 
 /// What the accounts screen shows, computed on the phone from `GET /api/accounts` and the user's `AccountOrder`.
-/// Pure: no clock, no network. Disabled accounts are left out, as the backend leaves them out of the net worth.
+/// Pure: no clock, no network. Disabled accounts are left out, as the backend leaves them out of the net worth,
+/// except in the list of one bank (`connection`, #123), where they stay in, greyed, so the bank's list is complete.
 public struct AccountsPresentation: Equatable, Sendable {
     public struct Row: Equatable, Sendable, Identifiable {
         public let id: Int
@@ -58,6 +59,9 @@ public struct AccountsPresentation: Equatable, Sendable {
         public let amountText: String?
         public let currency: String
         public let isNegative: Bool
+        /// Shown greyed: a disabled account (deleted at the bank, only in a bank's list) or one the user hid in the
+        /// Powens webview (`display` false). Decision `accounts.display`.
+        public let isGreyed: Bool
     }
 
     public struct Group: Equatable, Sendable, Identifiable {
@@ -88,9 +92,13 @@ public struct AccountsPresentation: Equatable, Sendable {
         }
     }
 
-    public init(accounts: [Account], order: AccountOrder, locale: Locale) {
-        let enabled = accounts.filter { !$0.disabled }
-        let byGroup = Dictionary(grouping: enabled) { AccountGroup(powensType: $0.type) }
+    /// - Parameter connection: only the accounts of this bank connection (`id_connection`), in the same groups and
+    ///   order as the accounts screen; disabled ones are listed (greyed) but never counted. nil: every account.
+    public init(accounts: [Account], order: AccountOrder, locale: Locale, connection: Int? = nil) {
+        let scoped = connection.map { id in accounts.filter { $0.idConnection == id } } ?? accounts
+        let enabled = scoped.filter { !$0.disabled }
+        let listed = connection == nil ? enabled : scoped
+        let byGroup = Dictionary(grouping: listed) { AccountGroup(powensType: $0.type) }
         groups = Self.ordered(AccountGroup.allCases, by: order.groups) { $0.rawValue }
             .compactMap { group -> Group? in
                 guard let members = byGroup[group], !members.isEmpty else { return nil }
@@ -142,7 +150,7 @@ public struct AccountsPresentation: Equatable, Sendable {
         return Row(
             id: account.id, name: name(account), bank: account.connector,
             amountText: account.balance.map { SummaryPresentation.format($0, code, locale) }, currency: code,
-            isNegative: (account.balance ?? 0) < 0)
+            isNegative: (account.balance ?? 0) < 0, isGreyed: account.disabled || account.display == false)
     }
 
     private static func totals(of accounts: [Account], _ locale: Locale) -> [SummaryPresentation.Total] {
