@@ -68,6 +68,12 @@ public final class AccountsModel {
         return true
     }
 
+    /// The accounts of one bank connection, from the list held now; nil while nothing was loaded (#123).
+    func presentation(forConnection id: Int) -> AccountsPresentation? {
+        presentation == nil
+            ? nil : AccountsPresentation(accounts: accounts, order: order, locale: locale, connection: id)
+    }
+
     /// A line when the last reload failed and the list on screen is older: says how old it is. nil when the list is
     /// current or there is none.
     public func staleNotice(at date: Date) -> String? {

@@ -6,7 +6,8 @@
     /// `-fixtureScenario <name>` picks the state: `attention` (default), `allGood`, `waiting` (no webhook yet),
     /// `noAccounts`, `currencies` (several currencies and an unknown one), `accountsUnavailable` (the `currencies`
     /// summary while `/api/accounts` answers 503), `unreachable`. `attention` and `allGood` serve a 24-month synthetic
-    /// household on every `GET` route (`SyntheticBackend`, #53).
+    /// household on every `GET` route (`SyntheticBackend`, #53). `twoBanks` (#123): two banks with accounts, one of
+    /// them needing a repair, and a third in its first sync with no account yet, for the per-bank accounts screen.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
 
@@ -50,6 +51,23 @@
         /// them (#19), so they add up to the summary's (`currencies`: EUR 48230.17, USD 1204.50, unknown -12.40, six
         /// accounts). `waiting` and `noAccounts` have none.
         private var accounts: String {
+            if scenario == "twoBanks" {
+                // Connection 1 holds a disabled account and a hidden one (greyed); connection 3 has none (first sync).
+                return """
+                    {"accounts": [
+                    {"id": 1, "id_connection": 1, "connector": "Banque Exemple", "name": "Compte courant",
+                     "type": "checking", "balance": 2450.8, "currency": "EUR", "disabled": false, "display": true},
+                    {"id": 2, "id_connection": 1, "connector": "Banque Exemple", "name": "Livret A",
+                     "type": "livret_a", "balance": 12000, "currency": "EUR", "disabled": false, "display": true},
+                    {"id": 3, "id_connection": 1, "connector": "Banque Exemple", "name": "Ancien compte",
+                     "type": "checking", "balance": 150, "currency": "EUR", "disabled": true, "display": true},
+                    {"id": 4, "id_connection": 1, "connector": "Banque Exemple", "name": "Compte masque",
+                     "type": "checking", "balance": 310, "currency": "EUR", "disabled": false, "display": false},
+                    {"id": 5, "id_connection": 2, "connector": "Courtier Exemple", "name": "PEA",
+                     "type": "pea", "balance": 18500.25, "currency": "EUR", "disabled": false, "display": true}
+                    ]}
+                    """
+            }
             guard scenario == "currencies" else { return #"{"accounts": []}"# }
             return """
                 {"accounts": [
@@ -67,6 +85,18 @@
         private var summary: String {
             let twoHoursAgo = #""\#(Date.now.addingTimeInterval(-7200).formatted(.iso8601))""#
             let bank = #"{"id": 1, "connector": "Banque Exemple", "state": null, "error": null}"#
+            if scenario == "twoBanks" {
+                let connections = """
+                    [{"id": 1, "connector": "Banque Exemple", "state": null, "error": null,
+                      "last_update": "2026-12-08 09:30:00"},
+                     {"id": 2, "connector": "Courtier Exemple", "state": "SCARequired", "error": null,
+                      "last_update": "2026-12-01 07:00:00"},
+                     {"id": 3, "connector": "Nouvelle Banque", "state": null, "error": null, "last_update": null,
+                      "syncing": true}]
+                    """
+                return
+                    #"{"net_worth": {"EUR": 33261.05}, "accounts": 4, "last_webhook_at": \#(twoHoursAgo), "connections": \#(connections)}"#
+            }
             if scenario == "waiting" {
                 return #"{"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": []}"#
             }

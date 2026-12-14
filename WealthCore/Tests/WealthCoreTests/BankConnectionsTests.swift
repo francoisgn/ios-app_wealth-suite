@@ -754,6 +754,55 @@ struct SyncingPollingTests {
         #expect(t.summaryCalls == 2)
     }
 
+    @Test("two screens watch: one leaving does not stop the polling the other started (#123)")
+    func secondViewerKeepsPolling() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true)])
+        let pauses = Pauses()
+        let m = try model(t, pauses: pauses, maxPolls: 3)
+        m.appear()  // Banks
+        m.appear()  // the bank screen, appearing before Banks disappears
+        m.disappear()  // Banks
+        await m.finishPolling()
+        // At least the full bound: the first appear's poll may pause once before the second appear cancels it.
+        #expect(pauses.durations.count >= 3)
+        m.disappear()
+    }
+
+    @Test("the last screen leaving stops the polling, and a later one starts it again")
+    func lastViewerLeavesThenAnotherAppears() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true)])
+        let pauses = Pauses()
+        let m = try model(t, pauses: pauses, maxPolls: 3)
+        m.appear()
+        m.disappear()
+        await m.finishPolling()
+        let before = pauses.durations.count
+        m.appear()
+        await m.finishPolling()
+        // The new viewer polls the full bound.
+        #expect(pauses.durations.count - before >= 3)
+        m.disappear()
+    }
+
+    @Test("a disappear with no viewer left stays at none: the next appear still watches")
+    func disappearAtZeroStaysAtZero() async throws {
+        let t = SummarySequence([summaryJSON(syncing: true)])
+        let pauses = Pauses()
+        let m = try model(t, pauses: pauses, maxPolls: 3)
+        m.disappear()
+        m.disappear()
+        m.disappear()
+        m.appear()
+        // One viewer, one disappear: nothing is left watching.
+        m.disappear()
+        await m.finishPolling()
+        let before = pauses.durations.count
+        m.appear()
+        await m.finishPolling()
+        #expect(pauses.durations.count - before >= 3)
+        m.disappear()
+    }
+
     @Test("an older load that lands last is dropped")
     func olderLoadDropped() async throws {
         let t = SummarySequence([

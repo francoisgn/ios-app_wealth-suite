@@ -13,16 +13,25 @@
     struct BankConnectionsFixtureRoot: View {
         static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains("-bankConnectionsFixtures") }
 
-        @State private var model = BankConnectionsModel(
-            client: APIClient(
-                baseURL: try! BackendURL("https://backend.invalid"), transport: BankConnectionsFixtureTransport(),
-                hasIdentity: { true }))
+        private static let client = APIClient(
+            baseURL: try! BackendURL("https://backend.invalid"), transport: BankConnectionsFixtureTransport(),
+            hasIdentity: { true })
+        @State private var model = BankConnectionsModel(client: Self.client)
+        /// For the accounts of a tapped bank (#123); its order file lives in the fixtures folder, not the real one.
+        @State private var accounts = AccountsModel(
+            client: Self.client,
+            store: FileAccountOrderStore(directory: URL.applicationSupportDirectory.appending(path: "fixtures")))
 
         var body: some View {
-            NavigationStack { BankConnectionsView(model: model, simulatedSession: Self.simulatedSession) }
-                .task {
-                    if let session = Self.simulatedSession { await model.run(.connect, session: session) }
-                }
+            NavigationStack {
+                BankConnectionsView(model: model, simulatedSession: Self.simulatedSession)
+                    .navigationDestination(for: BankAccountsDestination.self) { destination in
+                        BankAccountsView(connectionID: destination.connectionID, accounts: accounts, banks: model)
+                    }
+            }
+            .task {
+                if let session = Self.simulatedSession { await model.run(.connect, session: session) }
+            }
         }
 
         private static var simulatedSession: ((URL) async -> WebSessionResult)? {
@@ -60,6 +69,14 @@
                       {"id": 2, "connector": "Sample Broker", "state": "SCARequired", "error": null, "last_update": null},
                       {"id": 3, "connector": "Demo Savings", "state": null, "error": "wrongpass",
                        "last_update": "2026-12-01 07:00:00"}\(syncingRows)]}
+                    """
+            case "/api/accounts":
+                body = """
+                    {"accounts": [
+                    {"id": 1, "id_connection": 1, "connector": "Example Bank", "name": "Checking",
+                     "type": "checking", "balance": 1200, "currency": "EUR", "disabled": false},
+                    {"id": 2, "id_connection": 3, "connector": "Demo Savings", "name": "Savings",
+                     "type": "savings", "balance": 800, "currency": "EUR", "disabled": false}]}
                     """
             case let path where path.hasPrefix("/api/webview/"):
                 // A harmless page: there is no Powens behind the fixtures, so close the sheet to come back.

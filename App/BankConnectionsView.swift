@@ -122,7 +122,8 @@ struct BankConnectionsView: View {
     }
 }
 
-/// One connection: bank name, last update, and a Repair button when it needs the user (`Connection.needsAttention`).
+/// One connection: bank name, last update, and a Repair button when it needs the user (`Connection.needsAttention`);
+/// a tap on the row opens that bank's accounts (#123).
 /// While the backend syncs it (`Connection.syncStatus`, #109) the row shows a loading animation and says "First sync
 /// running…" or "Syncing…"; VoiceOver reads the bank name and that sentence as one element.
 private struct ConnectionRow: View {
@@ -131,6 +132,20 @@ private struct ConnectionRow: View {
     let repair: () -> Void
 
     var body: some View {
+        // The row opens the bank's accounts (#123, `BankAccountsView`). The Repair button inside it is an explicitly
+        // styled (`.bordered`) button, so a tap on it repairs and does not navigate; the row's own tap navigates.
+        NavigationLink(value: BankAccountsDestination(connectionID: connection.id)) {
+            rowContent
+        }
+        .frame(minHeight: 44)
+        .listRowBackground(Theme.surface)
+        // VoiceOver reads the row as one link; Repair stays reachable in the actions rotor.
+        .accessibilityActions {
+            if connection.needsAttention && !isBusy { Button("Repair", action: repair) }
+        }
+    }
+
+    private var rowContent: some View {
         HStack(spacing: 12) {
             // Name and status read as one VoiceOver element ("Bank name, First sync running…"); the Repair button
             // stays a separate one.
@@ -167,8 +182,6 @@ private struct ConnectionRow: View {
                     .accessibilityLabel("Repair \(connection.connector ?? "bank \(connection.id)")")
             }
         }
-        .frame(minHeight: 44)
-        .listRowBackground(Theme.surface)
     }
 }
 

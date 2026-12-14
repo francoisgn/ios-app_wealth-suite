@@ -59,20 +59,20 @@ struct AccountsView: View {
 
     @ViewBuilder private var banners: some View {
         ForEach(model.connectionsNeedingAttention) { connection in
-            Banner(
+            AccountsBanner(
                 text: "\(connection.connector ?? "Bank #\(connection.id)") needs your action to sync again.",
                 systemImage: "exclamationmark.triangle")
         }
         if model.error != nil {
             // The age moves with the clock, as on the summary.
             TimelineView(.everyMinute) { context in
-                Banner(
+                AccountsBanner(
                     text: model.bannerText(at: context.date) ?? "",
                     systemImage: "wifi.exclamationmark")
             }
         }
         if !model.orderIsSaved {
-            Banner(
+            AccountsBanner(
                 text: "The new order could not be saved on this iPhone and will be lost when the app closes.",
                 systemImage: "externaldrive.badge.exclamationmark")
         }
@@ -129,7 +129,7 @@ private struct TabBar: View {
     }
 }
 
-private struct GroupSection: View {
+struct GroupSection: View {
     let group: AccountsPresentation.Group
 
     var body: some View {
@@ -178,8 +178,9 @@ private struct TotalLines: View {
 }
 
 /// Name and bank on the left, balance on the right; at large text sizes the balance drops under the name, so
-/// neither is ever cut.
-private struct AccountRow: View {
+/// neither is ever cut. A disabled or hidden account is greyed (`accounts.display`). Also the row of a bank's own
+/// list (`BankAccountsView`, #123).
+struct AccountRow: View {
     let row: AccountsPresentation.Row
 
     var body: some View {
@@ -194,7 +195,9 @@ private struct AccountRow: View {
                 balance
             }
         }
+        .opacity(row.isGreyed ? 0.5 : 1)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(row.isGreyed ? "Hidden or closed account" : "")
     }
 
     private var label: some View {
@@ -267,7 +270,7 @@ private struct Card<Content: View>: View {
     }
 }
 
-private struct Banner: View {
+struct AccountsBanner: View {
     let text: String
     let systemImage: String
 

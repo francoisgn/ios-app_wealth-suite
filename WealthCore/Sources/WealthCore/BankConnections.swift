@@ -110,16 +110,25 @@ public final class BankConnectionsModel {
     /// the flow to offer again with a Retry button (#109). Any other notice, a load error included, clears it.
     public private(set) var retry: WebviewFlow?
 
+    /// Called after every successful load of the connections (a screen's own, or a poll tick), on the main actor. The
+    /// screen of one bank watches its connection's sync with it (#123). One slot: the screen that sets it clears it.
+    public var didLoad: (@MainActor () -> Void)?
+
     private let client: APIClient
     private let pollInterval: Duration
     private let maxPolls: Int
     private let pause: @Sendable (Duration) async -> Void
     /// The only task that loads on its own or polls; starting another cancels this one.
     private var pollTask: Task<Void, Never>?
-    /// Whether the screen is on show. The model owns this, so no path (a load started by the view, a flow ending, a
-    /// poll tick) can start or continue polling once the screen is left. A model starts visible: its screen is the
-    /// only thing that runs it.
-    private var isVisible = true
+    /// How many screens show this model (Banks, and the screen of one bank pushed over it, #123). The model owns this,
+    /// so no path (a load started by the view, a flow ending, a poll tick) can start or continue polling once the last
+    /// screen is left. A count, not a flag: on a push SwiftUI may call the new screen's `appear()` before the old
+    /// one's `disappear()`. A model starts with one viewer: its screen is the only thing that runs it.
+    private var viewers = 1
+    /// Whether any screen has called `appear()` or `disappear()` yet: the first call takes over the implicit viewer
+    /// the model starts with, so the first `appear()` makes one viewer, not two.
+    private var lifecycleStarted = false
+    private var isVisible: Bool { viewers > 0 }
     /// Each load takes the next number and is applied only if it is still the latest when its answer lands.
     private var generation = 0
     /// A list was loaded at least once: before that, `connections` is empty because nothing was asked, not because
@@ -149,14 +158,18 @@ public final class BankConnectionsModel {
 
     /// The screen appeared: reload, then watch the syncing connections.
     public func appear() {
-        isVisible = true
+        if lifecycleStarted { viewers += 1 }
+        lifecycleStarted = true
         pollTask?.cancel()
         pollTask = Task { [weak self] in await self?.refresh() }
     }
 
-    /// The screen was left: no load result starts or continues a poll from here on. The pending add stays.
+    /// A screen was left. Once the last one is, no load result starts or continues a poll from here on. The pending
+    /// add stays. Never below zero.
     public func disappear() {
-        isVisible = false
+        lifecycleStarted = true
+        viewers = max(0, viewers - 1)
+        guard viewers == 0 else { return }
         pollTask?.cancel()
         pollTask = nil
     }
@@ -179,6 +192,7 @@ public final class BankConnectionsModel {
         case .loaded:
             if noticeIsLoadError { show(nil) }
             settlePending()
+            didLoad?()
         // Nothing was reloaded (cancelled, or an older load that a newer one replaced): whatever the notice says holds.
         case .cancelled: break
         }
