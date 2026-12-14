@@ -11,14 +11,17 @@ struct BankAccountsDestination: Hashable {
 /// group cards and rows are the ones of `AccountsView`. The caller owns the `NavigationStack` (Banks is pushed by the
 /// summary, #47).
 struct BankAccountsView: View {
-    let connectionID: Int
     let accounts: AccountsModel
-    let banks: BankConnectionsModel
+    @State private var model: BankAccountsModel
 
-    private var connection: Connection? { banks.connections.first { $0.id == connectionID } }
+    init(connectionID: Int, accounts: AccountsModel, banks: BankConnectionsModel) {
+        self.accounts = accounts
+        _model = State(initialValue: BankAccountsModel(connectionID: connectionID, accounts: accounts, banks: banks))
+    }
 
     var body: some View {
-        let screen = accounts.bankAccounts(connectionID: connectionID, syncStatus: connection?.syncStatus)
+        let screen = model.content
+        let connection = model.connection
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // A failed reload keeps the last accounts below and says why, with the age of the list.
@@ -56,13 +59,11 @@ struct BankAccountsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.background)
-        .navigationTitle(connection?.connector ?? "Bank \(connectionID)")
+        .navigationTitle(connection?.connector ?? "Bank \(model.connectionID)")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable {
-            await banks.load()
-            await accounts.refresh()
-        }
-        // Every time the screen opens, as on Accounts: the list may have changed since the last load.
-        .task { await accounts.refresh() }
+        .refreshable { await model.refresh() }
+        // The screen watches its bank's sync itself: Banks' polling stopped when this screen was pushed (#123).
+        .onAppear { model.appear() }
+        .onDisappear { model.disappear() }
     }
 }

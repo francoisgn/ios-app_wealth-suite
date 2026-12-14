@@ -60,7 +60,7 @@
                     {"id": 2, "id_connection": 1, "connector": "Banque Exemple", "name": "Livret A",
                      "type": "livret_a", "balance": 12000, "currency": "EUR", "disabled": false, "display": true},
                     {"id": 3, "id_connection": 1, "connector": "Banque Exemple", "name": "Ancien compte",
-                     "type": "checking", "balance": 0, "currency": "EUR", "disabled": true, "display": true},
+                     "type": "checking", "balance": 150, "currency": "EUR", "disabled": true, "display": true},
                     {"id": 4, "id_connection": 1, "connector": "Banque Exemple", "name": "Compte masque",
                      "type": "checking", "balance": 310, "currency": "EUR", "disabled": false, "display": false},
                     {"id": 5, "id_connection": 2, "connector": "Courtier Exemple", "name": "PEA",

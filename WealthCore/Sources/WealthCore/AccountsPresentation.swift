@@ -107,7 +107,7 @@ public struct AccountsPresentation: Equatable, Sendable {
                 ) { $0.id }
                 return Group(
                     group: group, rows: sorted.map { Self.row($0, locale) },
-                    totals: Self.totals(of: sorted, locale))
+                    totals: Self.totals(of: sorted.filter { !$0.disabled }, locale))
             }
         totals = Self.totals(of: enabled, locale)
     }

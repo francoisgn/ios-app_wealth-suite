@@ -110,6 +110,10 @@ public final class BankConnectionsModel {
     /// the flow to offer again with a Retry button (#109). Any other notice, a load error included, clears it.
     public private(set) var retry: WebviewFlow?
 
+    /// Called after every successful load of the connections (a screen's own, or a poll tick), on the main actor. The
+    /// screen of one bank watches its connection's sync with it (#123). One slot: the screen that sets it clears it.
+    public var didLoad: (@MainActor () -> Void)?
+
     private let client: APIClient
     private let pollInterval: Duration
     private let maxPolls: Int
@@ -179,6 +183,7 @@ public final class BankConnectionsModel {
         case .loaded:
             if noticeIsLoadError { show(nil) }
             settlePending()
+            didLoad?()
         // Nothing was reloaded (cancelled, or an older load that a newer one replaced): whatever the notice says holds.
         case .cancelled: break
         }

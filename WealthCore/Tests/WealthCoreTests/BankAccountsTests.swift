@@ -186,3 +186,129 @@ private let refresh = Connection(
         #expect(ids(model.bankAccounts(connectionID: 7, syncStatus: nil).presentation) == [4, 1, 3])
     }
 }
+
+@Suite struct BankAccountsGroupTotalsTests {
+    @Test func aDisabledAccountIsNotInTheGroupTotalOfTheBankScreen() throws {
+        let accounts = [
+            try makeAccount(1, "Open", type: "checking", balance: "10", connection: 7),
+            try makeAccount(2, "Closed", type: "checking", balance: "99", disabled: true, connection: 7),
+        ]
+        let bank = AccountsPresentation(accounts: accounts, order: AccountOrder(), locale: en, connection: 7)
+        #expect(bank.groups.first?.totals.map(\.amount) == [10])
+        #expect(bank.groups.first?.rows.count == 2)
+    }
+
+    @Test func aHiddenAccountIsInTheGroupTotal() throws {
+        let accounts = [
+            try makeAccount(1, "Open", type: "checking", balance: "10", connection: 7),
+            try makeAccount(2, "Hidden", type: "checking", balance: "5", connection: 7, display: false),
+        ]
+        let bank = AccountsPresentation(accounts: accounts, order: AccountOrder(), locale: en, connection: 7)
+        #expect(bank.groups.first?.totals.map(\.amount) == [15])
+    }
+
+    @Test func aGroupOfOnlyDisabledAccountsTotalsNothing() throws {
+        let accounts = [try makeAccount(2, "Closed", type: "checking", balance: "99", disabled: true, connection: 7)]
+        let bank = AccountsPresentation(accounts: accounts, order: AccountOrder(), locale: en, connection: 7)
+        #expect(bank.groups.first?.totals.isEmpty == true)
+        #expect(bank.totals.isEmpty)
+    }
+}
+
+/// Transport whose summary says whether the connection syncs; counts the accounts requests.
+private final class SyncTransport: Transport, @unchecked Sendable {
+    var syncing = true
+    private(set) var accountsCalls = 0
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        switch request.url.path {
+        case "/api/summary":
+            let body = """
+                {"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": [
+                  {"id": 7, "connector": "Bank", "state": null, "last_update": null, "syncing": \(syncing)}]}
+                """
+            return HTTPReply(status: 200, body: Data(body.utf8))
+        case "/api/accounts":
+            accountsCalls += 1
+            let body = #"{"accounts": [{"id": 1, "id_connection": 7, "name": "A", "type": "checking", "balance": 1}]}"#
+            return HTTPReply(status: 200, body: Data(body.utf8))
+        default: return HTTPReply(status: 404, body: Data())
+        }
+    }
+}
+
+private final class PauseCounter: @unchecked Sendable {
+    var count = 0
+}
+
+@MainActor
+@Suite struct BankAccountsModelWatchTests {
+    /// `onPause` runs at each poll wait: where a test makes the backend finish its sync.
+    private func make(
+        _ t: SyncTransport, maxPolls: Int = 5, counter: PauseCounter = PauseCounter(),
+        onPause: @escaping @Sendable () -> Void = {}
+    ) throws -> (BankAccountsModel, AccountsModel, BankConnectionsModel) {
+        let client = APIClient(
+            baseURL: try BackendURL("https://wealth.example.com"), transport: t, hasIdentity: { true })
+        let accounts = AccountsModel(client: client, store: MemoryOrderStore(), locale: en)
+        let banks = BankConnectionsModel(
+            client: client, pollInterval: .seconds(4), maxPolls: maxPolls,
+            pause: { _ in
+                counter.count += 1
+                onPause()
+            })
+        return (BankAccountsModel(connectionID: 7, accounts: accounts, banks: banks), accounts, banks)
+    }
+
+    @Test func theAccountsReloadWhenTheConnectionStopsSyncing() async throws {
+        let t = SyncTransport()
+        let (model, accounts, banks) = try make(t, onPause: { t.syncing = false })
+        await banks.load()
+        #expect(banks.connections.first?.syncing == true)
+        model.appear()
+        await banks.finishPolling()
+        await model.finishReload()
+        // One load on appear, one when the sync ended.
+        #expect(t.accountsCalls == 2)
+        #expect(accounts.bankAccounts(connectionID: 7, syncStatus: nil).presentation?.rows(for: .all).map(\.id) == [1])
+        model.disappear()
+    }
+
+    @Test func aConnectionThatWasNotSyncingDoesNotReloadAgain() async throws {
+        let t = SyncTransport()
+        t.syncing = false
+        let (model, _, banks) = try make(t)
+        await banks.load()
+        model.appear()
+        await banks.finishPolling()
+        await model.finishReload()
+        #expect(t.accountsCalls == 1)
+        model.disappear()
+    }
+
+    @Test func aSyncThatNeverEndsPollsOnlyUpToTheBoundAndReloadsOnce() async throws {
+        let t = SyncTransport()
+        let counter = PauseCounter()
+        let (model, _, banks) = try make(t, maxPolls: 3, counter: counter)
+        await banks.load()
+        model.appear()
+        await banks.finishPolling()
+        await model.finishReload()
+        #expect(counter.count == 3)
+        #expect(t.accountsCalls == 1)
+        model.disappear()
+    }
+
+    @Test func afterDisappearingAnEndedSyncReloadsNothing() async throws {
+        let t = SyncTransport()
+        let (model, _, banks) = try make(t)
+        await banks.load()
+        model.appear()
+        model.disappear()
+        await model.finishReload()
+        let before = t.accountsCalls
+        t.syncing = false
+        await banks.load()
+        await model.finishReload()
+        #expect(t.accountsCalls == before)
+    }
+}
