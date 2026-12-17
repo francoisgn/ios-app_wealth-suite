@@ -94,7 +94,11 @@ A skipped job counts as green for a required check: a docs-only PR stays mergeab
 CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
 `coderabbit-trigger.yml` posts `@coderabbitai review` once, when the PR becomes ready (opened ready, ready for review,
 reopened; not on pushes), with the owner's secret `CODERABBIT_TRIGGER_TOKEN` (CodeRabbit ignores github-actions[bot];
-no secret = skipped with a notice). After a fix push, ask again by hand if needed.
+no secret = skipped with a notice): one fine-grained token shared by the owner's public repositories that use the
+trigger, "Pull requests: read and write" only, kept in the owner's keychain (service `github-coderabbit-trigger`) and
+KeePass. After a fix push, ask again by hand if needed. The free tier allows about 1 review per hour (CodeRabbit's
+review footer): the allowance, like the chat-message limit, is shared by all the owner's repositories, and a request
+over it is dropped, not queued; ask again with `@coderabbitai review` after the time CodeRabbit gives.
 
 ## Project-specific labels
 `area: api-client` (networking, mTLS, backend contract), `area: ui` (SwiftUI screens).

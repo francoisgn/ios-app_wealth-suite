@@ -5,7 +5,11 @@ name: CodeRabbit trigger
 # "Ready for review" or reopened (never on a push: free-tier quota; ask again by hand with `@coderabbitai review`).
 # Scope: PRs to develop, and hotfix/* PRs to beta or master; not Dependabot, not a fork (no secret there).
 # CodeRabbit ignores comments from github-actions[bot]: the comment is posted with the secret CODERABBIT_TRIGGER_TOKEN
-# (fine-grained PAT of the owner, "Pull requests: write" on this repository); without it, the job skips with a notice.
+# (one fine-grained PAT of the owner shared by the owner's public repositories that use this trigger, "Pull requests:
+# read and write" only; owner's keychain service `github-coderabbit-trigger`, and KeePass); without it, the job skips
+# with a notice. Free tier: about 1 review per hour (CodeRabbit's review footer): the allowance, like the chat-message
+# limit, is shared by all the owner's repositories, and a request over it is dropped, not queued; ask again with
+# `@coderabbitai review` after the time CodeRabbit gives.
 # Not a required check.
 on:
   pull_request:
