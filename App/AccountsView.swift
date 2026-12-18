@@ -177,23 +177,21 @@ private struct TotalLines: View {
     }
 }
 
-/// Name and bank on the left, balance on the right; at large text sizes the balance drops under the name, so
-/// neither is ever cut. A disabled or hidden account is greyed (`accounts.display`). Also the row of a bank's own
+/// Name and bank on the left, balance at the trailing end, on one line at every text size, accessibility sizes
+/// included (docs/DECISIONS.md › accounts.row-one-line, #133): the name and the bank truncate at their end, the
+/// balance is never cut (it is laid out first and, only if it alone is wider than the row, scales down). VoiceOver
+/// reads the full name. A disabled or hidden account is greyed (`accounts.display`). Also the row of a bank's own
 /// list (`BankAccountsView`, #123).
 struct AccountRow: View {
     let row: AccountsPresentation.Row
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                label
-                Spacer(minLength: 8)
-                balance
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                label
-                balance
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            label
+                .frame(maxWidth: .infinity, alignment: .leading)
+            balance
+                // Laid out before the name, so the name gets what is left and truncates.
+                .layoutPriority(1)
         }
         .opacity(row.isGreyed ? 0.5 : 1)
         .accessibilityElement(children: .combine)
@@ -202,9 +200,17 @@ struct AccountRow: View {
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(row.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+            Text(row.name)
+                .font(.body.weight(.medium))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
             if let bank = row.bank {
-                Text(bank).font(.footnote).foregroundStyle(Theme.textSecondary)
+                Text(bank)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
@@ -216,7 +222,9 @@ struct AccountRow: View {
             .foregroundStyle(
                 row.amountText == nil ? Theme.textSecondary : row.isNegative ? Theme.negative : Theme.text
             )
-            .fixedSize(horizontal: true, vertical: false)
+            .lineLimit(1)
+            // Only when the balance alone is wider than the row (huge amount at AX5): smaller, never cut.
+            .minimumScaleFactor(0.5)
     }
 }
 
