@@ -60,4 +60,16 @@ struct AccountsWorthTileTests {
         let (all, _) = try both(#"{"id": 1, "type": "checking", "balance": 5, "currency": "EUR", "disabled": true}"#)
         #expect(all.worth.isEmpty && all.unknownCreditNotice == nil)
     }
+
+    @Test("a bank's presentation pairs only that bank's enabled accounts")
+    func bankScoped() throws {
+        let list = try accounts(
+            """
+            {"id": 1, "id_connection": 7, "type": "checking", "balance": 100, "currency": "EUR"},
+            {"id": 2, "id_connection": 7, "type": "checking", "balance": 50, "currency": "EUR", "disabled": true},
+            {"id": 3, "id_connection": 8, "type": "checking", "balance": 9, "currency": "EUR"}
+            """)
+        let bank = AccountsPresentation(accounts: list, order: AccountOrder(), locale: en, connection: 7)
+        #expect(bank.worth.map(\.gross.amount) == [100])
+    }
 }
