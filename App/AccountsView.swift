@@ -138,7 +138,13 @@ struct GroupSection: View {
             TotalLines(totals: group.totals)
             ForEach(group.rows) { row in
                 Divider()
-                AccountRow(row: row)
+                // A tap opens the account's transactions (#134); the stack owner registers the destination.
+                NavigationLink(value: AccountTransactionsDestination(row)) {
+                    AccountRow(row: row)
+                        // The whole row is the target, the gap between name and balance included.
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
         }
         .accessibilityElement(children: .contain)
