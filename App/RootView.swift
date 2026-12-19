@@ -30,7 +30,11 @@ struct RootView: View {
                     NavigationStack {
                         AccountsView(
                             model: accountsModel, tab: Self.fixtureAccountsTab,
-                            isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder"))
+                            isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder")
+                        )
+                        .navigationDestination(for: AccountTransactionsDestination.self) { destination in
+                            AccountTransactionsView(destination: destination, transactions: Self.fixtureTransactions)
+                        }
                     }
                 } else {
                     summary
@@ -50,7 +54,9 @@ struct RootView: View {
         switch router.screen(hasBackend: session != nil) {
         case .summary:
             if let session {
-                SummaryView(model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts)
+                SummaryView(
+                    model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts,
+                    transactions: session.transactions)
             }
         case .welcome:
             WelcomeView(onAddBackend: { router.choose(.addBackend) })
@@ -89,6 +95,10 @@ struct RootView: View {
                 client: FixtureTransport.client(), store: FileAccountOrderStore(directory: directory))
         }
 
+        /// The fixtures' transactions, kept in memory only (#134).
+        private static let fixtureTransactions = TransactionsModel(
+            client: FixtureTransport.client(), store: InMemoryTransactionMirrorStore())
+
         private static var fixtureAccountsTab: AccountsPresentation.Tab {
             UserDefaults.standard.string(forKey: "accountsTab").flatMap(AccountGroup.init(rawValue:)).map { .group($0) }
                 ?? .all
@@ -124,6 +134,7 @@ struct RootView: View {
         // The order lives in the same folder `OnDeviceBankData.wipe` cleans: it goes with the certificate.
         return WealthSession(
             client: client, orderStore: FileAccountOrderStore(directory: directory), cache: cache,
+            transactionStore: FileTransactionMirrorStore(directory: directory),
             isCurrent: { setup.revision == revision })
     }
 }
