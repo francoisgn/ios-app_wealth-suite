@@ -105,7 +105,7 @@ struct InvestmentsView: View {
     @ViewBuilder private var banner: some View {
         if let text = model.banner {
             Label(text, systemImage: "exclamationmark.triangle")
-                .font(.callout)
+                .font(Theme.body)
                 .foregroundStyle(Theme.warning)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,14 +123,14 @@ private struct ToClassifyCard: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: "questionmark.circle.fill")
-                    .font(.title2)
+                    .font(Theme.screenTitle)
                     .foregroundStyle(Theme.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(count == 1 ? "1 item to classify" : "\(count) items to classify")
-                        .font(.body.weight(.semibold))
+                        .font(Theme.bodyEmphasis)
                         .foregroundStyle(Theme.text)
                     Text("Give each one an envelope or an asset class.")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 Spacer(minLength: 8)
@@ -168,7 +168,7 @@ private struct AllocationCard: View {
     var body: some View {
         InvestmentsCard {
             Text("Allocation")
-                .font(.headline)
+                .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
             Picker("Split by", selection: $dimension) {
                 ForEach(Dimension.allCases) { Text($0.rawValue).tag($0) }
@@ -176,14 +176,14 @@ private struct AllocationCard: View {
             .pickerStyle(.segmented)
             if allocations.isEmpty {
                 Text("Nothing with a value to split yet.")
-                    .font(.callout)
+                    .font(Theme.body)
                     .foregroundStyle(Theme.textSecondary)
             }
             ForEach(allocations) { allocation in
                 block(allocation)
             }
             Text("Savings and investments only: current accounts and debts are not counted.")
-                .font(.footnote)
+                .font(Theme.secondary)
                 .foregroundStyle(Theme.textSecondary)
         }
     }
@@ -210,7 +210,7 @@ private struct AllocationCard: View {
         let rows = rows(allocation)
         VStack(alignment: .leading, spacing: 12) {
             Text(format.amount(allocation.total, currency: allocation.currency))
-                .font(Theme.title(.title))
+                .font(Theme.amount())
                 .monospacedDigit()
                 .foregroundStyle(Theme.text)
                 .minimumScaleFactor(0.6)
@@ -243,18 +243,18 @@ private struct AllocationCard: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             Text(row.title).foregroundStyle(Theme.text)
         }
-        .font(.subheadline)
+        .font(Theme.secondary)
     }
 
     private func legendValue(_ row: Row, format: PortfolioFormat, currency: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(format.amount(row.value, currency: currency)).foregroundStyle(Theme.textSecondary)
             Text(format.share(row.share))
-                .fontWeight(.semibold)
+                .font(Theme.secondaryEmphasis)
                 .foregroundStyle(Theme.text)
                 .frame(minWidth: 52, alignment: .trailing)
         }
-        .font(.subheadline)
+        .font(Theme.secondary)
         .monospacedDigit()
     }
 }
@@ -344,7 +344,7 @@ private struct PositionsList: View {
 
     private func envelopeTitle(_ group: EnvelopeGroup) -> some View {
         Text(group.envelope.title)
-            .font(Theme.title(.title3))
+            .font(Theme.cardTitle)
             .foregroundStyle(Theme.text)
             .accessibilityAddTraits(.isHeader)
     }
@@ -353,7 +353,7 @@ private struct PositionsList: View {
         VStack(alignment: .trailing, spacing: 2) {
             ForEach(group.totals) { total in
                 Text(format.amount(total.value, currency: total.currency))
-                    .font(Theme.title(.title3))
+                    .font(Theme.amountSecondary)
                     .monospacedDigit()
                     .foregroundStyle(total.value < 0 ? Theme.negative : Theme.text)
             }
@@ -388,11 +388,11 @@ private struct AccountBlock: View {
     private var accountName: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(account.name)
-                .font(.body.weight(.semibold))
+                .font(Theme.bodyEmphasis)
                 .foregroundStyle(Theme.text)
             if let connector = account.connector {
                 Text(connector)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -435,7 +435,7 @@ private struct LineRow: View {
                 .foregroundStyle(Theme.text)
             if let detail {
                 Text(detail)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -462,7 +462,7 @@ private struct LineRow: View {
             if let gain = line.gain, let text = format.gain(gain, currency: line.currency) {
                 // The sign is in the text; the colour only repeats it.
                 Text(text)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .monospacedDigit()
                     .foregroundStyle(gain < 0 ? Theme.negative : gain > 0 ? Theme.positive : Theme.textSecondary)
                     .accessibilityLabel(gain < 0 ? "Loss \(text)" : "Gain \(text)")
@@ -491,10 +491,10 @@ private struct InvestmentsEmptyState: View {
     var body: some View {
         VStack(spacing: 8) {
             Text(title)
-                .font(Theme.title(.title2))
+                .font(Theme.screenTitle)
                 .foregroundStyle(Theme.text)
             Text(text)
-                .font(.callout)
+                .font(Theme.body)
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
         }

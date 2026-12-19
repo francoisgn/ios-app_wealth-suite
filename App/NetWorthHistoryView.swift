@@ -17,7 +17,7 @@ struct NetWorthHistoryView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let banner = model.banner {
                     Label(banner, systemImage: "wifi.exclamationmark")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.warning)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,7 +56,7 @@ struct NetWorthHistoryView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Today")
-                    .font(.subheadline)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
                 Spacer()
                 if model.currencies.count > 1 {
@@ -70,7 +70,7 @@ struct NetWorthHistoryView: View {
                 }
             }
             Text(amount(history.latest?.netWorth, history))
-                .font(Theme.title())
+                .font(Theme.amount())
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -93,7 +93,7 @@ struct NetWorthHistoryView: View {
             Text(history.changeCaption)
                 .foregroundStyle(Theme.textSecondary)
         }
-        .font(.subheadline.weight(.medium))
+        .font(Theme.secondary)
         .accessibilityElement(children: .combine)
     }
 
@@ -111,14 +111,14 @@ struct NetWorthHistoryView: View {
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "chart.line.uptrend.xyaxis")
-                        .font(.title)
+                        .font(Theme.screenTitle)
                         .foregroundStyle(Theme.brass)
                         .accessibilityHidden(true)
                     Text("History starts today")
-                        .font(Theme.title(.title3))
+                        .font(Theme.screenTitle)
                         .foregroundStyle(Theme.text)
                     Text("The chart appears once two days of balances are known.")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
                 }
@@ -142,10 +142,10 @@ struct NetWorthHistoryView: View {
     private func card(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.caption)
+                .font(Theme.secondary)
                 .foregroundStyle(Theme.textSecondary)
             Text(value)
-                .font(Theme.title(.title3))
+                .font(Theme.amountSecondary)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -163,17 +163,17 @@ struct NetWorthHistoryView: View {
                 ProgressView()
             } else if model.hasSynced {
                 Text("No balance yet")
-                    .font(Theme.title(.title3))
+                    .font(Theme.screenTitle)
                     .foregroundStyle(Theme.text)
                 Text("The history starts with the first bank sync.")
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             } else {
                 Text("No history on this iPhone yet")
-                    .font(Theme.title(.title3))
+                    .font(Theme.screenTitle)
                     .foregroundStyle(Theme.text)
                 Text("Pull down to try again.")
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -211,10 +211,10 @@ struct NetWorthHistoryView: View {
                     ) {
                         VStack(spacing: 2) {
                             Text(selected.date.formatted(date: .abbreviated, time: .omitted))
-                                .font(.caption2)
+                                .font(Theme.chartLabel)
                                 .foregroundStyle(Theme.textSecondary)
                             Text(HistoryFormat.amount(selected.netWorth, currency: history.currency))
-                                .font(.caption.weight(.semibold))
+                                .font(Theme.chartValue)
                                 .foregroundStyle(Theme.text)
                         }
                         .padding(.horizontal, 8)
@@ -235,7 +235,7 @@ struct NetWorthHistoryView: View {
                 AxisValueLabel {
                     if let amount = mark.as(Double.self) {
                         Text(axisLabel(amount, currency: history.currency))
-                            .font(.caption2)
+                            .font(Theme.chartLabel)
                             .foregroundStyle(Theme.textSecondary)
                     }
                 }
@@ -244,7 +244,7 @@ struct NetWorthHistoryView: View {
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                 AxisValueLabel()
-                    .font(.caption2)
+                    .font(Theme.chartLabel)
                     .foregroundStyle(Theme.textSecondary)
             }
         }

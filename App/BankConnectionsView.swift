@@ -154,16 +154,16 @@ private struct ConnectionRow: View {
                     .foregroundStyle(Theme.text)
                 if let sync = connection.syncStatus {
                     Text(sync.text)
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 if connection.needsAttention {
                     Text("Needs your action to sync again.")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.warning)
                 } else if connection.syncStatus == nil, let lastUpdate = connection.lastUpdate {
                     Text("Updated \(lastUpdate)")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
