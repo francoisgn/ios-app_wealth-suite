@@ -65,6 +65,25 @@ struct GrossNetWorthTests {
         #expect(totals.hasCreditOfUnknownType)
     }
 
+    @Test("decision 2026-12-19: a generic or unlisted loan type is deducted, and flagged too")
+    func genericOrUnlistedLoanType() throws {
+        for row in [
+            #"{"id": 1, "type": "loan", "balance": -50, "currency": "EUR", "loan": {"type": "loan"}}"#,
+            #"{"id": 1, "type": "loan", "balance": -50, "currency": "EUR", "loan": {"type": "bridgeloan"}}"#,
+            #"{"id": 1, "type": "consumercredit", "balance": -50, "currency": "EUR", "loan": {"type": "other"}}"#,
+        ] {
+            let totals = AccountTotals(try accounts(row))
+            #expect(totals.netExcludingMortgage == ["EUR": -50], "\(row)")
+            #expect(totals.hasCreditOfUnknownType, "\(row)")
+        }
+        for row in [
+            #"{"id": 1, "type": "loan", "balance": -50, "currency": "EUR", "loan": {"type": "consumercredit"}}"#,
+            #"{"id": 1, "type": "revolvingcredit", "balance": -50, "currency": "EUR", "loan": {"type": "revolvingcredit"}}"#,
+        ] {
+            #expect(!AccountTotals(try accounts(row)).hasCreditOfUnknownType, "\(row)")
+        }
+    }
+
     @Test("a loan's sign is not trusted: a debt reported above zero is still deducted (networth.liabilities)")
     func positiveLoan() throws {
         let totals = AccountTotals(
