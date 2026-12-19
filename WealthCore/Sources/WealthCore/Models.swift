@@ -19,14 +19,20 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     /// Powens `display`: false when the user hid the account in the webview (decision `accounts.display`). The
     /// backend sends a boolean or null; nil (null, absent, an older backend) is shown as usual.
     public let display: Bool?
+    /// `type` of the Powens Loan object the backend passes on for a loan account (`loan` of `/api/accounts`, backend
+    /// README › Loans and pockets): `mortgage`, `consumercredit`, `revolvingcredit` or `loan`. Nil when there is no
+    /// loan object, no type, or a value of another kind (lenient). Tells a mortgage from other credits (#132).
+    public let loanType: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case idConnection = "id_connection"
-        case name, type, balance, currency, iban, disabled, display
+        case name, type, balance, currency, iban, disabled, display, loan
         case lastUpdate = "last_update"
         case connector
     }
+
+    private enum LoanKeys: String, CodingKey { case type }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -42,6 +48,29 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
         connector = try c.decodeIfPresent(String.self, forKey: .connector)
         // Lenient: a value that is not a boolean is no flag.
         display = try? c.decodeIfPresent(Bool.self, forKey: .display)
+        // Lenient: a loan that is not an object, or a type that is not a string, is no type.
+        let loan = try? c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
+        loanType = (try? loan?.decodeIfPresent(String.self, forKey: .type)) ?? nil
+    }
+
+    /// The backend's shape again, so the summary cache keeps what decoding read; of the loan object only its `type`.
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(idConnection, forKey: .idConnection)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(type, forKey: .type)
+        try c.encodeIfPresent(balance, forKey: .balance)
+        try c.encodeIfPresent(currency, forKey: .currency)
+        try c.encodeIfPresent(iban, forKey: .iban)
+        try c.encode(disabled, forKey: .disabled)
+        try c.encodeIfPresent(lastUpdate, forKey: .lastUpdate)
+        try c.encodeIfPresent(connector, forKey: .connector)
+        try c.encodeIfPresent(display, forKey: .display)
+        if let loanType {
+            var loan = c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
+            try loan.encode(loanType, forKey: .type)
+        }
     }
 }
 
