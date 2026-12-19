@@ -81,9 +81,12 @@ struct AccountsView: View {
     @ViewBuilder private func content(_ presentation: AccountsPresentation) -> some View {
         switch tab {
         case .all:
-            Card {
-                Text("Total").font(.headline).foregroundStyle(Theme.textSecondary)
-                TotalLines(totals: presentation.totals)
+            // The summary's tile, same figures and same order (#140). With no counted account there is no group,
+            // and the screen says "No account yet." instead of reaching here.
+            if !presentation.worth.isEmpty {
+                Card {
+                    WorthTile(worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice)
+                }
             }
             ForEach(presentation.groups) { group in
                 GroupSection(group: group)

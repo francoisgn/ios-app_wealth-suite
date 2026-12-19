@@ -140,19 +140,9 @@ struct GrossNetWorthTests {
         #expect(p.totals.map(\.amount) == [1] && p.totalsNotice != nil)
     }
 
-    @Test("criteria 3, 4: the swap choice is kept, default gross first")
-    func preference() throws {
-        let suite = "test.worth.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = WorthTilePreference(defaults: defaults)
-        #expect(!preference.netFirst)
-        preference.set(netFirst: true)
-        #expect(WorthTilePreference(defaults: defaults).netFirst)
-        preference.set(netFirst: true)
-        #expect(WorthTilePreference(defaults: defaults).netFirst, "the state is written as given, not flipped")
-        preference.set(netFirst: false)
-        #expect(!WorthTilePreference(defaults: defaults).netFirst)
+    @Test("the stored choice keeps its key, so an order already chosen is still read")
+    func preferenceKey() {
+        #expect(WorthTilePreference.key == "summary.worthNetFirst")
     }
 
     @Test("the loan type is normalised: case and spaces ignored, empty is no type")

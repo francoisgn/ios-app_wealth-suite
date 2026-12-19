@@ -176,24 +176,11 @@ struct SummaryView: View {
 private struct TotalsCard: View {
     let presentation: SummaryPresentation
     let model: SummaryModel
-    /// Which figure is large (#132, Q3: kept after a relaunch).
-    @State private var netFirst = WorthTilePreference().netFirst
 
     var body: some View {
         Card {
             if presentation.canSwapWorth {
-                // A tap swaps the large and the small figure (#132).
-                Button {
-                    let next = !netFirst
-                    WorthTilePreference().set(netFirst: next)
-                    withAnimation(.snappy) { netFirst = next }
-                } label: {
-                    worth
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
+                WorthTile(worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice)
             } else {
                 // Summary only (accounts unavailable): the backend's total, nothing to swap.
                 Text("Net worth")
@@ -207,11 +194,6 @@ private struct TotalsCard: View {
                 ForEach(presentation.totals) { total in
                     AmountRow(total: total)
                 }
-            }
-            if let notice = presentation.unknownCreditNotice {
-                Label(notice, systemImage: "questionmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textSecondary)
             }
             if let notice = presentation.totalsNotice {
                 // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
@@ -237,26 +219,50 @@ private struct TotalsCard: View {
     }
 }
 
-extension TotalsCard {
+/// Gross worth and net worth excluding mortgages, one large and the other small; a tap swaps them (#132). Shown by
+/// the summary and the All tab of the accounts (#140): one stored choice, read live by both through `@AppStorage`,
+/// so a swap on one screen is already there on the other, and kept after a relaunch (Q3).
+struct WorthTile: View {
+    let worth: [SummaryPresentation.WorthPair]
+    let unknownCreditNotice: String?
+    @AppStorage(WorthTilePreference.key) private var netFirst = false
+
     private static let grossLabel = "Gross worth"
     private static let netLabel = "Net worth excl. mortgage"
 
-    /// Large label and figures first, then the other one, smaller; one pair per currency (#132, labels: Q2).
-    private var worth: some View {
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { netFirst.toggle() }
+        } label: {
+            figures
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
+        if let notice = unknownCreditNotice {
+            Label(notice, systemImage: "questionmark.circle")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    /// Large label and figures first, then the other one, smaller; one pair per currency (labels: Q2).
+    private var figures: some View {
         let large = netFirst ? Self.netLabel : Self.grossLabel
         let small = netFirst ? Self.grossLabel : Self.netLabel
         return VStack(alignment: .leading, spacing: 10) {
             Text(large)
                 .font(.headline)
                 .foregroundStyle(Theme.textSecondary)
-            ForEach(presentation.worth) { pair in
+            ForEach(worth) { pair in
                 AmountRow(total: netFirst ? pair.net : pair.gross)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(small)
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
-                ForEach(presentation.worth) { pair in
+                ForEach(worth) { pair in
                     let total = netFirst ? pair.gross : pair.net
                     Text(total.text)
                         .font(Theme.title(.title3))

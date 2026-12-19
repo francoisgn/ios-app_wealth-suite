@@ -85,6 +85,19 @@ public struct SummaryPresentation: Equatable, Sendable {
 
     static let unknownCreditText = "A credit of unknown type is deducted from the net worth."
 
+    /// The tile's pairs, shared by the summary and the All tab of the accounts (#140), so both show the same figures.
+    static func worth(_ split: AccountTotals, _ locale: Locale) -> [WorthPair] {
+        let nets = Dictionary(
+            uniqueKeysWithValues: sortedTotals(split.netExcludingMortgage, locale).map { ($0.currency, $0) })
+        return sortedTotals(split.gross, locale).compactMap { gross in
+            nets[gross.currency].map { WorthPair(gross: gross, net: $0) }
+        }
+    }
+
+    static func unknownCreditNotice(_ split: AccountTotals) -> String? {
+        split.hasCreditOfUnknownType ? unknownCreditText : nil
+    }
+
     private static func sortedTotals(_ amounts: [String: Decimal], _ locale: Locale) -> [Total] {
         amounts
             .map { code, amount in
@@ -105,12 +118,8 @@ public struct SummaryPresentation: Equatable, Sendable {
         totalsNotice = notice
         totals = Self.sortedTotals(netWorth, locale)
         if let split {
-            let nets = Dictionary(
-                uniqueKeysWithValues: Self.sortedTotals(split.netExcludingMortgage, locale).map { ($0.currency, $0) })
-            worth = Self.sortedTotals(split.gross, locale).compactMap { gross in
-                nets[gross.currency].map { WorthPair(gross: gross, net: $0) }
-            }
-            unknownCreditNotice = split.hasCreditOfUnknownType ? Self.unknownCreditText : nil
+            worth = Self.worth(split, locale)
+            unknownCreditNotice = Self.unknownCreditNotice(split)
         } else {
             worth = []
             unknownCreditNotice = nil
