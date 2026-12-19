@@ -85,12 +85,18 @@ public struct TransactionMirror: Equatable, Sendable {
     public private(set) var cursor: Int
     /// Rows dated before this day are not kept (`app.cache-window`); nil keeps everything.
     public private(set) var keepFrom: LocalDay?
+    /// When the phone last finished a pull, for the data age shown with kept transactions (#134); nil before the
+    /// first one.
+    public var syncedAt: Date?
     private var byID: [Int: BankTransaction]
 
     /// - Parameters: `cursor` and `transactions` restore a copy saved earlier.
-    public init(keepFrom: LocalDay? = nil, cursor: Int = 0, transactions: [BankTransaction] = []) {
+    public init(
+        keepFrom: LocalDay? = nil, cursor: Int = 0, transactions: [BankTransaction] = [], syncedAt: Date? = nil
+    ) {
         self.keepFrom = keepFrom
         self.cursor = cursor
+        self.syncedAt = syncedAt
         byID = Dictionary(transactions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     }
 

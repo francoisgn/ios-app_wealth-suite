@@ -17,9 +17,13 @@ public struct AccountTotals: Equatable, Sendable {
     /// (networth.liabilities: the sign is not trusted) of every liability that is not a mortgage
     /// (`Account.loanType == "mortgage"`).
     public let netExcludingMortgage: [String: Decimal]
-    /// A `loan` account whose loan type the backend did not give: deducted, the screen says so (decision of
-    /// 2026-12-18, Q1 on #132).
+    /// A deducted credit that could be a mortgage: a `loan` account with no loan type, or a loan type that is the
+    /// generic `loan` or not in the Powens list; the screen says so (Q1 on #132, widened on 2026-12-19).
     public let hasCreditOfUnknownType: Bool
+
+    /// Powens loan types known not to be a mortgage (backend README › Loans and pockets); `loan` is generic, so it
+    /// is not in the list.
+    static let knownOtherCredits: Set<String> = ["consumercredit", "revolvingcredit"]
 
     public init(_ rows: [Account]) {
         let enabled = rows.filter { !$0.disabled }
@@ -40,8 +44,13 @@ public struct AccountTotals: Equatable, Sendable {
             }
             if account.loanType == "mortgage" { continue }
             net[code, default: 0] -= abs(balance)
-            let isLoan = account.type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "loan"
-            if isLoan && account.loanType == nil { unknownType = true }
+            // Flagged: a credit that could be a mortgage (operator, 2026-12-19, answer A): a `loan` account with no
+            // loan type, or any credit whose loan type is the generic `loan` or a value not in the Powens list.
+            if let loanType = account.loanType {
+                if !Self.knownOtherCredits.contains(loanType) { unknownType = true }
+            } else if account.type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "loan" {
+                unknownType = true
+            }
         }
         netWorth = sums
         accounts = enabled.count
