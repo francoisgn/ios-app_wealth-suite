@@ -12,6 +12,7 @@ public struct WorthTilePreference: Sendable {
     /// True when the net worth is the large figure.
     public var netFirst: Bool { defaults.bool(forKey: Self.key) }
 
-    /// Swaps the two figures and keeps the choice.
-    public func toggle() { defaults.set(!netFirst, forKey: Self.key) }
+    /// Keeps the order shown on screen: the caller passes the state it displays, so the stored value cannot drift
+    /// from it (no flip of whatever was stored).
+    public func set(netFirst: Bool) { defaults.set(netFirst, forKey: Self.key) }
 }

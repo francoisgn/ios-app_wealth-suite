@@ -177,8 +177,9 @@ private struct TotalsCard: View {
             if presentation.canSwapWorth {
                 // A tap swaps the large and the small figure (#132).
                 Button {
-                    WorthTilePreference().toggle()
-                    withAnimation(.snappy) { netFirst.toggle() }
+                    let next = !netFirst
+                    WorthTilePreference().set(netFirst: next)
+                    withAnimation(.snappy) { netFirst = next }
                 } label: {
                     worth
                         .frame(maxWidth: .infinity, alignment: .leading)

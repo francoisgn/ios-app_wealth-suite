@@ -20,8 +20,9 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     /// backend sends a boolean or null; nil (null, absent, an older backend) is shown as usual.
     public let display: Bool?
     /// `type` of the Powens Loan object the backend passes on for a loan account (`loan` of `/api/accounts`, backend
-    /// README › Loans and pockets): `mortgage`, `consumercredit`, `revolvingcredit` or `loan`. Nil when there is no
-    /// loan object, no type, or a value of another kind (lenient). Tells a mortgage from other credits (#132).
+    /// README › Loans and pockets): `mortgage`, `consumercredit`, `revolvingcredit` or `loan`, trimmed and lowercased.
+    /// Nil when there is no loan object, no type, an empty type or a value of another kind (lenient). Tells a mortgage
+    /// from other credits (#132).
     public let loanType: String?
 
     enum CodingKeys: String, CodingKey {
@@ -49,8 +50,11 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
         // Lenient: a value that is not a boolean is no flag.
         display = try? c.decodeIfPresent(Bool.self, forKey: .display)
         // Lenient: a loan that is not an object, or a type that is not a string, is no type.
+        // Normalised (trimmed, lowercased, empty is none) so `Mortgage` or ` mortgage ` is still a mortgage.
         let loan = try? c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
-        loanType = (try? loan?.decodeIfPresent(String.self, forKey: .type)) ?? nil
+        let rawLoanType = (try? loan?.decodeIfPresent(String.self, forKey: .type)) ?? nil
+        let loanType = rawLoanType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.loanType = loanType?.isEmpty == false ? loanType : nil
     }
 
     /// The backend's shape again, so the summary cache keeps what decoding read; of the loan object only its `type`.
