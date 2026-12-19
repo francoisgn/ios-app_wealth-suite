@@ -82,8 +82,13 @@ struct AccountsView: View {
         switch tab {
         case .all:
             Card {
-                Text("Total").font(.headline).foregroundStyle(Theme.textSecondary)
-                TotalLines(totals: presentation.totals)
+                if presentation.worth.isEmpty {
+                    Text("Total").font(.headline).foregroundStyle(Theme.textSecondary)
+                    TotalLines(totals: presentation.totals)
+                } else {
+                    // The summary's tile, same figures and same order (#140).
+                    WorthTile(worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice)
+                }
             }
             ForEach(presentation.groups) { group in
                 GroupSection(group: group)

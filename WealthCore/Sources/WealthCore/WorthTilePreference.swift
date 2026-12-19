@@ -4,7 +4,9 @@ import Foundation
 /// worth by default, the net worth excluding mortgages once the user tapped. A display choice, no bank data: kept in
 /// `UserDefaults`.
 public struct WorthTilePreference: Sendable {
-    static let key = "summary.worthNetFirst"
+    /// Also read by the app's tile through `@AppStorage`, so the summary and the All tab of the accounts follow the
+    /// same choice live (#140).
+    public static let key = "summary.worthNetFirst"
     nonisolated(unsafe) private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }

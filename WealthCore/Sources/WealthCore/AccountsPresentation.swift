@@ -80,6 +80,11 @@ public struct AccountsPresentation: Equatable, Sendable {
     /// Non-empty groups, in the user's order.
     public let groups: [Group]
     public let totals: [SummaryPresentation.Total]
+    /// The summary's tile for the All tab (#140): gross worth and net worth excluding mortgages per currency, built
+    /// like the summary's from the same accounts; empty when no account is counted.
+    public let worth: [SummaryPresentation.WorthPair]
+    /// The summary's unknown-credit line, under the pair; nil otherwise.
+    public let unknownCreditNotice: String?
 
     /// "All", then one tab per non-empty group, in the user's order.
     public var tabs: [Tab] { [.all] + groups.map { .group($0.group) } }
@@ -110,6 +115,9 @@ public struct AccountsPresentation: Equatable, Sendable {
                     totals: Self.totals(of: sorted.filter { !$0.disabled }, locale))
             }
         totals = Self.totals(of: enabled, locale)
+        let split = AccountTotals(enabled)
+        worth = SummaryPresentation.worth(split, locale)
+        unknownCreditNotice = SummaryPresentation.unknownCreditNotice(split)
     }
 
     // MARK: ordering
