@@ -15,11 +15,11 @@ struct WelcomeView: View {
                     .frame(width: 120, height: 120)
                     .accessibilityHidden(true)
                 Text("Wealth Manager SH")
-                    .font(Theme.title())
+                    .font(Theme.screenTitle)
                     .foregroundStyle(Theme.text)
                     .multilineTextAlignment(.center)
                 Text("The app reads your accounts from a backend you host yourself. Do you already have one?")
-                    .font(.callout)
+                    .font(Theme.body)
                     .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
                 VStack(spacing: 12) {
@@ -38,7 +38,7 @@ struct WelcomeView: View {
                     .buttonStyle(.bordered)
                     if linkFailed {
                         Text("This link could not be opened.")
-                            .font(.footnote)
+                            .font(Theme.secondary)
                             .foregroundStyle(Theme.textSecondary)
                             .multilineTextAlignment(.center)
                     }

@@ -64,11 +64,11 @@ struct SetupForm: View {
                 .onSubmit { model.commitAddress() }
                 .accessibilityLabel("Backend address")
             if let error = model.addressError {
-                Text(error).font(.footnote).foregroundStyle(Theme.negative)
+                Text(error).font(Theme.secondary).foregroundStyle(Theme.negative)
             } else if let backend = model.backend {
                 // The field scrolls a long hostname; here it is whole, wrapped, and selectable.
                 Text(backend.url.absoluteString)
-                    .font(.footnote.monospaced())
+                    .font(Theme.secondary.monospaced())
                     .foregroundStyle(Theme.textSecondary)
                     .textSelection(.enabled)
             }
@@ -93,7 +93,7 @@ struct SetupForm: View {
                         "Expires in \(days) \(days == 1 ? "day" : "days"): issue a new one soon.",
                         systemImage: "exclamationmark.triangle"
                     )
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.warning)
                 }
                 Button("Delete certificate", role: .destructive) { confirmingDelete = true }
@@ -162,7 +162,7 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline).foregroundStyle(Theme.text)
+            Text(title).font(Theme.cardTitle).foregroundStyle(Theme.text)
             content
         }
         .padding(16)

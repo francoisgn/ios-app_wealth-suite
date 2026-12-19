@@ -61,3 +61,9 @@ repos:
         language: pygrep
         entry: DEVELOPMENT_TEAM
         files: \.pbxproj$
+      - id: fonts-through-theme   # docs/DECISIONS.md › app.typography: every font of the app is one of Theme's roles (#135)
+        name: Fonts of App/ go through Theme's roles
+        language: pygrep
+        entry: '\.font\(\s*(\.|Font\.)|Font\.system\('
+        files: ^App/.*\.swift$
+        exclude: ^App/Theme\.swift$

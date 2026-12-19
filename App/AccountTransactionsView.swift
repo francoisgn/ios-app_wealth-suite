@@ -45,7 +45,7 @@ struct AccountTransactionsView: View {
                         }
                         if let synced = transactions.lastSyncedAt {
                             Label(DataAge(from: synced, to: context.date).text, systemImage: "clock")
-                                .font(.footnote)
+                                .font(Theme.secondary)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                     }
@@ -58,7 +58,7 @@ struct AccountTransactionsView: View {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 120)
                     } else {
                         Text(empty)
-                            .font(.callout)
+                            .font(Theme.body)
                             .foregroundStyle(Theme.textSecondary)
                     }
                 } else {
@@ -81,12 +81,12 @@ struct AccountTransactionsView: View {
         VStack(alignment: .leading, spacing: 4) {
             if let bank = destination.bank {
                 Text(bank)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
             Text(destination.amountText ?? "No balance")
-                .font(Theme.title(.title))
+                .font(Theme.amount())
                 .monospacedDigit()
                 .foregroundStyle(
                     destination.amountText == nil
@@ -96,7 +96,7 @@ struct AccountTransactionsView: View {
                 .minimumScaleFactor(0.5)
             if destination.isGreyed {
                 Text("Hidden or closed account")
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -115,7 +115,7 @@ private struct DaySection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(day.title)
-                .font(.headline)
+                .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
                 .accessibilityAddTraits(.isHeader)
             ForEach(Array(day.rows.enumerated()), id: \.element.id) { index, row in
@@ -143,7 +143,7 @@ private struct TransactionRow: View {
                     .truncationMode(.tail)
                 if row.isPending {
                     Text("Pending")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.warning)
                 }
             }

@@ -22,7 +22,7 @@ struct AccountsView: View {
                 if let presentation = model.presentation {
                     if presentation.groups.isEmpty {
                         Text("No account yet.")
-                            .font(.callout)
+                            .font(Theme.body)
                             .foregroundStyle(Theme.textSecondary)
                     } else {
                         TabBar(tabs: presentation.tabs, selection: $tab)
@@ -32,7 +32,7 @@ struct AccountsView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else if model.error == nil {
                     Text("Pull down to load your accounts.")
-                        .font(.callout)
+                        .font(Theme.body)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -109,7 +109,7 @@ private struct TabBar: View {
                 HStack(spacing: 8) {
                     ForEach(tabs, id: \.self) { tab in
                         Button(title(tab)) { selection = tab }
-                            .font(.subheadline.weight(.semibold))
+                            .font(Theme.cardTitle)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .foregroundStyle(selection == tab ? Theme.background : Theme.text)
@@ -137,7 +137,7 @@ struct GroupSection: View {
 
     var body: some View {
         Card {
-            Text(group.group.title).font(.headline).foregroundStyle(Theme.textSecondary)
+            Text(group.group.title).font(Theme.cardTitle).foregroundStyle(Theme.textSecondary)
             TotalLines(totals: group.totals)
             ForEach(group.rows) { row in
                 Divider()
@@ -167,7 +167,7 @@ private struct TotalLines: View {
                     amount(total, .headline, fitsWidth: false).minimumScaleFactor(0.5)
                 }
                 if let qualifier = total.qualifier {
-                    Text(qualifier).font(.footnote).foregroundStyle(Theme.textSecondary)
+                    Text(qualifier).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -178,7 +178,7 @@ private struct TotalLines: View {
         -> some View
     {
         Text(total.amountText)
-            .font(Theme.title(style))
+            .font(Theme.amount(style))
             .monospacedDigit()
             .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
             .lineLimit(1)
@@ -210,13 +210,13 @@ struct AccountRow: View {
     private var label: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(row.name)
-                .font(.body.weight(.medium))
+                .font(Theme.body)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let bank = row.bank {
                 Text(bank)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -226,7 +226,7 @@ struct AccountRow: View {
 
     private var balance: some View {
         Text(row.amountText ?? "No balance")
-            .font(.body)
+            .font(Theme.body)
             .monospacedDigit()
             .foregroundStyle(
                 row.amountText == nil ? Theme.textSecondary : row.isNegative ? Theme.negative : Theme.text
@@ -257,7 +257,7 @@ private struct ReorderSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.name)
                                     if let bank = row.bank {
-                                        Text(bank).font(.footnote).foregroundStyle(.secondary)
+                                        Text(bank).font(Theme.secondary).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -293,7 +293,7 @@ struct AccountsBanner: View {
 
     var body: some View {
         Label(text, systemImage: systemImage)
-            .font(.callout)
+            .font(Theme.body)
             .foregroundStyle(Theme.text)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
