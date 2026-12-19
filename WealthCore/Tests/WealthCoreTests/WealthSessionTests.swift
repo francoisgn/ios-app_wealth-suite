@@ -62,6 +62,20 @@ private final class Clock: @unchecked Sendable {
         session.accounts.presentation?.groups.flatMap(\.rows).map(\.id).sorted() ?? []
     }
 
+    /// #134: the account screens read the transactions the session keeps, from the store it was given.
+    @Test func transactionsComeFromTheGivenStore() throws {
+        let kept = TransactionMirror(
+            cursor: 1, transactions: [BankTransaction(id: 9, idAccount: 3, date: nil, value: -1, wording: "W")])
+        let store = InMemoryTransactionMirrorStore(kept)
+        let session = WealthSession(
+            client: APIClient(
+                baseURL: try BackendURL("https://wealth.example.com"), transport: ChangingBackend(),
+                hasIdentity: { true }),
+            orderStore: MemoryOrderStore(), transactionStore: store, locale: Locale(identifier: "en_US"))
+        #expect(session.transactions.transactions(account: 3).map(\.id) == [9])
+        #expect(InMemoryTransactionMirrorStore().load() == nil)
+    }
+
     /// #117: the summary refresh is the only thing the operator did; Accounts must follow.
     @Test func summaryRefreshAlsoReloadsTheAccounts() async throws {
         let backend = ChangingBackend()

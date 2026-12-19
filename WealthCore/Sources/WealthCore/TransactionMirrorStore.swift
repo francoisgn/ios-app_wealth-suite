@@ -7,6 +7,19 @@ public protocol TransactionMirrorStore: Sendable {
     func clear()
 }
 
+/// Kept in memory only, gone with the process: the store of a session that must leave nothing on disk (fixtures,
+/// tests). Locked, so it can be read and written from any actor.
+public final class InMemoryTransactionMirrorStore: TransactionMirrorStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var mirror: TransactionMirror?
+
+    public init(_ mirror: TransactionMirror? = nil) { self.mirror = mirror }
+
+    public func load() -> TransactionMirror? { lock.withLock { mirror } }
+    public func save(_ mirror: TransactionMirror) { lock.withLock { self.mirror = mirror } }
+    public func clear() { lock.withLock { mirror = nil } }
+}
+
 /// One JSON file, versioned. On iOS it is written with complete Data Protection (unreadable while the phone is
 /// locked) and excluded from backups. Any read failure (missing, corrupt, older unknown version) is a miss and the
 /// file is removed (a file from a later version is a miss but kept): the mirror then pulls the feed again from 0, so nothing is lost but time.

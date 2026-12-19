@@ -12,6 +12,8 @@ struct SummaryView: View {
     let banks: BankConnectionsModel
     /// Pushed by the "Accounts" entry (#76).
     let accounts: AccountsModel
+    /// The phone's copy of the transactions, for the account screens (#134).
+    let transactions: TransactionsModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
@@ -67,8 +69,17 @@ struct SummaryView: View {
             .navigationDestination(for: BankAccountsDestination.self) { destination in
                 BankAccountsView(connectionID: destination.connectionID, accounts: accounts, banks: banks)
             }
+            // A tap on an account, in Accounts or in a bank's accounts (#134).
+            .navigationDestination(for: AccountTransactionsDestination.self) { destination in
+                AccountTransactionsView(destination: destination, transactions: transactions)
+            }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
-            .refreshable { await model.refreshAndWatch() }
+            // The transactions are pulled with the summary (#134), side by side.
+            .refreshable {
+                async let summary: Void = model.refreshAndWatch()
+                async let feed: Void = transactions.refresh()
+                _ = await (summary, feed)
+            }
             // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the
             // way back from Banks; `disappear()` stops all of it. Banks polls on its own while it is open.
             // `onChange`: the model is replaced when the address or the certificate changes, and the new one must load.

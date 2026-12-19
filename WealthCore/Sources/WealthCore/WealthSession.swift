@@ -7,14 +7,18 @@ public final class WealthSession {
     public let summary: SummaryModel
     public let banks: BankConnectionsModel
     public let accounts: AccountsModel
+    /// The phone's copy of the transactions, for the account screens (#134).
+    public let transactions: TransactionsModel
 
     public init(
         client: APIClient, orderStore: any AccountOrderStore, cache: (any SummaryCache)? = nil,
-        locale: Locale = .current, now: @escaping @Sendable () -> Date = Date.init,
+        transactionStore: any TransactionMirrorStore = InMemoryTransactionMirrorStore(), locale: Locale = .current,
+        now: @escaping @Sendable () -> Date = Date.init,
         isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         let accounts = AccountsModel(client: client, store: orderStore, locale: locale, now: now)
         self.accounts = accounts
+        transactions = TransactionsModel(client: client, store: transactionStore, now: now)
         // One pending add for both screens, outliving either (#109).
         let pending = PendingBankAdd(now: now)
         banks = BankConnectionsModel(client: client, pending: pending)
