@@ -74,12 +74,8 @@ struct SummaryView: View {
                 AccountTransactionsView(destination: destination, transactions: transactions)
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
-            // The transactions are pulled with the summary (#134), side by side.
-            .refreshable {
-                async let summary: Void = model.refreshAndWatch()
-                async let feed: Void = transactions.refresh()
-                _ = await (summary, feed)
-            }
+            // The transactions come with it: the session pulls them after every summary refresh (#134).
+            .refreshable { await model.refreshAndWatch() }
             // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the
             // way back from Banks; `disappear()` stops all of it. Banks polls on its own while it is open.
             // `onChange`: the model is replaced when the address or the certificate changes, and the new one must load.

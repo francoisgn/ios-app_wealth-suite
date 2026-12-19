@@ -10,6 +10,8 @@ struct AccountTransactionsDestination: Hashable {
     let amountText: String?
     let currency: String
     let isNegative: Bool
+    /// A disabled or hidden account (`accounts.display`): its header is greyed, as its row was.
+    let isGreyed: Bool
 
     init(_ row: AccountsPresentation.Row) {
         accountID = row.id
@@ -18,11 +20,12 @@ struct AccountTransactionsDestination: Hashable {
         amountText = row.amountText
         currency = row.currency
         isNegative = row.isNegative
+        isGreyed = row.isGreyed
     }
 }
 
 /// The transactions of one account (#134), from the phone's copy (`TransactionsModel`): shown at once, then pulled
-/// from the backend on appear and on pull to refresh. When the backend cannot be reached the kept transactions stay,
+/// from the backend on appear and on pull to refresh (the session also pulls it with every summary refresh). When the backend cannot be reached the kept transactions stay,
 /// with a banner and the time of the last update. The caller owns the `NavigationStack`.
 struct AccountTransactionsView: View {
     let destination: AccountTransactionsDestination
@@ -48,7 +51,10 @@ struct AccountTransactionsView: View {
                     }
                 }
                 if let empty = presentation.emptyText {
-                    if transactions.isLoading && !transactions.hasSynced {
+                    if !transactions.hasSynced && transactions.lastSyncedAt == nil && transactions.error != nil {
+                        // Never synced and the backend failed: the banner says it all, no "nothing in 13 months".
+                        EmptyView()
+                    } else if transactions.isLoading && !transactions.hasSynced {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 120)
                     } else {
                         Text(empty)
@@ -88,7 +94,13 @@ struct AccountTransactionsView: View {
                 )
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+            if destination.isGreyed {
+                Text("Hidden or closed account")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            }
         }
+        .opacity(destination.isGreyed ? 0.5 : 1)
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface, in: .rect(cornerRadius: 20))

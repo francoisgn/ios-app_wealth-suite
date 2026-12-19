@@ -25,7 +25,8 @@ public final class InMemoryTransactionMirrorStore: TransactionMirrorStore, @unch
 /// file is removed (a file from a later version is a miss but kept): the mirror then pulls the feed again from 0, so nothing is lost but time.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "cursor": Int, "keep_from": "YYYY-MM-DD" or
-/// absent, "transactions": [BankTransaction as the backend sends it]}`.
+/// absent, "transactions": [BankTransaction as the backend sends it], "synced_at": ISO 8601 instant, optional (#134;
+/// absent in older files, unreadable read as absent)}`.
 public struct FileTransactionMirrorStore: TransactionMirrorStore {
     public let fileURL: URL
 
@@ -39,10 +40,12 @@ public struct FileTransactionMirrorStore: TransactionMirrorStore {
         let cursor: Int
         let keepFrom: String?
         let transactions: [BankTransaction]
+        var syncedAt: String?
 
         enum CodingKeys: String, CodingKey {
             case version, cursor, transactions
             case keepFrom = "keep_from"
+            case syncedAt = "synced_at"
         }
     }
 
@@ -63,13 +66,16 @@ public struct FileTransactionMirrorStore: TransactionMirrorStore {
             }
             keepFrom = day
         }
-        return TransactionMirror(keepFrom: keepFrom, cursor: snapshot.cursor, transactions: snapshot.transactions)
+        // Tolerant: a sync time that does not read only loses the data age, never the transactions.
+        let syncedAt = snapshot.syncedAt.flatMap { try? Date($0, strategy: .iso8601) }
+        return TransactionMirror(
+            keepFrom: keepFrom, cursor: snapshot.cursor, transactions: snapshot.transactions, syncedAt: syncedAt)
     }
 
     public func save(_ mirror: TransactionMirror) {
         let snapshot = Snapshot(
             version: Snapshot.currentVersion, cursor: mirror.cursor, keepFrom: mirror.keepFrom?.description,
-            transactions: mirror.transactions)
+            transactions: mirror.transactions, syncedAt: mirror.syncedAt?.ISO8601Format())
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(snapshot) else { return }

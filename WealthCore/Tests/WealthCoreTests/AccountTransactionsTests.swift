@@ -107,11 +107,28 @@ private final class MemoryMirrorStore: TransactionMirrorStore, @unchecked Sendab
     func clear() { saved = nil }
 }
 
+private final class Clock: @unchecked Sendable {
+    var date = historyInstant(now)
+}
+
 @MainActor
-private func model(_ transport: HistoryTransport, _ store: MemoryMirrorStore) -> TransactionsModel {
+private func model(
+    _ transport: HistoryTransport, _ store: MemoryMirrorStore, clock: Clock = Clock(),
+    isCurrent: @escaping @MainActor () -> Bool = { true }
+) -> TransactionsModel {
     TransactionsModel(
         client: transport.client(), store: store, window: .default, timeZone: timeZone("UTC"),
-        now: { historyInstant(now) })
+        now: { clock.date }, isCurrent: isCurrent)
+}
+
+/// Answers after a pause, so two refreshes can overlap.
+private final class SlowTransport: Transport, @unchecked Sendable {
+    private(set) var count = 0
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        count += 1
+        try? await Task.sleep(for: .milliseconds(50))
+        return try feed([], next: 0).get()
+    }
 }
 
 @MainActor
@@ -159,12 +176,74 @@ struct TransactionsModelTests {
         #expect(m.lastSyncedAt == historyInstant(now) && m.error == .unreachable)
     }
 
-    @Test("nothing new: the copy is not written again")
+    @Test("nothing new: only the sync time is written, the rows and cursor stay")
     func nothingNew() async {
         let store = MemoryMirrorStore(TransactionMirror(cursor: 2, transactions: [tx(1, "2026-12-10", -5)]))
         let m = model(HistoryTransport([feed([], next: 2)]), store)
         await m.refresh()
-        #expect(store.saves == 0 && m.hasSynced)
+        #expect(store.saves == 1 && m.hasSynced)
+        #expect(store.saved?.cursor == 2 && store.saved?.transactions.map(\.id) == [1])
+        #expect(store.saved?.syncedAt == historyInstant(now))
+    }
+
+    @Test("the sync time survives a relaunch: a new model reads it from the store (criterion 4)")
+    func syncTimePersists() async {
+        let store = MemoryMirrorStore()
+        await model(HistoryTransport([feed([], next: 0)]), store).refresh()
+        let relaunched = model(HistoryTransport([]), store)
+        #expect(relaunched.lastSyncedAt == historyInstant(now))
+    }
+
+    @Test("not current any more (certificate removed, backend changed): the pull is dropped, nothing is written")
+    func notCurrent() async {
+        let store = MemoryMirrorStore()
+        var current = true
+        let transport = HistoryTransport([feed([row(1, id: 1)], next: 1)])
+        let m = model(transport, store, isCurrent: { current })
+        current = false
+        await m.refresh()
+        #expect(store.saves == 0 && store.saved == nil)
+        #expect(m.transactions(account: 11).isEmpty && !m.hasSynced && m.lastSyncedAt == nil)
+    }
+
+    @Test("the clock going back a day never empties the copy: the window only moves forward")
+    func clockBack() {
+        let kept = TransactionMirror(
+            keepFrom: LocalDay(iso: "2025-11-19"), cursor: 3, transactions: [tx(1, "2025-11-19", -5)])
+        let m = model(HistoryTransport([]), MemoryMirrorStore(kept))
+        #expect(m.transactions(account: 11).map(\.id) == [1])
+    }
+
+    @Test("a refresh on a later day drops the rows that fell out of the window")
+    func windowMovesOnRefresh() async {
+        let clock = Clock()
+        let kept = TransactionMirror(cursor: 2, transactions: [tx(1, "2025-11-18", -5), tx(2, "2025-11-20", -6)])
+        let m = model(HistoryTransport([feed([], next: 2)]), MemoryMirrorStore(kept), clock: clock)
+        #expect(m.transactions(account: 11).map(\.id) == [2, 1])
+        clock.date = historyInstant("2026-12-19T12:00:00+00:00")
+        await m.refresh()
+        #expect(m.transactions(account: 11).map(\.id) == [2])
+    }
+
+    @Test("two refreshes at once make one request")
+    func reentrancy() async {
+        let transport = SlowTransport()
+        // swift-format-ignore: NeverUseForceTry
+        let client = APIClient(
+            baseURL: try! BackendURL("https://wealth.example.com"), transport: transport, hasIdentity: { true })
+        let m = TransactionsModel(client: client, store: MemoryMirrorStore(), now: { historyInstant(now) })
+        async let first: Void = m.refresh()
+        async let second: Void = m.refresh()
+        _ = await (first, second)
+        #expect(transport.count == 1)
+    }
+
+    @Test("certificate missing or refused: the banner says so")
+    func certificateBanner() async {
+        let m = model(HistoryTransport([.failure(.certificateRequired)]), MemoryMirrorStore())
+        await m.refresh()
+        #expect(
+            m.banner == "This iPhone's client certificate is missing or refused. The transactions were not updated.")
     }
 
     @Test("backend unreachable: the kept transactions stay, a banner says so, nothing is written")

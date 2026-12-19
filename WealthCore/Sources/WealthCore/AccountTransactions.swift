@@ -93,8 +93,9 @@ public final class TransactionsModel {
     public private(set) var isLoading = false
     /// Whether a refresh reached the backend: tells "nothing yet" from "not asked yet".
     public private(set) var hasSynced = false
-    /// When the last refresh succeeded, for the data age; nil before the first one in this launch.
-    public private(set) var lastSyncedAt: Date?
+    /// When the last refresh succeeded, kept with the transactions so the data age survives a relaunch; nil before
+    /// the first one.
+    public var lastSyncedAt: Date? { mirror.syncedAt }
     public let window: CacheWindow
 
     private var mirror: TransactionMirror
@@ -102,18 +103,31 @@ public final class TransactionsModel {
     private let store: any TransactionMirrorStore
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
+    private let isCurrent: @MainActor () -> Bool
 
+    /// - Parameter isCurrent: false once the setup changed (certificate removed, other backend) while a pull was in
+    ///   flight: its answer is dropped and nothing is written, so a wipe of the file is never undone (#134).
     public init(
         client: APIClient, store: any TransactionMirrorStore, window: CacheWindow = .default,
-        timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = Date.init
+        timeZone: TimeZone = .current, now: @escaping @Sendable () -> Date = Date.init,
+        isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         self.client = client
         self.store = store
         self.window = window
         self.timeZone = timeZone
         self.now = now
+        self.isCurrent = isCurrent
         mirror = store.load() ?? TransactionMirror()
-        mirror.setWindow(from: window.start(today: LocalDay(now(), in: timeZone)))
+        moveWindowForward()
+    }
+
+    /// The window follows the calendar, forward only: a start earlier than the kept one (the clock set back, a
+    /// time zone crossed westward) would make `setWindow` clear the copy and pull it all again; the rows just stay.
+    private func moveWindowForward() {
+        let start = window.start(today: LocalDay(now(), in: timeZone))
+        if let kept = mirror.keepFrom, start.map({ $0 < kept }) ?? true { return }
+        mirror.setWindow(from: start)
     }
 
     /// The transactions of one account on the phone, latest first.
@@ -151,8 +165,7 @@ public final class TransactionsModel {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
-        // The window follows the calendar: a day later, a day more falls out.
-        mirror.setWindow(from: window.start(today: LocalDay(now(), in: timeZone)))
+        moveWindowForward()
         let before = mirror
         var state = mirror
         var failure: APIError?
@@ -161,6 +174,9 @@ public final class TransactionsModel {
         } catch {
             failure = error
         }
+        // The setup changed while pulling: this answer belongs to a session that no longer exists.
+        guard isCurrent() else { return }
+        if failure == nil { state.syncedAt = now() }
         // Pages pulled before a failure are kept too: the next refresh resumes after them.
         mirror = state
         if state != before { store.save(state) }
@@ -168,7 +184,6 @@ public final class TransactionsModel {
         case nil:
             error = nil
             hasSynced = true
-            lastSyncedAt = now()
         case .cancelled:
             return
         case .some(let failure):
