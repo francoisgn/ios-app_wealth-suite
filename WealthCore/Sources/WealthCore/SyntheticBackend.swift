@@ -37,7 +37,7 @@ public struct SyntheticBackend: Sendable {
             AccountRow(
                 id: spec.id, idConnection: spec.connection, name: spec.name, type: spec.type,
                 balance: Self.money(generator.balance[spec.id]!), currency: "EUR", iban: spec.iban, disabled: false,
-                lastUpdate: stamp, connector: Household.connectors[spec.connection])
+                lastUpdate: stamp, connector: Household.connectors[spec.connection], loanType: spec.loanType)
         }
         .sorted { ($0.type, $0.name) < ($1.type, $1.name) }  // store.py: ORDER BY a.type, a.name
         history = generator.history
@@ -198,6 +198,8 @@ private enum Household {
         let type: String
         let iban: String?
         let startCents: Int
+        /// `loan.type` of a loan account, as the backend passes the Powens Loan object on (#132).
+        var loanType: String? = nil
     }
 
     struct Line {
@@ -234,7 +236,9 @@ private enum Household {
         Spec(
             id: employeeSavings, connection: 3, name: "Plan d'epargne entreprise", type: "pee", iban: nil,
             startCents: 900_000),
-        Spec(id: mortgage, connection: 1, name: "Pret immobilier", type: "loan", iban: nil, startCents: -18_500_000),
+        Spec(
+            id: mortgage, connection: 1, name: "Pret immobilier", type: "loan", iban: nil, startCents: -18_500_000,
+            loanType: "mortgage"),
     ]
 
     /// Codes are invented (`XX` prefix): they match no real product.
@@ -428,12 +432,15 @@ private struct AccountRow: Encodable, Sendable {
     let disabled: Bool
     let lastUpdate: String
     let connector: String?
+    let loanType: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, type, balance, currency, iban, disabled, connector
+        case id, name, type, balance, currency, iban, disabled, connector, loan
         case idConnection = "id_connection"
         case lastUpdate = "last_update"
     }
+
+    private enum LoanKeys: String, CodingKey { case type }
     /// The backend writes null, not an absent key.
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -447,6 +454,13 @@ private struct AccountRow: Encodable, Sendable {
         try c.encode(disabled, forKey: .disabled)
         try c.encode(lastUpdate, forKey: .lastUpdate)
         try c.encode(connector, forKey: .connector)
+        // The backend sends the Loan object of a loan account and null for the others (only its type here).
+        if let loanType {
+            var loan = c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
+            try loan.encode(loanType, forKey: .type)
+        } else {
+            try c.encodeNil(forKey: .loan)
+        }
     }
 }
 

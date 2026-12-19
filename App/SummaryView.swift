@@ -176,19 +176,42 @@ struct SummaryView: View {
 private struct TotalsCard: View {
     let presentation: SummaryPresentation
     let model: SummaryModel
+    /// Which figure is large (#132, Q3: kept after a relaunch).
+    @State private var netFirst = WorthTilePreference().netFirst
 
     var body: some View {
         Card {
-            Text("Net worth")
-                .font(.headline)
-                .foregroundStyle(Theme.textSecondary)
-            if presentation.totals.isEmpty {
-                Text("No account yet.")
-                    .font(.callout)
+            if presentation.canSwapWorth {
+                // A tap swaps the large and the small figure (#132).
+                Button {
+                    let next = !netFirst
+                    WorthTilePreference().set(netFirst: next)
+                    withAnimation(.snappy) { netFirst = next }
+                } label: {
+                    worth
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
+            } else {
+                // Summary only (accounts unavailable): the backend's total, nothing to swap.
+                Text("Net worth")
+                    .font(.headline)
                     .foregroundStyle(Theme.textSecondary)
+                if presentation.totals.isEmpty {
+                    Text("No account yet.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ForEach(presentation.totals) { total in
+                    AmountRow(total: total)
+                }
             }
-            ForEach(presentation.totals) { total in
-                AmountRow(total: total)
+            if let notice = presentation.unknownCreditNotice {
+                Label(notice, systemImage: "questionmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
             }
             if let notice = presentation.totalsNotice {
                 // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
@@ -210,6 +233,40 @@ private struct TotalsCard: View {
                         .foregroundStyle(age.isStale ? Theme.warning : Theme.textSecondary)
                 }
             }
+        }
+    }
+}
+
+extension TotalsCard {
+    private static let grossLabel = "Gross worth"
+    private static let netLabel = "Net worth excl. mortgage"
+
+    /// Large label and figures first, then the other one, smaller; one pair per currency (#132, labels: Q2).
+    private var worth: some View {
+        let large = netFirst ? Self.netLabel : Self.grossLabel
+        let small = netFirst ? Self.grossLabel : Self.netLabel
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(large)
+                .font(.headline)
+                .foregroundStyle(Theme.textSecondary)
+            ForEach(presentation.worth) { pair in
+                AmountRow(total: netFirst ? pair.net : pair.gross)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(small)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+                ForEach(presentation.worth) { pair in
+                    let total = netFirst ? pair.gross : pair.net
+                    Text(total.text)
+                        .font(Theme.title(.title3))
+                        .monospacedDigit()
+                        .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 }
