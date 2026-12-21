@@ -43,7 +43,8 @@
 
 **TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
-authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: early;
+authenticates with a client certificate (`.p12`, imported into the Keychain) and calls `/api/*` (reads, plus the
+sync and bank-connection actions). Status: early;
 the `WealthCore` package (backend contract, client certificate, API client, time-weighted return engine) and the app target are in place,
 the screens come next.
 
@@ -156,7 +157,7 @@ Support/                     — Info.plist
 WealthManager.xcodeproj/     — the Xcode project (scheme WealthManager)
 docs/                        — DECISIONS.md, DELIVERY.md, diagrams/ (architecture) and design/ (Cerne identity, rendered assets)
 AGENTS.md                    — rules for every coding agent working here
-CLAUDE.md                    — entry point for Claude Code, links to AGENTS.md
+CLAUDE.md                    — entry point for Claude Code, points other agents to AGENTS.md
 CONTRIBUTING.md              — how to contribute (issue, claim, test first, draft PR)
 SECURITY.md                  — how to report a security problem
 LICENSE.md                   — PolyForm Noncommercial 1.0.0
