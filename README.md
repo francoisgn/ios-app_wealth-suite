@@ -21,7 +21,7 @@
   <tr>
     <td align="right"><sub><b>BUILD &amp; SECURITY</b></sub></td>
     <td>
-      <a href=".github/workflows/ci.yml"><img src="https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+      <a href="https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml"><img src="https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
       <a href="https://github.com/francoisgn/belayline-agentic-harness"><img src="https://img.shields.io/badge/harness-Belayline-111111" alt="Belayline harness"></a>
     </td>
   </tr>
@@ -66,7 +66,7 @@ The same in text:
 |---|---|
 | 1 | The iPhone app reaches the home router with a client certificate (`.p12`, imported into the Keychain) |
 | 2 | Caddy checks the certificate and forwards to the backend app on the home Docker host |
-| 3 | The backend talks to Powens and stores its state in SQLite; the app only reads `/api/*` |
+| 3 | The backend talks to Powens and stores its state in SQLite; the app calls `/api/*` (reads, plus the sync and bank-connection actions) |
 
 <!-- Source: docs/diagrams/architecture.json → `python3 .harness/scripts/diagrams-render.py` → .excalidraw
      (open it on excalidraw.com), then export the SVG from Excalidraw and stamp it (`--stamp architecture`). -->
@@ -156,7 +156,7 @@ Support/                     — Info.plist
 WealthManager.xcodeproj/     — the Xcode project (scheme WealthManager)
 docs/                        — DECISIONS.md, DELIVERY.md, diagrams/ (architecture) and design/ (Cerne identity, rendered assets)
 AGENTS.md                    — rules for every coding agent working here
-CLAUDE.md                    — entry point for Claude Code, imports AGENTS.md
+CLAUDE.md                    — entry point for Claude Code, links to AGENTS.md
 CONTRIBUTING.md              — how to contribute (issue, claim, test first, draft PR)
 SECURITY.md                  — how to report a security problem
 LICENSE.md                   — PolyForm Noncommercial 1.0.0
