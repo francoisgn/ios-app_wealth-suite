@@ -154,7 +154,8 @@ struct GroupSection: View {
     }
 }
 
-/// The totals of a group: one amount per currency, on one line (smaller styles first, then scaled, like the summary).
+/// The totals of a group: one amount per currency, on one line, at the size of `Theme.amountSecondary`; one that does
+/// not fit steps down, then scales, like the summary.
 private struct TotalLines: View {
     let totals: [SummaryPresentation.Total]
 
@@ -162,7 +163,6 @@ private struct TotalLines: View {
         ForEach(totals) { total in
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
-                    amount(total, .title2)
                     amount(total, .title3)
                     amount(total, .headline, fitsWidth: false).minimumScaleFactor(0.5)
                 }

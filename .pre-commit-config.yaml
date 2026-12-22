@@ -64,6 +64,9 @@ repos:
       - id: fonts-through-theme   # docs/DECISIONS.md › app.typography: every font of the app is one of Theme's roles (#135)
         name: Fonts of App/ go through Theme's roles
         language: pygrep
-        entry: '\.font\(\s*(\.|Font\.)|Font\.system\('
+        # Refused: a .font( not starting with a role (or a choice between two roles), a weight, design or width set
+        # aside, Font.<style>, a literal step in Theme.amount( (the steps of a ViewThatFits come as a parameter).
+        entry: '\.font\(\s*(?!Theme\.\w|\w+ \? Theme\.\w+ : Theme\.\w+\))|\.(font)?(weight|Weight|Design|Width)\(|\.(bold|italic|monospaced)\(|\bFont\.(?!TextStyle\b)|Theme\.amount\(\s*\.'
+        args: [--multiline]
         files: ^App/.*\.swift$
         exclude: ^App/Theme\.swift$

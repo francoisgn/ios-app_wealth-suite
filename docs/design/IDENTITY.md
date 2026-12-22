@@ -36,7 +36,9 @@ Use the `Theme` constants, never literal colours.
 
 ## Typography
 
-New York (`.serif` design, semibold) for titles and amounts via `Theme.title()`; SF Pro for everything else.
+New York (`.serif` design, semibold) for titles and amounts, SF Pro for everything else, always through a role of
+`Theme` (`screenTitle`, `amount`, `amountSecondary`, `cardTitle`, `body`, `secondary` and their variants), never a raw
+font: `docs/DECISIONS.md` › `app.typography`.
 
 ## Icon and mark
 

@@ -68,7 +68,7 @@ struct SetupForm: View {
             } else if let backend = model.backend {
                 // The field scrolls a long hostname; here it is whole, wrapped, and selectable.
                 Text(backend.url.absoluteString)
-                    .font(Theme.secondary.monospaced())
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
                     .textSelection(.enabled)
             }
