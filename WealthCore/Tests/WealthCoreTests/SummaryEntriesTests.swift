@@ -244,6 +244,20 @@ struct SummaryEntriesTests {
         #expect(session.history.isOffered)
     }
 
+    @Test("while the summary polls, a history route in error is asked once too")
+    func pollingDoesNotRepeatAnError() async throws {
+        let backend = EntriesBackend()
+        backend.historyStatus = 500
+        backend.syncingAnswers = 4
+        let session = try session(backend)
+        await session.summary.refreshAndWatch()
+        await session.summary.finishPolling()
+        await settle { !session.history.isLoading && backend.historyCalls > 1 }
+        #expect(backend.summaryCalls == 5)
+        #expect(backend.historyCalls == 1)
+        #expect(session.history.isOffered)
+    }
+
     @Test("a poll asks when nothing was answered yet")
     func pollAsksWhenNothingIsKnown() async throws {
         let backend = EntriesBackend()
