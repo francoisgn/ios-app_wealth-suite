@@ -66,6 +66,14 @@ public enum APIError: Error, Equatable, Sendable {
         }
     }
 
+    /// The backend refused the request itself, so the same one never passes: a 4xx, but those that depend on the
+    /// certificate (401; 403 is `certificateRefused`), on the backend's version (404, 405) or on the moment (408, 425,
+    /// 429).
+    var refusesTheBatch: Bool {
+        guard case .server(_, let status) = self else { return false }
+        return (400..<500).contains(status) && ![401, 403, 404, 405, 408, 425, 429].contains(status)
+    }
+
     /// Maps a URLSession error. Pure, so it is tested on Linux; `URLSessionTransport` calls it on iOS.
     public init(_ error: URLError) {
         switch error.code {
@@ -104,6 +112,15 @@ public struct BackendURL: Equatable, Sendable {
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
         guard let url = parts.url else { throw .invalidBaseURL }
         self.url = url
+    }
+
+    /// The same text for the same backend however it was typed (case of the host, default port): what the edit queue
+    /// is bound to. Not to be shown nor logged.
+    var identity: String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        parts.host = parts.host?.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        return parts.string ?? url.absoluteString
     }
 }
 

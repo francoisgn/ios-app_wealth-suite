@@ -100,21 +100,102 @@ struct EditQueueTests {
         #expect(queue.pending.isEmpty)
     }
 
-    @Test("an edit the backend did not answer stays queued and stops the flush (no loop)")
+    @Test("an edit the backend gives no clear answer for is asked once more alone, then set aside; the rest goes")
     func unanswered() async {
         var queue = EditQueue()
         for id in ["a", "b", "c"] { queue.enqueue(edit(id)) }
         let backend = Backend()
         backend.omit = ["b"]
         let report = await queue.flush(backend.send)
-        // c was answered but stays behind b: the order is kept, and its resend comes back `duplicate`
-        #expect(queue.pending.map(\.id) == ["b", "c"])
-        #expect(report.done == ["a"])
-        #expect(backend.batches.count == 1)
-        backend.omit = []
-        backend.statuses = ["b": ("something_new", nil)]
-        _ = await queue.flush(backend.send)
-        #expect(queue.pending.map(\.id) == ["b", "c"])
+        // c was answered with b missing, but stays behind it: the order is kept, its resend comes back `duplicate`
+        #expect(backend.batches == [["a", "b", "c"], ["b"], ["c"]])
+        #expect(queue.pending.isEmpty && report.done == ["a", "c"] && report.error == nil)
+        #expect(report.rejected.map(\.edit.id) == ["b"] && report.rejected.first?.reason == "no clear answer")
+    }
+
+    @Test("a refused batch of 500 finds its culprit in few requests, in order")
+    func culpritIsFoundFast() async {
+        final class Refuses: @unchecked Sendable {
+            var batches: [[String]] = []
+            var applied: [String] = []
+            func send(_ edits: [Edit]) async throws(APIError) -> [EditResult] {
+                batches.append(edits.map(\.id))
+                if edits.contains(where: { $0.id == "e333" }) { throw .server(route: "/api/edits", status: 413) }
+                applied += edits.map(\.id)
+                return edits.map { EditResult(id: $0.id, status: "applied") }
+            }
+        }
+        var queue = EditQueue()
+        for i in 0..<500 { queue.enqueue(edit("e\(i)")) }
+        let backend = Refuses()
+        let report = await queue.flush(backend.send)
+        #expect(queue.pending.isEmpty && report.rejected.map(\.edit.id) == ["e333"])
+        #expect(backend.applied == (0..<500).filter { $0 != 333 }.map { "e\($0)" }, "in order, each once")
+        #expect(backend.batches.count <= 60, "\(backend.batches.count) requests")
+    }
+
+    /// The limit is on the body as sent: `{"edits":[…]}` with its commas, not on the edits alone.
+    @Test("the byte limit counts the envelope and the commas, to the byte")
+    func byteLimitIsExact() async throws {
+        let encoder = JSONEncoder()
+        let envelope = #"{"edits":[]}"#.utf8.count
+        func sized(_ id: String, _ bytes: Int) throws -> Edit {
+            let empty = try encoder.encode(edit(id, value: .string(""))).count
+            return edit(id, value: .string(String(repeating: "x", count: bytes - empty)))
+        }
+        // a + "," + b + "," + c + envelope = the limit exactly, then one byte over it
+        let part = 300_000
+        let last = EditQueue.maxBytes - envelope - 2 - 2 * part
+        for (size, expected) in [(last, [["a", "b", "c"]]), (last + 1, [["a", "b"], ["c"]])] {
+            var queue = EditQueue()
+            queue.enqueue(try sized("a", part))
+            queue.enqueue(try sized("b", part))
+            queue.enqueue(try sized("c", size))
+            let backend = Backend()
+            _ = await queue.flush(backend.send)
+            #expect(backend.batches == expected)
+        }
+        // the real body has the size the queue counted
+        let transport = HistoryTransport([.failure(.unreachable)])
+        let edits = [try sized("a", part), try sized("b", part), try sized("c", last)]
+        _ = try? await transport.client().sendEdits(edits)
+        #expect(transport.requests.first?.body?.count == EditQueue.maxBytes)
+    }
+
+    @Test("an address change holds the edits of the first backend; each address finds its own again")
+    func bind() {
+        var queue = EditQueue(pending: [edit("a")])
+        queue.bind(to: "A")
+        #expect(queue.pending.map(\.id) == ["a"] && queue.heldCount == 0)
+        queue.bind(to: "B")
+        queue.enqueue(edit("b"))
+        #expect(queue.pending.map(\.id) == ["b"] && queue.heldCount == 1)
+        queue.bind(to: "C")
+        #expect(queue.pending.isEmpty && queue.heldCount == 2)
+        queue.bind(to: "A")
+        #expect(queue.pending.map(\.id) == ["a"] && queue.heldCount == 1)
+        queue.enqueue(edit("a2"))
+        queue.releaseHeld()
+        #expect(queue.pending.map(\.id) == ["b", "a", "a2"] && queue.heldCount == 0, "the older ones first")
+    }
+
+    @Test("the held edits and the address survive a relaunch")
+    func heldStore() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileEditQueueStore(directory: dir)
+        var queue = EditQueue(pending: [edit("a")], backend: "A")
+        queue.bind(to: "B")
+        queue.enqueue(edit("b"))
+        try store.save(queue)
+        #expect(store.load() == .loaded(queue))
+        // the format is pinned: a later version must keep reading this
+        let text =
+            #"{"version": 1, "backend": "B", "pending": [], "held": [{"backend": "A", "pending": [{"id": "a", "kind": "account", "item": 11, "field": "assignment", "op": "set", "value": "me", "made_at": "2026-12-09T10:00:00Z"}]}]}"#
+        try Data(text.utf8).write(to: store.fileURL)
+        var expected = EditQueue(pending: [edit("a")], backend: "A")
+        expected.bind(to: "B")
+        #expect(store.load() == .loaded(expected))
     }
 
     @Test("an id already queued is not queued twice")

@@ -14,7 +14,7 @@ public final class UserDataModel {
     /// An edit the backend refused: its value is not kept anywhere.
     public struct Rejection: Equatable, Sendable {
         public let edit: Edit
-        /// The backend's words, e.g. `not a credit` (its README lists them).
+        /// The backend's words, e.g. `not a credit` (its README lists them), or those of `EditFlushReport.Rejection`.
         public let reason: String
         public var key: UserDataKey { UserDataKey(edit) }
     }
@@ -39,10 +39,12 @@ public final class UserDataModel {
     private var mirror: UserDataMirror
     private var queue = EditQueue()
     /// Edits answered `duplicate`: applied before, so the value may have changed since; shown until the backend has
-    /// been read again, which tells.
+    /// been read again, which tells. Also every applied edit while the mirror file has not been read.
     private var unconfirmed: [Edit] = []
     private var values: [UserDataKey: UserDataRow] = [:]
     private var pendingKeys: Set<UserDataKey> = []
+    /// False until the mirror file has been read, or a full pull has replaced what it held: it is not written before.
+    private var mirrorWasRead = false
     /// False until the queue file has been read: it is then never written over, and nothing is sent past the older
     /// edits it may hold.
     private var queueWasRead = false
@@ -71,7 +73,8 @@ public final class UserDataModel {
         self.timeZone = timeZone
         self.now = now
         self.isCurrent = isCurrent
-        mirror = store.load() ?? UserDataMirror()
+        mirror = UserDataMirror()
+        readMirrorIfNeeded()
         readQueueIfNeeded()
         rebuild()
     }
@@ -87,14 +90,53 @@ public final class UserDataModel {
     /// Why the last edit of this field was refused, until dismissed or edited again.
     public func rejection(for key: UserDataKey) -> Rejection? { rejections.first { $0.key == key } }
 
-    /// One sentence for the last error; nil when there is none. Never a host or a body.
+    /// One or two sentences for the last error; nil when there is none. Never a host or a body.
     public var banner: String? {
         guard let error else { return nil }
-        let what =
-            sendingFailed
-            ? "Your changes are kept and sent again at the next refresh."
-            : "Your own settings could not be updated: showing the last ones."
-        return "\(error.userMessage) \(what)"
+        switch error {
+        case .server(_, 404), .server(_, 405):
+            // The other routes answer, or the summary would say so: this backend is older than these ones.
+            return sendingFailed
+                ? "This backend cannot store your changes: it may need an update. They are kept and sent when it can."
+                : "This backend does not serve your own settings: it may need an update. Showing the last ones."
+        case _ where !sendingFailed:
+            return "\(error.userMessage) Your own settings could not be updated: showing the last ones."
+        case .certificateRequired, .certificateRefused, .server(_, 401):
+            return "\(error.userMessage) Your changes are kept and sent once the certificate is accepted."
+        default:
+            return "\(error.userMessage) Your changes are kept and sent again at the next refresh."
+        }
+    }
+
+    // MARK: Edits of another backend address
+
+    /// Unsent edits made while the app used another address: neither sent nor shown in `rows`, until the user chooses
+    /// or the app is back on that address.
+    public var heldCount: Int { queue.heldCount }
+
+    /// What to say about them, above the two choices; nil when there is none. It never names the address.
+    public var heldNotice: String? {
+        switch heldCount {
+        case 0: nil
+        case 1:
+            "1 change made for another backend address was not sent. Send it to this backend only if it is the same one, moved."
+        case let count:
+            "\(count) changes made for another backend address were not sent. Send them to this backend only if it is the same one, moved."
+        }
+    }
+
+    /// The user's choice: this is the same backend, moved. The held edits show again and are sent, before newer ones.
+    public func sendHeld() { chooseHeld { $0.releaseHeld() } }
+
+    /// The user's choice: the held edits are lost.
+    public func discardHeld() { chooseHeld { $0.discardHeld() } }
+
+    private func chooseHeld(_ choice: (inout EditQueue) -> Void) {
+        guard isCurrent(), heldCount > 0 else { return }
+        choice(&queue)
+        saveQueue()
+        rebuild()
+        if pendingCount > 0 { Task { await sync() } }
     }
 
     // MARK: Writing
@@ -184,10 +226,12 @@ public final class UserDataModel {
 
     private func round() async {
         guard isCurrent() else { return }
+        readMirrorIfNeeded()
         readQueueIfNeeded()
         if !queueIsSaved { saveQueue() }
+        // A file just unlocked shows, even if the backend cannot be reached.
+        rebuild()
         var failure: APIError?
-        sendingFailed = false
         if queueWasRead, !queue.pending.isEmpty {
             let sent = queue.pending
             let report = await Self.flush(client, queue)
@@ -211,10 +255,12 @@ public final class UserDataModel {
             if readFailure == nil {
                 state.syncedAt = now()
                 unconfirmed = []
+                // Everything the backend holds: it may replace a file that could not be read.
+                mirrorWasRead = true
             }
             if state != mirror {
                 mirror = state
-                store.save(state)
+                saveMirror()
             }
             rebuild()
             failure = failure ?? readFailure
@@ -231,7 +277,7 @@ public final class UserDataModel {
             let key = UserDataKey(edit)
             if done.contains(edit.id) {
                 rejections.removeAll { $0.key == key }
-                if report.duplicates.contains(edit.id) {
+                if report.duplicates.contains(edit.id) || !mirrorWasRead {
                     unconfirmed.append(edit)
                 } else {
                     unconfirmed.removeAll { UserDataKey($0) == key }
@@ -247,7 +293,7 @@ public final class UserDataModel {
         let waiting = Set(queue.pending.map { UserDataKey($0) })
         rejections.removeAll { waiting.contains($0.key) }
         // The values first: if the app dies between the two, the edits are sent again and come back `duplicate`.
-        store.save(mirror)
+        saveMirror()
         saveQueue()
         rebuild()
     }
@@ -265,18 +311,39 @@ public final class UserDataModel {
 
     // MARK: Local state
 
+    /// The mirror file may be locked at launch, like the queue's: read again until it answers. The pull that follows
+    /// brings what the pages pulled meanwhile held.
+    private func readMirrorIfNeeded() {
+        guard !mirrorWasRead else { return }
+        switch store.load() {
+        case .unavailable: return
+        case .empty: break
+        case .loaded(let kept): mirror = kept
+        }
+        mirrorWasRead = true
+    }
+
+    private func saveMirror() {
+        if mirrorWasRead { store.save(mirror) }
+    }
+
     /// The queue file may be locked at launch (complete Data Protection): read again until it answers, then the
     /// edits made meanwhile go after the ones it holds.
     private func readQueueIfNeeded() {
         guard !queueWasRead else { return }
+        var stored = EditQueue()
         switch queueStore.load() {
         case .unavailable: return
         case .empty: break
-        case .loaded(var stored):
-            for edit in queue.pending { stored.enqueue(edit) }
-            queue = stored
+        case .loaded(let kept): stored = kept
         }
+        let before = stored
+        stored.bind(to: client.baseURL.identity)
+        for edit in queue.pending { stored.enqueue(edit) }
+        queue = stored
         queueWasRead = true
+        // The address is written at once: the edits of a file without one are this backend's from now on.
+        if stored != before, stored.pending.count + stored.heldCount > 0 { saveQueue() }
     }
 
     private func saveQueue() {

@@ -123,7 +123,7 @@ private func model(
 
 /// Answers after a pause, so two refreshes can overlap.
 private final class SlowTransport: Transport, @unchecked Sendable {
-    private(set) var count = 0
+    @Guarded private(set) var count = 0
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         count += 1
         try? await Task.sleep(for: .milliseconds(50))

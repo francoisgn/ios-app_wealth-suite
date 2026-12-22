@@ -12,7 +12,7 @@ public enum OnDeviceBankData {
     }
 
     /// Everything: the certificate is gone. The account order and the edits not sent yet are the user's own, so they
-    /// go only here: a backend that moved to another address still gets the edits.
+    /// go only here. After an address change `EditQueue` holds the edits until the user says where they go.
     public static func wipe(in directory: URL) {
         wipeBackendData(in: directory)
         FileAccountOrderStore(directory: directory).wipe()

@@ -87,6 +87,7 @@ extension UserDataModel {
         case "not a credit": "the backend does not take this account for a credit"
         case "unknown item": "the backend does not have this account any more"
         case "unknown kind or field", "bad value": "the backend does not know this setting; it may need an update"
+        case EditFlushReport.noClearAnswer: "the backend gave no clear answer"
         case "bad made_at": "the date of this iPhone looks wrong"
         default: "the backend refused it (\(reason))"
         }

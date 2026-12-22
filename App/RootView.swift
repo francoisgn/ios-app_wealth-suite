@@ -123,7 +123,8 @@ struct RootView: View {
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
                 let client = FixtureTransport.client()
                 return WealthSession(
-                    client: client, orderStore: FileAccountOrderStore(directory: directory.appending(path: "fixtures")))
+                    client: client, orderStore: FileAccountOrderStore(directory: directory.appending(path: "fixtures")),
+                    editQueueStore: InMemoryEditQueueStore(FixtureTransport.editQueue()))
             }
         #endif
         let cache = FileSummaryCache(directory: directory)

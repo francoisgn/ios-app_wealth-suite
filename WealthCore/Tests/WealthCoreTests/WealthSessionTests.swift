@@ -5,15 +5,15 @@ import Testing
 
 /// A backend whose accounts (and reachability) change between two answers.
 private final class ChangingBackend: Transport, @unchecked Sendable {
-    var accounts: [Int] = [1, 2, 3]
-    var down = false
-    var summaryDown = false
-    var accountsDown = false
-    var accountsCalls = 0
-    var feedCalls = 0
+    @Guarded var accounts: [Int] = [1, 2, 3]
+    @Guarded var down = false
+    @Guarded var summaryDown = false
+    @Guarded var accountsDown = false
+    @Guarded var accountsCalls = 0
+    @Guarded var feedCalls = 0
     /// When set, the next `/api/accounts` answer (computed now) is delivered only after `release()`.
-    var holdNext = false
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var holdNext = false
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
     func release() {
         held?.resume()
@@ -95,7 +95,7 @@ private final class Clock: @unchecked Sendable {
     @Test func summaryRefreshAlsoSyncsTheUserData() async throws {
         let transport = UserDataTransport()
         let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("e1", "other")]))
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         let session = WealthSession(
             client: transport.client(), orderStore: MemoryOrderStore(), userDataStore: store, editQueueStore: queue,
             locale: Locale(identifier: "en_US"))
@@ -103,7 +103,7 @@ private final class Clock: @unchecked Sendable {
         await session.summary.refresh()
         #expect(await eventually { session.userData.lastSyncedAt != nil })
         #expect(session.userData.pendingCount == 0 && queue.stored?.pending.isEmpty == true)
-        #expect(store.load()?.rows.count == 1)
+        #expect(store.stored?.rows.count == 1)
     }
 
     /// #117: the summary refresh is the only thing the operator did; Accounts must follow.

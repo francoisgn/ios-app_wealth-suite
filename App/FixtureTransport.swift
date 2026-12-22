@@ -9,9 +9,19 @@
     /// household on every `GET` route (`SyntheticBackend`, #53). `twoBanks` (#123): two banks with accounts, one of
     /// them needing a repair, and a third in its first sync with no account yet, for the per-bank accounts screen.
     /// `credits` (#143): the household with two credits of unknown type; `creditsOffline` where the edits do not reach
-    /// the backend, `creditsRefused` where it refuses them.
+    /// the backend, `creditsRefused` where it refuses them, `creditsMoved` with one unsent edit made for another
+    /// address.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
+
+        /// The edits already on the phone at launch.
+        static func editQueue() -> EditQueue {
+            guard FixtureTransport().scenario == "creditsMoved" else { return EditQueue() }
+            let edit = Edit(
+                id: "fixture-held", kind: "account", item: .number(109), field: "loan_type", op: .set,
+                value: .string("mortgage"), madeAt: "2026-12-09T10:00:00Z")
+            return EditQueue(pending: [edit], backend: "https://before.invalid")
+        }
 
         static func client() -> APIClient {
             // swift-format-ignore: NeverUseForceTry (constant, valid https URL)

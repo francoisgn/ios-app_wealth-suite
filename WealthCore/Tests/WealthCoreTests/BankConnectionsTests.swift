@@ -76,10 +76,10 @@ struct PowensCallbackTests {
 
 /// Answers per route, records every request in order.
 private final class RouteTransport: Transport, @unchecked Sendable {
-    var requests: [String] = []
-    var replies: [String: Result<HTTPReply, APIError>]
+    @Guarded var requests: [String] = []
+    @Guarded var replies: [String: Result<HTTPReply, APIError>]
     /// Called before each reply, with the path: lets a test see the model's state while a request is in flight.
-    var onSend: (@Sendable (String) async -> Void)?
+    @Guarded var onSend: (@Sendable (String) async -> Void)?
     init(_ replies: [String: Result<HTTPReply, APIError>]) { self.replies = replies }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         let path = request.url.path
@@ -483,13 +483,13 @@ struct SharedErrorMessageTests {
 
 /// Answers `/api/summary` from a list, one entry per call (the last one repeats); the other routes succeed.
 private final class SummarySequence: Transport, @unchecked Sendable {
-    var summaries: [String]
-    private(set) var summaryCalls = 0
+    @Guarded var summaries: [String]
+    @Guarded private(set) var summaryCalls = 0
     /// With `hold`, the next summary call waits for `release()`: a refresh in flight.
-    var hold = false
-    var failSummary = false
-    private(set) var heldCalls = 0
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var hold = false
+    @Guarded var failSummary = false
+    @Guarded private(set) var heldCalls = 0
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     init(_ summaries: [String]) { self.summaries = summaries }
     func release() {
         hold = false
@@ -504,8 +504,11 @@ private final class SummarySequence: Transport, @unchecked Sendable {
             let body = summaries[min(summaryCalls, summaries.count - 1)]
             summaryCalls += 1
             if hold {
-                heldCalls += 1
-                await withCheckedContinuation { held = $0 }
+                await withCheckedContinuation {
+                    held = $0
+                    // Last: a test that sees the call held may release it at once.
+                    heldCalls += 1
+                }
             }
             return HTTPReply(status: 200, body: Data(body.utf8))
         case "/api/webview/connect", "/api/webview/reconnect":

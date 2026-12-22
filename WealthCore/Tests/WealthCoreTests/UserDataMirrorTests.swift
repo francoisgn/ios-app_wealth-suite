@@ -180,7 +180,7 @@ struct UserDataMirrorStoreTests {
     @Test("saved then loaded: the same copy, values of any shape included")
     func roundTrip() throws {
         try withStore { store in
-            #expect(store.load() == nil)
+            #expect(store.load() == .empty)
             let mirror = UserDataMirror(
                 cursor: 7,
                 rows: [
@@ -196,14 +196,14 @@ struct UserDataMirrorStoreTests {
                         source: "iphone"),
                 ], syncedAt: Date(timeIntervalSince1970: 1_800_000_000))
             store.save(mirror)
-            #expect(store.load() == mirror)
+            #expect(store.load() == .loaded(mirror))
             store.clear()
-            #expect(store.load() == nil)
+            #expect(store.load() == .empty)
         }
     }
 
     /// Format 1, frozen: this text must stay readable by every later version.
-    @Test("a file of format 1 is read; a corrupt one is removed; one of a later version is a miss, left in place")
+    @Test("a file of format 1 is read; a corrupt one is removed; one of a later version is left in place")
     func versions() throws {
         try withStore { store in
             let folder = store.fileURL.deletingLastPathComponent()
@@ -211,14 +211,26 @@ struct UserDataMirrorStoreTests {
             let rows = #"[{"field":"loan_type","item":14,"kind":"account","seq":3,"source":"iphone","value":"other"}]"#
             try Data(#"{"cursor":3,"rows":\#(rows),"synced_at":"2026-12-09T10:00:00Z","version":1}"#.utf8)
                 .write(to: store.fileURL)
-            let mirror = try #require(store.load())
+            guard case .loaded(let mirror) = store.load() else {
+                Issue.record("format 1 must be read")
+                return
+            }
             #expect(mirror.cursor == 3 && mirror[key14]?.value == .string("other") && mirror.syncedAt != nil)
             try Data(#"{"cursor":3,"rows":[],"version":2}"#.utf8).write(to: store.fileURL)
-            #expect(store.load() == nil)
+            #expect(store.load() == .unavailable)
             #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
             try Data("{".utf8).write(to: store.fileURL)
-            #expect(store.load() == nil)
+            #expect(store.load() == .empty)
             #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
+        }
+    }
+
+    @Test("a file that exists and cannot be read now (phone locked) is unavailable, not empty")
+    func locked() throws {
+        try withStore { store in
+            // a directory where the file should be: it exists, and reading it fails, like a protected file
+            try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+            #expect(store.load() == .unavailable)
         }
     }
 }

@@ -5,15 +5,14 @@ import Testing
 
 /// Answers each route from a script, in order per route.
 private final class RoutedTransport: Transport, @unchecked Sendable {
-    var replies: [String: [Result<HTTPReply, APIError>]]
-    var paths: [String] = []
+    @Guarded var replies: [String: [Result<HTTPReply, APIError>]]
+    @Guarded var paths: [String] = []
     init(_ replies: [String: [Result<HTTPReply, APIError>]]) { self.replies = replies }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         let path = request.url.path
         paths.append(path)
-        guard var queue = replies[path], !queue.isEmpty else { throw .server(route: path, status: 404) }
-        let reply = queue.removeFirst()
-        replies[path] = queue
+        let next = $replies.withLock { $0[path]?.isEmpty == false ? $0[path]?.removeFirst() : nil }
+        guard let reply = next else { throw .server(route: path, status: 404) }
         return try reply.get()
     }
 }

@@ -138,6 +138,7 @@ struct SummaryView: View {
                 text: text, systemImage: "exclamationmark.triangle", color: Theme.warning,
                 action: bannerAction)
         }
+        HeldEditsBanner(userData: userData)
         if let text = userData.refusalNotice {
             Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning) {
                 userData.dismissRejections()

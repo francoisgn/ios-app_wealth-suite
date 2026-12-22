@@ -12,11 +12,12 @@ struct UserDataModelTests {
 
     private func model(
         _ transport: UserDataTransport, store: any UserDataStore = InMemoryUserDataStore(),
-        queue: any EditQueueStore = ScriptedEditQueueStore(), isCurrent: @escaping @MainActor () -> Bool = { true }
+        queue: any EditQueueStore = ScriptedEditQueueStore(), address: String = "https://wealth.example.com",
+        isCurrent: @escaping @MainActor () -> Bool = { true }
     ) -> UserDataModel {
         let instant = now
         return UserDataModel(
-            client: transport.client(), store: store, queueStore: queue,
+            client: transport.client(address), store: store, queueStore: queue,
             timeZone: TimeZone(identifier: "Europe/Paris")!,
             now: { instant }, isCurrent: isCurrent)
     }
@@ -24,7 +25,7 @@ struct UserDataModelTests {
     @Test("an edit shows at once, is sent, and its value then comes from the backend")
     func edit() async throws {
         let transport = UserDataTransport()
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         let queue = ScriptedEditQueueStore()
         let m = model(transport, store: store, queue: queue)
         m.set(.string("mortgage"), for: loan)
@@ -35,7 +36,7 @@ struct UserDataModelTests {
         #expect(!m.isPending(loan) && m.pendingCount == 0 && queue.stored?.pending.isEmpty == true)
         #expect(m.value(for: loan) == .string("mortgage") && m.rejections.isEmpty && m.error == nil)
         #expect(m.lastSyncedAt == now)
-        #expect(store.load()?[loan]?.value == .string("mortgage"))
+        #expect(store.stored?[loan]?.value == .string("mortgage"))
         #expect(transport.sentBatches.count == 1)
         // another launch, no network
         transport.readError = .unreachable
@@ -222,7 +223,7 @@ struct UserDataModelTests {
     func appliedThenReadFails() async throws {
         let transport = UserDataTransport()
         transport.readError = .timedOut
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         let queue = ScriptedEditQueueStore()
         let m = model(transport, store: store, queue: queue)
         m.set(.string("other"), for: loan)
@@ -278,7 +279,7 @@ struct UserDataModelTests {
     @Test("a late answer of a replaced session writes nothing and shows nothing; a stale screen cannot queue")
     func replacedSession() async throws {
         let transport = UserDataTransport()
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         let queue = ScriptedEditQueueStore()
         var current = true
         let m = model(transport, store: store, queue: queue, isCurrent: { current })
@@ -289,7 +290,7 @@ struct UserDataModelTests {
         queue.clear()
         transport.release()
         await m.finishSync()
-        #expect(store.load() == nil && queue.stored == nil)
+        #expect(store.stored == nil && queue.stored == nil)
         #expect(!transport.log.contains("GET /api/user-data"), "nothing more is asked")
         m.set(.string("mortgage"), for: loan)
         await m.finishSync()
@@ -300,7 +301,7 @@ struct UserDataModelTests {
     func lateRead() async throws {
         let transport = UserDataTransport()
         try await transport.otherDevice([loanTypeEdit("o1", "other")])
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         var current = true
         let m = model(transport, store: store, isCurrent: { current })
         transport.holdPath = "/api/user-data"
@@ -309,7 +310,7 @@ struct UserDataModelTests {
         current = false
         transport.release()
         await sync.value
-        #expect(store.load() == nil && m.rows.isEmpty)
+        #expect(store.stored == nil && m.rows.isEmpty)
     }
 
     @Test("reading fails: the last data stays, with the reason; a cancelled one says nothing")
@@ -333,6 +334,260 @@ struct UserDataModelTests {
         transport.readError = nil
         await m.sync()
         #expect(m.error == nil)
+    }
+
+    @Test("what a pull brings is kept on the phone: read at the next launch without network")
+    func pullIsSaved() async throws {
+        let transport = UserDataTransport()
+        try await transport.otherDevice([loanTypeEdit("o1", "consumercredit")])
+        let store = ScriptedUserDataStore()
+        await model(transport, store: store).sync()
+        #expect(store.stored?[loan]?.value == .string("consumercredit"))
+        #expect(model(transport, store: store).value(for: loan) == .string("consumercredit"))
+    }
+
+    @Test("the banner says what failed: the sending, or the reading alone")
+    func bannerWording() async throws {
+        let transport = UserDataTransport()
+        let m = model(transport)
+        transport.editsStatus = 500
+        m.set(.string("other"), for: loan)
+        await m.finishSync()
+        #expect(
+            m.banner
+                == "The backend returned an error (HTTP 500). Your changes are kept and sent again at the next refresh."
+        )
+        transport.editsStatus = nil
+        transport.readStatus = 503
+        await m.sync()
+        #expect(m.pendingCount == 0)
+        #expect(
+            m.banner
+                == "The backend returned an error (HTTP 503). Your own settings could not be updated: showing the last ones."
+        )
+    }
+
+    // MARK: A batch that is refused for good
+
+    private let four = ["e1", "e2", "bad", "e4"]
+
+    @Test(
+        "a 4xx on the whole batch: only the culprit is set aside, with a message; the others go", arguments: [400, 413])
+    func culprit(status: Int) async throws {
+        let transport = UserDataTransport(
+            SyntheticBackend(today: LocalDay(iso: "2026-12-09")!, months: 1, untypedCredits: true))
+        transport.refusedBatches = ["bad": status]
+        let m = model(transport)
+        m.enqueue([
+            loanTypeEdit("e1", "other"), loanTypeEdit("e2", "other", account: 109),
+            loanTypeEdit("bad", "other", account: 110), loanTypeEdit("e4", "mortgage"),
+        ])
+        await m.finishSync()
+        #expect(m.pendingCount == 0 && m.error == nil)
+        #expect(m.rejections.map(\.edit.id) == ["bad"] && m.rejections.first?.reason == "HTTP \(status)")
+        #expect(m.value(for: loan) == .string("mortgage"), "the order is kept")
+        #expect(m.rows.count == 2 && m.refusalNotice != nil)
+        #expect(transport.sentBatches.first == "POST /api/edits \(four)")
+        #expect(transport.sentBatches.filter { $0.contains("bad") }.last == #"POST /api/edits ["bad"]"#)
+    }
+
+    @Test(
+        "an answer with no status, an unknown one, or none for one edit: that edit is set aside, the next ones go",
+        arguments: [
+            (#""id":"bad","status":"applied""#, #""id":"bad""#),
+            (#""id":"bad","status":"applied""#, #""id":"bad","status":"queued""#),
+            (#""id":"bad","status":"applied""#, #""id":"someone-else","status":"applied""#),
+        ])
+    func unclearAnswer(find: String, replace: String) async throws {
+        let transport = UserDataTransport()
+        transport.rewriteEditsReply = {
+            $0.replacingOccurrences(of: find, with: replace)
+                .replacingOccurrences(of: find.replacingOccurrences(of: "applied", with: "duplicate"), with: replace)
+        }
+        let m = model(transport)
+        let owner = Edit(
+            id: "bad", kind: "account", item: .number(108), field: "assignment", op: .set,
+            value: .object(["owner": .string("me"), "share": .number(100)]), madeAt: "2026-12-09T10:00:00Z")
+        m.enqueue([loanTypeEdit("e1", "other"), owner, loanTypeEdit("e2", "mortgage")])
+        await m.finishSync()
+        #expect(m.pendingCount == 0 && m.error == nil && m.value(for: loan) == .string("mortgage"))
+        #expect(m.rejections.map(\.edit.id) == ["bad"] && m.rejections.first?.reason == "no clear answer")
+        #expect(transport.sentBatches.contains(#"POST /api/edits ["bad"]"#), "asked once more, alone")
+    }
+
+    @Test(
+        "certificate, old backend, throttling: nothing is set aside, the edits wait, with the right words",
+        arguments: [
+            (
+                401,
+                "The backend returned an error (HTTP 401). Your changes are kept and sent once the certificate is accepted."
+            ),
+            (
+                403,
+                "The backend refused this iPhone's certificate. Import a valid .p12. Your changes are kept and sent once the certificate is accepted."
+            ),
+            (404, "This backend cannot store your changes: it may need an update. They are kept and sent when it can."),
+            (
+                429,
+                "The backend returned an error (HTTP 429). Your changes are kept and sent again at the next refresh."
+            ),
+        ])
+    func waits(status: Int, banner: String) async throws {
+        let transport = UserDataTransport()
+        transport.editsStatus = status
+        let m = model(transport)
+        m.enqueue([loanTypeEdit("e1", "other"), loanTypeEdit("e2", "mortgage")])
+        await m.finishSync()
+        #expect(m.pendingCount == 2 && m.rejections.isEmpty && transport.sentBatches.count == 1)
+        #expect(m.banner == banner)
+        transport.editsStatus = nil
+        await m.sync()
+        #expect(m.pendingCount == 0 && m.banner == nil)
+    }
+
+    @Test("an old backend without /api/user-data is said as such")
+    func oldBackend() async throws {
+        let transport = UserDataTransport()
+        transport.readStatus = 404
+        let m = model(transport)
+        await m.sync()
+        #expect(
+            m.banner
+                == "This backend does not serve your own settings: it may need an update. Showing the last ones.")
+    }
+
+    // MARK: Another backend address
+
+    @Test("edits made for another address are held: not sent, not shown on the new backend's values, said")
+    func heldForAnotherAddress() async throws {
+        let first = UserDataTransport()
+        first.editsError = .unreachable
+        let queue = ScriptedEditQueueStore()
+        let old = model(first, queue: queue)
+        old.set(.string("mortgage"), for: loan)
+        await old.finishSync()
+
+        let second = UserDataTransport()
+        let m = model(second, queue: queue, address: "https://other.example.com")
+        #expect(m.pendingCount == 0 && m.heldCount == 1 && m.value(for: loan) == nil && !m.isPending(loan))
+        #expect(
+            m.heldNotice
+                == "1 change made for another backend address was not sent. Send it to this backend only if it is the same one, moved."
+        )
+        #expect(m.heldNotice?.contains("example.com") == false)
+        m.set(.string("other"), for: loan)
+        await m.finishSync()
+        #expect(second.sentBatches.count == 1 && m.heldCount == 1 && m.value(for: loan) == .string("other"))
+        #expect(queue.stored?.heldCount == 1, "still on the phone")
+
+        // back on the first address: sent as before
+        first.editsError = nil
+        let back = model(first, queue: queue)
+        #expect(back.heldCount == 0 && back.pendingCount == 1 && back.value(for: loan) == .string("mortgage"))
+        #expect(back.heldNotice == nil)
+        await back.sync()
+        #expect(back.pendingCount == 0 && back.value(for: loan) == .string("mortgage"))
+    }
+
+    @Test("held edits are sent to this backend when the user says so")
+    func sendHeld() async throws {
+        let queue = ScriptedEditQueueStore(
+            EditQueue(pending: [loanTypeEdit("old", "mortgage")], backend: "https://old.example.com"))
+        let transport = UserDataTransport()
+        let m = model(transport, queue: queue)
+        await m.sync()
+        #expect(transport.sentBatches.isEmpty && m.heldCount == 1)
+        m.sendHeld()
+        #expect(m.heldCount == 0 && m.value(for: loan) == .string("mortgage") && m.isPending(loan))
+        await m.finishSync()
+        #expect(transport.sentBatches == [#"POST /api/edits ["old"]"#] && m.pendingCount == 0)
+        #expect(queue.stored?.heldCount == 0)
+    }
+
+    @Test("held edits are discarded when the user says so, those of this backend stay")
+    func discardHeld() async throws {
+        let queue = ScriptedEditQueueStore(
+            EditQueue(pending: [loanTypeEdit("old", "mortgage")], backend: "https://old.example.com"))
+        let transport = UserDataTransport()
+        transport.editsError = .unreachable
+        let m = model(transport, queue: queue)
+        m.set(.string("other"), for: loan)
+        m.discardHeld()
+        #expect(m.heldCount == 0 && m.heldNotice == nil && m.pendingCount == 1)
+        #expect(queue.stored?.heldCount == 0 && queue.stored?.pending.count == 1)
+        await m.finishSync()
+    }
+
+    @Test("a queue file without an address belongs to the address of the first launch that reads it, from then on")
+    func unboundFile() async throws {
+        let transport = UserDataTransport()
+        transport.editsError = .unreachable
+        let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("e1", "other")]))
+        #expect(model(transport, queue: queue).pendingCount == 1)
+        let other = model(transport, queue: queue, address: "https://other.example.com")
+        #expect(other.pendingCount == 0 && other.heldCount == 1)
+    }
+
+    @Test("the same backend written another way (case, default port, trailing slash) is the same")
+    func sameAddress() async throws {
+        let transport = UserDataTransport()
+        transport.editsError = .unreachable
+        let queue = ScriptedEditQueueStore()
+        let m = model(transport, queue: queue)
+        m.set(.string("other"), for: loan)
+        await m.finishSync()
+        #expect(model(transport, queue: queue, address: "https://Wealth.Example.com:443/").pendingCount == 1)
+        #expect(model(transport, queue: queue, address: "https://wealth.example.com:8443").heldCount == 1)
+        #expect(model(transport, queue: queue, address: "https://wealth.example.com/b").heldCount == 1)
+    }
+
+    // MARK: A mirror file that cannot be read at launch
+
+    private var otherMirror: UserDataMirror {
+        UserDataMirror(cursor: 0, rows: [UserDataRow(loanTypeEdit("x", "consumercredit"))])
+    }
+
+    @Test("a mirror file locked at launch is read again later, and never written over before")
+    func lockedMirror() async throws {
+        let transport = UserDataTransport()
+        let store = ScriptedUserDataStore(otherMirror)
+        store.isReadable = false
+        transport.readError = .unreachable
+        let m = model(transport, store: store)
+        #expect(m.value(for: loan) == nil)
+        let owner = UserDataKey(kind: "account", item: .number(108), field: "assignment")
+        m.set(.object(["owner": .string("me"), "share": .number(100)]), for: owner)
+        await m.finishSync()
+        #expect(m.pendingCount == 0 && m.value(for: owner) != nil, "applied, shown")
+        #expect(store.saves == 0, "nothing read yet: nothing written")
+        store.isReadable = true
+        await m.sync()
+        #expect(m.value(for: loan) == .string("consumercredit"), "read again, though the backend is unreachable")
+        #expect(m.value(for: owner) != nil)
+    }
+
+    @Test("a mirror file that stays locked is replaced by a full pull only")
+    func lockedMirrorFullPull() async throws {
+        let transport = UserDataTransport()
+        try await transport.otherDevice([loanTypeEdit("o1", "other")])
+        let store = ScriptedUserDataStore(otherMirror)
+        store.isReadable = false
+        let m = model(transport, store: store)
+        await m.sync()
+        #expect(store.saves == 1 && store.stored?.cursor == 1 && m.value(for: loan) == .string("other"))
+    }
+
+    @Test("a queue file unlocked while the backend is unreachable shows its edits at once")
+    func queueUnlockedOffline() async throws {
+        let transport = UserDataTransport()
+        transport.editsError = .unreachable
+        let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("old", "other")]))
+        queue.isReadable = false
+        let m = model(transport, queue: queue)
+        #expect(m.value(for: loan) == nil)
+        queue.isReadable = true
+        await m.sync()
+        #expect(m.value(for: loan) == .string("other") && m.isPending(loan))
     }
 
     /// The Spending lot (#38, #9) uses the same model for `category.data` and `transaction.category`.
