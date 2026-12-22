@@ -328,6 +328,24 @@ struct SpendingModelTests {
         #expect(s.periodText == "December 2026")
     }
 
+    @Test("the first load of an empty phone: loading until its figures are ready, never an empty month in between")
+    func firstFigures() async throws {
+        let gate = Gate()
+        await gate.close()
+        let s = try await Setup(compute: { inputs in
+            await gate.pass()
+            return await SpendingModel.analyse(inputs)
+        })
+        let refresh = Task { await s.model.refresh() }
+        #expect(await eventually { await gate.waiting == 1 })
+        #expect(s.model.state == .loading)
+        await gate.letOne()
+        await gate.open()
+        await refresh.value
+        #expect(!s.rows.isEmpty)
+        #expect(await gate.passed == 1)
+    }
+
     @Test("a change made elsewhere reaches the figures without asking")
     func follows() async throws {
         let s = try await Setup()

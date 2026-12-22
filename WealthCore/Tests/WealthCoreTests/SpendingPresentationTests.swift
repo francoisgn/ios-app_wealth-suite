@@ -227,6 +227,29 @@ struct SpendingPresentationTests {
         #expect(analysis(transactions: rows, accounts: accounts).currency == "USD")
     }
 
+    @Test("as many transactions in two currencies: the first by name, a known one before the unknown one")
+    func currencyTie() {
+        let accounts = [account(1, currency: nil), account(2, currency: "USD"), account(3, currency: "CHF")]
+        let rows = [
+            bankTx(1, 1, "2026-12-01", -5), bankTx(2, 2, "2026-12-02", -6), bankTx(3, 3, "2026-12-03", -7),
+        ]
+        #expect(analysis(transactions: rows, accounts: accounts).currency == "CHF")
+        #expect(analysis(transactions: rows, accounts: Array(accounts.prefix(2))).currency == "USD")
+        #expect(analysis(transactions: [], accounts: accounts).currency == "CHF")
+    }
+
+    @Test("another currency is named only for a period where its accounts moved")
+    func currencyNoteFollowsThePeriod() {
+        let accounts = [account(1), account(3, currency: "USD")]
+        let rows = transactions + [bankTx(30, 3, "2026-11-04", -999)]
+        func note(_ period: SpendingPeriod) -> String? {
+            analysis(period, transactions: rows, accounts: accounts).presentation(side: .spending, locale: us)
+                .currencyNote
+        }
+        #expect(note(.currentMonth) == nil)
+        #expect(note(.previousMonth) == "Not counted here: accounts in USD.")
+    }
+
     @Test("the other currencies are named, the unknown one in words; the note on transfers is true")
     func currencyNotes() {
         let accounts = [account(1), account(3, currency: "USD"), account(4, currency: nil)]

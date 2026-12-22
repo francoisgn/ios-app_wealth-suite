@@ -20,6 +20,10 @@ public protocol CategoryUserData: AnyObject {
     var banner: String? { get }
     /// That failure, to tell a refused certificate from the rest.
     var error: APIError? { get }
+    /// Whether an edit of a category, or of the category of a transaction, waits for the backend.
+    var hasPendingCategoryEdits: Bool { get }
+    /// False while the waiting edits could not be written on the phone: lost if the app closes before they are sent.
+    var queueIsSaved: Bool { get }
 
     /// Queues edits, in this order, to be sent when possible. `categoryBook` holds them on return.
     func enqueue(_ edits: [Edit])
@@ -46,6 +50,8 @@ extension UserDataModel: CategoryUserData {
         rejections.filter { Self.categoryKinds.contains($0.edit.kind) }.map { .init(edit: $0.edit, reason: $0.reason) }
     }
 
+    public var hasPendingCategoryEdits: Bool { pendingKeys.contains { Self.categoryKinds.contains($0.kind) } }
+
     /// Leaves the refusals of the other kinds to their own screens.
     public func dismissRefusedCategoryEdits() {
         for edit in refusedCategoryEdits.map(\.edit) { dismissRejection(for: UserDataKey(edit)) }
@@ -64,6 +70,8 @@ public final class InMemoryCategoryUserData: CategoryUserData {
     public let isAvailable = true
     public var banner: String? { nil }
     public var error: APIError? { nil }
+    public var hasPendingCategoryEdits: Bool { !pending.isEmpty }
+    public let queueIsSaved = true
     private var settled: CategoryBook
 
     public init(book: CategoryBook = CategoryBook(), hasCategoryData: Bool = true) {

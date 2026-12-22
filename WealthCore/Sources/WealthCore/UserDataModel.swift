@@ -45,7 +45,7 @@ public final class UserDataModel {
     /// them a newer edit overtook.
     private var releasesHeld = false
     private var values: [UserDataKey: UserDataRow] = [:]
-    private var pendingKeys: Set<UserDataKey> = []
+    private(set) var pendingKeys: Set<UserDataKey> = []
     /// False until the mirror file has been read, or a full pull has replaced what it held: it is not written before.
     private var mirrorWasRead = false
     /// False until the queue file has been read: it is then never written over, and nothing is sent past the older

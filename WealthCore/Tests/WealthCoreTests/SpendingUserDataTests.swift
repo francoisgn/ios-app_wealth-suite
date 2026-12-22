@@ -14,14 +14,17 @@ private struct Household {
     /// - Parameter knowsAccounts: the summary was refreshed once, so its accounts are known.
     init(
         transport: UserDataTransport = UserDataTransport(), userData: any UserDataStore = InMemoryUserDataStore(),
-        cache: (any SummaryCache)? = nil, withCategories: Bool = true, knowsAccounts: Bool = true
+        cache: (any SummaryCache)? = nil, withCategories: Bool = true, knowsAccounts: Bool = true,
+        line: Line? = nil, transactions: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
+        queue: any EditQueueStore = InMemoryEditQueueStore()
     ) async throws {
         self.transport = transport
         let setup = Setup()
         self.setup = setup
         session = WealthSession(
-            client: transport.client(), orderStore: NoOrderStore(), cache: cache, userDataStore: userData,
-            editQueueStore: InMemoryEditQueueStore(), classificationStore: InMemoryClassificationStore(),
+            client: line?.client() ?? transport.client(), orderStore: NoOrderStore(), cache: cache,
+            transactionStore: transactions, userDataStore: userData, editQueueStore: queue,
+            classificationStore: InMemoryClassificationStore(),
             historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US_POSIX"),
             now: { historyInstant("2026-12-09T12:00:00+00:00") }, isCurrent: { setup.isCurrent })
         if withCategories {
@@ -48,6 +51,39 @@ private struct Household {
 
     var firstUncategorised: Int? {
         model.detail(.uncategorised, side: .spending)?.days.first?.rows.first?.id
+    }
+}
+
+/// What is between the phone and the backend, for every route at once.
+private final class Line: Transport, @unchecked Sendable {
+    enum State { case open, down, silent }
+    private let backend: UserDataTransport
+    @Guarded var state = State.open
+    @Guarded private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Requests sent and not answered.
+    var waitingCount: Int { waiting.count }
+
+    init(_ backend: UserDataTransport, _ state: State = .open) {
+        self.backend = backend
+        self.state = state
+    }
+
+    func client() -> APIClient {
+        // swift-format-ignore: NeverUseForceTry
+        APIClient(baseURL: try! BackendURL("https://wealth.example.com"), transport: self, hasIdentity: { true })
+    }
+
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        if state == .silent { await withCheckedContinuation { waiting.append($0) } }
+        if state == .down { throw .unreachable }
+        return try await backend.send(request)
+    }
+
+    func set(_ next: State) {
+        state = next
+        let released = waiting
+        waiting = []
+        for one in released { one.resume() }
     }
 }
 
@@ -233,6 +269,163 @@ struct SpendingUserDataTests {
         h.model.recategorise(id, to: "home")
         await h.model.settled()
         #expect(h.rows == before && h.session.userData.pendingCount == 0)
+    }
+
+    // MARK: Before the network answers, and without it
+
+    @Test("what the phone holds shows while every request still waits for an answer")
+    func contentBeforeTheNetwork() async throws {
+        let (cache, transactions) = (SpendingCache(), InMemoryTransactionMirrorStore())
+        let earlier = try await Household(cache: cache, transactions: transactions)
+        await earlier.model.refresh()
+        let line = Line(earlier.transport, .silent)
+        let h = try await Household(
+            transport: earlier.transport, cache: cache, withCategories: false, knowsAccounts: false, line: line,
+            transactions: transactions)
+        let refresh = Task { await h.model.refresh() }
+        #expect(await eventually { line.waitingCount == 2 })
+        #expect(await eventually { !h.rows.isEmpty })
+        #expect(line.waitingCount == 2)
+        line.set(.down)
+        await refresh.value
+
+        // nothing on the phone: loading, until the answer
+        let nothing = Line(earlier.transport, .silent)
+        let empty = try await Household(
+            transport: earlier.transport, cache: cache, withCategories: false, knowsAccounts: false, line: nothing)
+        let first = Task { await empty.model.refresh() }
+        #expect(await eventually { nothing.waitingCount == 2 })
+        #expect(empty.model.state == .loading)
+        nothing.set(.open)
+        await first.value
+        #expect(!empty.rows.isEmpty)
+    }
+
+    @Test(
+        "no network at all: the change shows, the banner says the data is old and the change is kept, then it is sent")
+    func everythingOffline() async throws {
+        let transport = UserDataTransport()
+        let line = Line(transport)
+        let h = try await Household(transport: transport, line: line)
+        await h.model.refresh()
+        #expect(h.model.banner == nil)
+        let id = try #require(h.firstUncategorised)
+        line.set(.down)
+        await h.model.refresh()
+        let old = "Backend unreachable. Showing the transactions kept on this iPhone."
+        #expect(h.model.banner == old)
+        h.model.recategorise(id, to: "home")
+        await h.session.userData.finishSync()
+        await h.model.refresh()
+        #expect(h.rows.contains { $0.id == .category("home") })
+        #expect(h.model.banner == old + " Your changes are kept and sent again at the next refresh.")
+        #expect(h.model.unsavedNotice == nil)
+        line.set(.open)
+        await h.model.refresh()
+        #expect(h.session.userData.pendingCount == 0 && h.model.banner == nil)
+        #expect(h.model.categoryBook.category(of: id)?.id == "home")
+    }
+
+    @Test("a change that could not be written on the phone is said, and not called kept")
+    func queueNotSaved() async throws {
+        let transport = UserDataTransport()
+        let line = Line(transport)
+        let queue = ScriptedEditQueueStore()
+        let h = try await Household(transport: transport, line: line, queue: queue)
+        await h.model.refresh()
+        let id = try #require(h.firstUncategorised)
+        line.set(.down)
+        queue.isWritable = false
+        // a change of another kind is its own screen's to say
+        h.session.userData.enqueue([loanTypeEdit("l1", "mortgage")])
+        await h.session.userData.finishSync()
+        #expect(!h.session.userData.queueIsSaved && h.model.unsavedNotice == nil)
+        h.model.recategorise(id, to: "home")
+        await h.session.userData.finishSync()
+        await h.model.refresh()
+        #expect(
+            h.model.unsavedNotice
+                == "Your changes could not be kept on this iPhone: they are lost if the app closes before they sync.")
+        #expect(h.model.banner == "Backend unreachable. Showing the transactions kept on this iPhone.")
+        queue.isWritable = true
+        await h.model.refresh()
+        #expect(h.model.unsavedNotice == nil)
+    }
+
+    @Test("the certificate refused for the user data alone still offers the settings")
+    func certificateOfTheUserData() async throws {
+        let h = try await Household()
+        await h.model.refresh()
+        #expect(!h.model.needsCertificate)
+        h.transport.readError = .certificateRefused
+        await h.model.refresh()
+        #expect(h.session.transactions.error == nil)
+        #expect(h.model.needsCertificate && h.model.banner != nil)
+    }
+
+    // MARK: A category refused with what was put in it
+
+    @Test("a sub-category whose parent was deleted elsewhere: refused with its transactions, and all goes back")
+    func refusedWithItsTransactions() async throws {
+        let transport = UserDataTransport()
+        let line = Line(transport)
+        let h = try await Household(transport: transport, line: line)
+        await h.model.refresh()
+        let day = try #require(h.model.detail(.uncategorised, side: .spending)).days.flatMap(\.rows)
+        let (first, second) = (day[0].id, day[1].id)
+        h.model.recategorise(first, to: "groceries")
+        await h.session.userData.finishSync()
+        // offline: a child of Home, with two transactions
+        line.set(.down)
+        #expect(
+            h.model.createCategory(CategoryDraft(label: "Garden", kind: .spending, parent: "home"), for: first) == nil)
+        let garden = try #require(h.model.categoryBook.categories.values.first { $0.label == "Garden" }).id
+        h.model.recategorise(second, to: garden)
+        await h.model.settled()
+        #expect(h.rows.first { $0.id == .category("home") }?.count == 2)
+        // meanwhile Home is deleted on another device
+        try await transport.otherDevice([
+            Edit(
+                id: "gone", kind: "category", item: .string("home"), field: "data", op: .clear, value: nil,
+                madeAt: "2026-12-09T11:00:00Z")
+        ])
+        line.set(.open)
+        await h.session.userData.finishSync()
+        await h.model.refresh()
+        #expect(h.model.categoryBook.categories.keys.sorted() == ["groceries"])
+        #expect(h.model.categoryBook.transactionCategories == [first: "groceries"])
+        #expect(h.rows.first { $0.id == .category("groceries") }?.count == 1)
+        // the cause once, not what follows from it
+        #expect(
+            h.model.refusal
+                == "3 category changes were not saved: the backend does not have the parent category any more. "
+                + "The previous values are back.")
+    }
+
+    @Test(
+        "the synthetic backend places a category as the backend does (store.py, _category_error)",
+        arguments: [
+            ("new", "groceries", nil as String?), ("new", "nope", "unknown parent"), ("new", "gone", "unknown parent"),
+            ("new", "bakery", "parent is itself a child"), ("groceries", "home", "more than two levels"),
+            ("home", "home", "parent is the category itself"),
+        ])
+    func placement(id: String, parent: String, reason: String?) async throws {
+        let client = UserDataTransport().client()
+        func write(_ edit: String, _ id: String, _ parent: String?) -> Edit {
+            CategoryEdits.write(
+                UserCategory(id: id, label: id, kind: .spending, parent: parent), madeAt: "2026-12-09T10:00:00Z",
+                newID: { edit })
+        }
+        let delete = Edit(
+            id: "e5", kind: "category", item: .string("gone"), field: "data", op: .clear, value: nil,
+            madeAt: "2026-12-09T10:00:00Z")
+        let setUp = try await client.sendEdits([
+            write("e1", "groceries", nil), write("e2", "home", nil), write("e3", "bakery", "groceries"),
+            write("e4", "gone", nil), delete,
+        ])
+        #expect(setUp.allSatisfy { $0.status == "applied" })
+        let result = try await client.sendEdits([write("e6", id, parent)])
+        #expect(result.first?.reason == reason)
     }
 }
 

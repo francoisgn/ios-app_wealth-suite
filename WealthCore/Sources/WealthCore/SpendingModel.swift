@@ -65,9 +65,10 @@ public final class SpendingModel {
 
     // MARK: What is shown
 
-    /// Whether the summary shows the entry to this screen (#38): never on a backend without the user data, and not
-    /// before something is known of it (user data on the phone, or an answer), so the entry does not appear and then
-    /// vanish. Any other error shows it: the screen explains the error.
+    /// Whether the summary shows the entry to this screen (#38): once something is known of the user data (some on the
+    /// phone, or an answer), and not on a backend that answered it has none. So on a new phone the entry never appears
+    /// to vanish; with user data kept from before, it shows at launch and goes if the backend no longer has the route
+    /// (an older version put back). Any other error shows it: the screen explains the error.
     public var isOffered: Bool { userData.isAvailable && (userData.hasCategoryData || userData.error != nil) }
 
     public var state: State {
@@ -97,9 +98,24 @@ public final class SpendingModel {
         return detail
     }
 
-    /// Why the transactions may be old, else why the categories may be or why edits still wait; nil after a successful
-    /// refresh.
-    public var banner: String? { transactions.banner ?? userData.banner }
+    /// Why the transactions may be old and, if changes wait, that they are kept; else why the categories may be old or
+    /// why changes still wait. Nil after a successful refresh.
+    public var banner: String? {
+        guard let old = transactions.banner else { return userData.banner }
+        guard let error = userData.error, userData.hasPendingCategoryEdits, userData.queueIsSaved else { return old }
+        switch error {
+        case .certificateRequired, .certificateRefused:
+            return old + " Your changes are kept and sent once the certificate is accepted."
+        default:
+            return old + " Your changes are kept and sent again at the next refresh."
+        }
+    }
+
+    /// Said while changes made here could not be written on the phone (disk full); nil otherwise.
+    public var unsavedNotice: String? {
+        userData.hasPendingCategoryEdits && !userData.queueIsSaved
+            ? "Your changes could not be kept on this iPhone: they are lost if the app closes before they sync." : nil
+    }
 
     /// The backend answered that the certificate is missing or refused: the fix is in the settings (#38).
     public var needsCertificate: Bool {
@@ -121,6 +137,8 @@ public final class SpendingModel {
 
     /// Pulls the transactions and the user data. The accounts are the Summary's: it refreshes them.
     public func refresh() async {
+        // What the phone holds first: the answers may take as long as their timeout.
+        follow()
         // Side by side: neither waits for the other.
         let feed = Task { await transactions.refresh() }
         await userData.refresh()
@@ -166,8 +184,11 @@ public final class SpendingModel {
         let refused = userData.refusedCategoryEdits
         guard let first = refused.first else { return nil }
         if refused.count > 1 {
-            let reasons = Set(refused.map(\.reason)).sorted().joined(separator: ", ")
-            return "\(refused.count) category changes were not saved: the backend refused them (\(reasons)). "
+            // A category refused takes along what was put in it: only the cause is said.
+            let gone = refused.filter { $0.edit.kind == "category" }.map(\.edit.item)
+            let causes = refused.filter { one in !gone.contains { $0 == one.edit.value } }
+            let reasons = Set((causes.isEmpty ? refused : causes).map { Self.words($0.reason, many: true) })
+            return "\(refused.count) category changes were not saved: \(reasons.sorted().joined(separator: "; ")). "
                 + "The previous values are back."
         }
         return first.edit.kind == "transaction"
@@ -176,17 +197,18 @@ public final class SpendingModel {
     }
 
     /// The backend's reasons in words (backend README › Categories and budgets), and those of `EditQueue.flush`.
-    private static func words(_ reason: String) -> String {
-        switch reason {
+    private static func words(_ reason: String, many: Bool = false) -> String {
+        let it = many ? "them" : "it"
+        return switch reason {
         case "unknown item": "the backend does not have this transaction any more"
         case "unknown category": "the backend does not have this category any more"
         case "unknown parent": "the backend does not have the parent category any more"
         case "unknown kind or field": "the backend does not know this setting; it may need an update"
         case "bad made_at": "the date of this iPhone looks wrong"
         case EditFlushReport.noClearAnswer: "the backend gave no clear answer"
-        case "rejected": "the backend refused it"
+        case "rejected": "the backend refused \(it)"
         case _ where reason.hasPrefix("HTTP "): "the backend could not take the request (\(reason))"
-        default: "the backend refused it (\(reason))"
+        default: "the backend refused \(it) (\(reason))"
         }
     }
 
@@ -229,9 +251,12 @@ public final class SpendingModel {
         }.value
     }
 
-    /// nil while the accounts are not known.
+    /// nil while the accounts are not known, or no transaction was ever loaded: the figures of an empty phone would
+    /// show as an empty month between the first answer and the first real figures.
     private var inputs: Inputs? {
-        guard let accounts = accounts() else { return nil }
+        guard !transactions.mirror.isEmpty || transactions.lastSyncedAt != nil, let accounts = accounts() else {
+            return nil
+        }
         return Inputs(
             mirror: transactions.mirror, accounts: accounts, period: period, currency: currency,
             book: userData.categoryBook, today: LocalDay(now(), in: timeZone))

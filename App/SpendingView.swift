@@ -486,6 +486,9 @@ struct SpendingNotices: View {
                 }
             }
         }
+        if let text = model.unsavedNotice {
+            AccountsBanner(text: text, systemImage: "externaldrive.badge.exclamationmark")
+        }
         if let text = model.refusal {
             VStack(alignment: .leading, spacing: 4) {
                 AccountsBanner(text: text, systemImage: "exclamationmark.triangle")
