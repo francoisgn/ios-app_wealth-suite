@@ -108,22 +108,32 @@ public struct CategoryBook: Equatable, Sendable {
     /// amount) removes the entry: a stale one is never kept. Rows of other kinds or fields, or whose item has the
     /// wrong type, change nothing.
     public mutating func apply(_ rows: [UserDataRow]) {
-        for row in rows {
-            switch (row.kind, row.field, row.item) {
-            case ("category", "data", .string(let id)):
-                categories[id] = UserCategory(id: id, value: row.value)
-            case ("budget", "data", .string(let id)):
-                budgets[id] = Budget(value: row.value)
-            case ("transaction", "category", .number(let number)):
-                guard let id = Self.integer(number) else { continue }
-                if case .string(let category) = row.value {
-                    transactionCategories[id] = category
-                } else {
-                    transactionCategories[id] = nil
-                }
-            default:
-                continue
+        for row in rows { apply(kind: row.kind, item: row.item, field: row.field, value: row.value) }
+    }
+
+    /// Applies edits in their order, as the backend will: what the screens show while the edits wait in the queue.
+    /// A `clear` removes the entry. The backend's refusals are not foreseen here.
+    public mutating func apply(_ edits: [Edit]) {
+        for edit in edits {
+            apply(kind: edit.kind, item: edit.item, field: edit.field, value: edit.op == .clear ? nil : edit.value)
+        }
+    }
+
+    private mutating func apply(kind: String?, item: EditJSONValue?, field: String?, value: EditJSONValue?) {
+        switch (kind, field, item) {
+        case ("category", "data", .string(let id)):
+            categories[id] = UserCategory(id: id, value: value)
+        case ("budget", "data", .string(let id)):
+            budgets[id] = Budget(value: value)
+        case ("transaction", "category", .number(let number)):
+            guard let id = Self.integer(number) else { return }
+            if case .string(let category) = value {
+                transactionCategories[id] = category
+            } else {
+                transactionCategories[id] = nil
             }
+        default:
+            return
         }
     }
 
