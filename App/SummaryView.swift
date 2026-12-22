@@ -14,6 +14,8 @@ struct SummaryView: View {
     let accounts: AccountsModel
     /// The phone's copy of the transactions, for the account screens (#134).
     let transactions: TransactionsModel
+    /// The user's own data: credit types and the edits not saved yet (#111, #143).
+    let userData: UserDataModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
@@ -71,7 +73,13 @@ struct SummaryView: View {
             }
             // A tap on an account, in Accounts or in a bank's accounts (#134).
             .navigationDestination(for: AccountTransactionsDestination.self) { destination in
-                AccountTransactionsView(destination: destination, transactions: transactions)
+                AccountTransactionsView(destination: destination, transactions: transactions, userData: userData)
+            }
+            // The unknown-type line of the worth tile, here and on the All tab (#143).
+            .navigationDestination(for: UnknownCreditsDestination.self) { _ in
+                // Accounts holds nothing until the first refresh; the summary then has them from its cache.
+                UnknownCreditsView(
+                    credits: accounts.presentation?.unknownCredits ?? model.presentation?.unknownCredits ?? [])
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
             // The transactions come with it: the session pulls them after every summary refresh (#134).
@@ -129,6 +137,15 @@ struct SummaryView: View {
             Banner(
                 text: text, systemImage: "exclamationmark.triangle", color: Theme.warning,
                 action: bannerAction)
+        }
+        if let text = userData.refusalNotice {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning) {
+                userData.dismissRejections()
+            }
+        }
+        // The summary's own banner already says it when nothing can be reached.
+        if model.banner == nil, let text = userData.banner {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning)
         }
         if let notice = setup.notice, notice.kind != .error {
             // "Certificate installed: …" stays visible after the first-launch screen gave way to the summary.
@@ -241,9 +258,22 @@ struct WorthTile: View {
         .buttonStyle(.plain)
         .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
         if let notice = unknownCreditNotice {
-            Label(notice, systemImage: "questionmark.circle")
-                .font(Theme.secondary)
+            // Its own target, outside the button that swaps: it opens the list of those credits (#143).
+            NavigationLink(value: UnknownCreditsDestination()) {
+                HStack(spacing: 8) {
+                    Label(notice, systemImage: "questionmark.circle")
+                        .font(Theme.secondary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(Theme.secondaryEmphasis)
+                        .accessibilityHidden(true)
+                }
                 .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Lists these credits, to set their type")
         }
     }
 

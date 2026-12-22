@@ -1,0 +1,305 @@
+import Foundation
+import Observation
+
+/// The user's own data on the phone and its edits (#111, #18): credit types, owners, categories… whatever the kind.
+/// What it shows is the copy of the backend's values (`UserDataMirror`) with the edits still queued on top, so an edit
+/// shows at once, offline included, and a refused one gives the previous value back by leaving the queue.
+///
+/// A screen reads `rows` (for `CategoryBook`, `AccountAssignments`…) or `value(for:)`, writes with `set`, `clear` or
+/// `enqueue`, and says `isPending(_:)` and `rejection(for:)`. `WealthSession` owns it and syncs it after every summary
+/// refresh.
+@MainActor
+@Observable
+public final class UserDataModel {
+    /// An edit the backend refused: its value is not kept anywhere.
+    public struct Rejection: Equatable, Sendable {
+        public let edit: Edit
+        /// The backend's words, e.g. `not a credit` (its README lists them).
+        public let reason: String
+        public var key: UserDataKey { UserDataKey(edit) }
+    }
+
+    /// The current values, one row per field, queued edits included; a cleared field has no row.
+    public private(set) var rows: [UserDataRow] = []
+    /// The refused edits not dismissed and not replaced by a newer edit of the same field, oldest first; one per
+    /// field. Kept until the app closes.
+    public private(set) var rejections: [Rejection] = []
+    /// The last sync error (sending or reading), nil after a successful one. A cancelled sync leaves it as it was.
+    public private(set) var error: APIError?
+    /// False while the last edits could not be written on this iPhone (disk full, file not readable yet): they are
+    /// lost if the app closes before they are sent. Tried again at every sync.
+    public private(set) var queueIsSaved = true
+    /// Edits waiting for the backend's answer.
+    public var pendingCount: Int { queue.pending.count }
+    /// When the backend was last read to the end; kept across launches.
+    public var lastSyncedAt: Date? { mirror.syncedAt }
+    /// Called after `rows` changed: the models computed from them follow (`WealthSession`).
+    @ObservationIgnored public var didChange: @MainActor () -> Void = {}
+
+    private var mirror: UserDataMirror
+    private var queue = EditQueue()
+    /// Edits answered `duplicate`: applied before, so the value may have changed since; shown until the backend has
+    /// been read again, which tells.
+    private var unconfirmed: [Edit] = []
+    private var values: [UserDataKey: UserDataRow] = [:]
+    private var pendingKeys: Set<UserDataKey> = []
+    /// False until the queue file has been read: it is then never written over, and nothing is sent past the older
+    /// edits it may hold.
+    private var queueWasRead = false
+    private var sendingFailed = false
+
+    private let client: APIClient
+    private let store: any UserDataStore
+    private let queueStore: any EditQueueStore
+    private let timeZone: TimeZone
+    private let now: @Sendable () -> Date
+    private let isCurrent: @MainActor () -> Bool
+    /// The sync running now. Everything goes through it, one at a time, so an edit is never sent by two at once and
+    /// the reading always starts after the sending.
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var syncAgain = false
+
+    /// - Parameter isCurrent: false once the setup changed (certificate removed, other backend): an answer that lands
+    ///   later is dropped, nothing is written after the wipe, and no edit is taken any more.
+    public init(
+        client: APIClient, store: any UserDataStore, queueStore: any EditQueueStore, timeZone: TimeZone = .current,
+        now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true }
+    ) {
+        self.client = client
+        self.store = store
+        self.queueStore = queueStore
+        self.timeZone = timeZone
+        self.now = now
+        self.isCurrent = isCurrent
+        mirror = store.load() ?? UserDataMirror()
+        readQueueIfNeeded()
+        rebuild()
+    }
+
+    // MARK: Reading
+
+    /// The value of a field now, a queued edit included; nil when unset or cleared.
+    public func value(for key: UserDataKey) -> EditJSONValue? { values[key]?.value }
+
+    /// Whether an edit of this field waits for the backend ("waiting to sync").
+    public func isPending(_ key: UserDataKey) -> Bool { pendingKeys.contains(key) }
+
+    /// Why the last edit of this field was refused, until dismissed or edited again.
+    public func rejection(for key: UserDataKey) -> Rejection? { rejections.first { $0.key == key } }
+
+    /// One sentence for the last error; nil when there is none. Never a host or a body.
+    public var banner: String? {
+        guard let error else { return nil }
+        let what =
+            sendingFailed
+            ? "Your changes are kept and sent again at the next refresh."
+            : "Your own settings could not be updated: showing the last ones."
+        return "\(error.userMessage) \(what)"
+    }
+
+    // MARK: Writing
+
+    /// Gives a field its value, written whole: shown at once, kept on the phone, then sent.
+    public func set(_ value: EditJSONValue, for key: UserDataKey) {
+        enqueue([edit(key, .set, value)])
+    }
+
+    /// Unsets a field: the backend's own value comes back (a rule's owner, the bank's credit type), or the item is
+    /// deleted (a category).
+    public func clear(_ key: UserDataKey) {
+        enqueue([edit(key, .clear, nil)])
+    }
+
+    /// Queues edits built elsewhere (`CategoryEdits`), in order, and starts sending them. Their ids come from
+    /// `newEditID()` and their date from `madeAt()`.
+    public func enqueue(_ edits: [Edit]) {
+        guard isCurrent(), !edits.isEmpty else { return }
+        readQueueIfNeeded()
+        for edit in edits { queue.enqueue(edit) }
+        let keys = Set(edits.map { UserDataKey($0) })
+        rejections.removeAll { keys.contains($0.key) }
+        saveQueue()
+        rebuild()
+        Task { await sync() }
+    }
+
+    /// One sentence about the refused edits, for a screen that is not the item's own; nil when there is none.
+    public var refusalNotice: String? {
+        switch rejections.count {
+        case 0: nil
+        case 1: "1 change was not saved: the backend refused it. The previous value is back."
+        case let count: "\(count) changes were not saved: the backend refused them. The previous values are back."
+        }
+    }
+
+    public func dismissRejections() { rejections = [] }
+
+    public func dismissRejection(for key: UserDataKey) {
+        rejections.removeAll { $0.key == key }
+    }
+
+    /// A new edit id: the backend applies an id once, so it is never reused.
+    public nonisolated static func newEditID() -> String { UUID().uuidString }
+
+    /// Now, for `Edit.madeAt`: the user's local time with its offset, so a change made at the turn of a month belongs
+    /// to the month the user saw (`BudgetPlan`).
+    public func madeAt() -> String {
+        now().formatted(Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: timeZone))
+    }
+
+    private func edit(_ key: UserDataKey, _ op: Edit.Op, _ value: EditJSONValue?) -> Edit {
+        Edit(
+            id: Self.newEditID(), kind: key.kind, item: key.item, field: key.field, op: op, value: value,
+            madeAt: madeAt())
+    }
+
+    // MARK: Sync
+
+    /// Sends the queue, then reads what changed. Called while one runs, it waits for it and for one more round, so an
+    /// edit made meanwhile is sent too.
+    public func sync() async {
+        if let running {
+            syncAgain = true
+            await running.value
+            return
+        }
+        // Its own task: a screen that goes away does not cancel edits half sent.
+        let task = Task {
+            repeat {
+                syncAgain = false
+                await round()
+            } while syncAgain && error == nil && isCurrent()
+            running = nil
+        }
+        running = task
+        await task.value
+    }
+
+    /// Waits for the sync an edit started, for tests.
+    func finishSync() async {
+        // `enqueue` starts it in a task of its own: let that one run first.
+        for _ in 0..<100 where running == nil { await Task.yield() }
+        while let task = running { await task.value }
+    }
+
+    private func round() async {
+        guard isCurrent() else { return }
+        readQueueIfNeeded()
+        if !queueIsSaved { saveQueue() }
+        var failure: APIError?
+        sendingFailed = false
+        if queueWasRead, !queue.pending.isEmpty {
+            let sent = queue.pending
+            let report = await Self.flush(client, queue)
+            guard isCurrent() else { return }
+            settle(sent, report)
+            failure = report.error
+            sendingFailed = failure != nil
+        }
+        // The backend answered, if only with an error of its own: it can still be read. Not reached: it cannot.
+        var canRead = failure == nil
+        if case .server = failure { canRead = true }
+        if canRead {
+            var state = mirror
+            var readFailure: APIError?
+            do throws(APIError) {
+                try await Self.pull(client, into: &state)
+            } catch {
+                readFailure = error
+            }
+            guard isCurrent() else { return }
+            if readFailure == nil {
+                state.syncedAt = now()
+                unconfirmed = []
+            }
+            if state != mirror {
+                mirror = state
+                store.save(state)
+            }
+            rebuild()
+            failure = failure ?? readFailure
+        }
+        if failure != .cancelled { error = failure }
+    }
+
+    /// Takes the answers of a flush made on a copy of the queue: edits queued meanwhile stay.
+    private func settle(_ sent: [Edit], _ report: EditFlushReport) {
+        let done = Set(report.done)
+        let refused = Dictionary(report.rejected.map { ($0.edit.id, $0.reason) }, uniquingKeysWith: { a, _ in a })
+        guard !done.isEmpty || !refused.isEmpty else { return }
+        for edit in sent {
+            let key = UserDataKey(edit)
+            if done.contains(edit.id) {
+                rejections.removeAll { $0.key == key }
+                if report.duplicates.contains(edit.id) {
+                    unconfirmed.append(edit)
+                } else {
+                    unconfirmed.removeAll { UserDataKey($0) == key }
+                    mirror.apply(edit)
+                }
+            } else if let reason = refused[edit.id] {
+                rejections.removeAll { $0.key == key }
+                rejections.append(Rejection(edit: edit, reason: reason))
+            }
+        }
+        queue.remove(done.union(refused.keys))
+        // A newer edit of the field still waits: the refused one is no longer what the user asked for.
+        let waiting = Set(queue.pending.map { UserDataKey($0) })
+        rejections.removeAll { waiting.contains($0.key) }
+        // The values first: if the app dies between the two, the edits are sent again and come back `duplicate`.
+        store.save(mirror)
+        saveQueue()
+        rebuild()
+    }
+
+    private nonisolated static func flush(_ client: APIClient, _ queue: EditQueue) async -> EditFlushReport {
+        var copy = queue
+        return await copy.flush { edits throws(APIError) in try await client.sendEdits(edits) }
+    }
+
+    private nonisolated static func pull(_ client: APIClient, into mirror: inout UserDataMirror)
+        async throws(APIError)
+    {
+        try await mirror.pull { cursor throws(APIError) in try await client.userData(after: cursor) }
+    }
+
+    // MARK: Local state
+
+    /// The queue file may be locked at launch (complete Data Protection): read again until it answers, then the
+    /// edits made meanwhile go after the ones it holds.
+    private func readQueueIfNeeded() {
+        guard !queueWasRead else { return }
+        switch queueStore.load() {
+        case .unavailable: return
+        case .empty: break
+        case .loaded(var stored):
+            for edit in queue.pending { stored.enqueue(edit) }
+            queue = stored
+        }
+        queueWasRead = true
+    }
+
+    private func saveQueue() {
+        queueIsSaved = queueWasRead && (try? queueStore.save(queue)) != nil
+    }
+
+    private func rebuild() {
+        let kept = mirror.rows
+        var next = Dictionary(
+            kept.compactMap { row in UserDataKey(row).map { ($0, row) } }, uniquingKeysWith: { _, last in last })
+        let local = unconfirmed + queue.pending
+        for edit in local {
+            let row = UserDataRow(edit)
+            next[UserDataKey(edit)] = row.value == nil ? nil : row
+        }
+        pendingKeys = Set(queue.pending.map { UserDataKey($0) })
+        guard next != values else { return }
+        values = next
+        let overlaid = Set(local.map { UserDataKey($0) })
+        var seen: Set<UserDataKey> = []
+        rows =
+            kept.filter { UserDataKey($0).map { !overlaid.contains($0) } ?? false }
+            + local.map { UserDataKey($0) }.compactMap { key in seen.insert(key).inserted ? next[key] : nil }
+        didChange()
+    }
+}

@@ -42,6 +42,10 @@ public final class SummaryModel {
     public let pending: PendingBankAdd
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
+    /// The summary behind `presentation`, to compute it again when `creditTypes` change.
+    private var shown: Summary?
+    /// The types the user set on credits (#143).
+    private var creditTypes: [Int: CreditType] = [:]
     /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
     private var accountsFetchedAt: Date?
     private var summaryFetchedAt: Date?
@@ -81,10 +85,24 @@ public final class SummaryModel {
         accountsFetchedAt = cached?.accountsFetchedAt ?? cached?.fetchedAt
         // No cached accounts (a refresh could not get them, or a file from before they were kept): the backend's
         // totals, with the "not checked" line, as after the failed refresh itself (summary.accounts-fallback).
-        presentation = cached.map { value in
-            value.accounts.map { SummaryPresentation(value.summary, totals: AccountTotals($0), locale: locale) }
-                ?? SummaryPresentation(accountsUnavailable: value.summary, locale: locale)
+        shown = cached?.summary
+        present()
+    }
+
+    /// Computes `presentation` from the summary, the accounts and the user's credit types held now.
+    private func present() {
+        presentation = shown.map { summary in
+            accounts.map {
+                SummaryPresentation(summary, totals: AccountTotals($0, creditTypes: creditTypes), locale: locale)
+            } ?? SummaryPresentation(accountsUnavailable: summary, locale: locale)
         }
+    }
+
+    /// Takes the types the user set on credits: the worth tile follows at once (#143).
+    func apply(creditTypes types: [Int: CreditType]) {
+        guard types != creditTypes else { return }
+        creditTypes = types
+        present()
     }
 
     /// A line under the totals when they come from accounts older than the summary beside them (the last refresh
@@ -151,15 +169,13 @@ public final class SummaryModel {
             // Still waiting for a new add: an older notice is not about it.
             case .none: if pending.entry != nil { addNotice = nil }
             }
-            if let accounts {
-                let totals = AccountTotals(accounts)
-                presentation = SummaryPresentation(summary, totals: totals, locale: locale)
-                #if DEBUG
-                    if fetched, let line = totals.mismatchDescription(summary) { onMismatch(line) }
-                #endif
-            } else {
-                presentation = SummaryPresentation(accountsUnavailable: summary, locale: locale)
-            }
+            shown = summary
+            present()
+            #if DEBUG
+                if fetched, let accounts, let line = AccountTotals(accounts).mismatchDescription(summary) {
+                    onMismatch(line)
+                }
+            #endif
             let stamp = now()
             summaryFetchedAt = stamp
             if fetched { accountsFetchedAt = stamp }  // else the accounts keep the time they were really fetched

@@ -90,6 +90,22 @@ private final class Clock: @unchecked Sendable {
         #expect(session.transactions.hasSynced || session.transactions.isLoading)
     }
 
+    /// #111: the user's own data comes from the stores the session was given, and every successful summary refresh
+    /// sends the queued edits, then reads it again.
+    @Test func summaryRefreshAlsoSyncsTheUserData() async throws {
+        let transport = UserDataTransport()
+        let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("e1", "other")]))
+        let store = InMemoryUserDataStore()
+        let session = WealthSession(
+            client: transport.client(), orderStore: MemoryOrderStore(), userDataStore: store, editQueueStore: queue,
+            locale: Locale(identifier: "en_US"))
+        #expect(session.userData.pendingCount == 1)
+        await session.summary.refresh()
+        #expect(await eventually { session.userData.lastSyncedAt != nil })
+        #expect(session.userData.pendingCount == 0 && queue.stored?.pending.isEmpty == true)
+        #expect(store.load()?.rows.count == 1)
+    }
+
     /// #117: the summary refresh is the only thing the operator did; Accounts must follow.
     @Test func summaryRefreshAlsoReloadsTheAccounts() async throws {
         let backend = ChangingBackend()

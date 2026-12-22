@@ -12,6 +12,9 @@ struct AccountTransactionsDestination: Hashable {
     let isNegative: Bool
     /// A disabled or hidden account (`accounts.display`): its header is greyed, as its row was.
     let isGreyed: Bool
+    /// A credit: the screen has the type picker (#143), which names the bank's type.
+    let isCredit: Bool
+    let bankCreditType: CreditType?
 
     init(_ row: AccountsPresentation.Row) {
         accountID = row.id
@@ -21,6 +24,8 @@ struct AccountTransactionsDestination: Hashable {
         currency = row.currency
         isNegative = row.isNegative
         isGreyed = row.isGreyed
+        isCredit = row.isCredit
+        bankCreditType = row.bankCreditType
     }
 }
 
@@ -30,6 +35,8 @@ struct AccountTransactionsDestination: Hashable {
 struct AccountTransactionsView: View {
     let destination: AccountTransactionsDestination
     let transactions: TransactionsModel
+    /// The type the user sets on a credit (#143).
+    let userData: UserDataModel
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -38,6 +45,10 @@ struct AccountTransactionsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 header
+                if destination.isCredit {
+                    CreditTypeCard(
+                        accountID: destination.accountID, bankType: destination.bankCreditType, userData: userData)
+                }
                 TimelineView(.everyMinute) { context in
                     VStack(alignment: .leading, spacing: 8) {
                         if let banner = transactions.banner {
@@ -73,7 +84,11 @@ struct AccountTransactionsView: View {
         .background(Theme.background)
         .navigationTitle(destination.name)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await transactions.refresh() }
+        .refreshable {
+            await transactions.refresh()
+            // Pull to refresh also retries a type that waits to sync.
+            if destination.isCredit { await userData.sync() }
+        }
         .task { await transactions.refresh() }
     }
 
