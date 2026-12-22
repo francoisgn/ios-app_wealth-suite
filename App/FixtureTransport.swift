@@ -23,11 +23,10 @@
             let path = request.url.path
             if path == "/api/sync" { return HTTPReply(status: 202, body: Data(#"{"syncing": [1, 2, 3]}"#.utf8)) }
             if scenario == "attention" || scenario == "allGood" {
-                let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-                let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
-                let reply = Self.household(attention: scenario == "attention").reply(path: path, query: query)
-                return HTTPReply(status: reply.status, body: reply.body)
+                return Self.household(attention: scenario == "attention").reply(to: request)
             }
+            // The user's own data works in every scenario (#111), empty at first.
+            if path == "/api/user-data" || path == "/api/edits" { return Self.allGoodHousehold.reply(to: request) }
             switch path {
             case "/api/summary": return HTTPReply(status: 200, body: Data(summary.utf8))
             case "/api/accounts":

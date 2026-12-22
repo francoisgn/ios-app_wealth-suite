@@ -135,6 +135,8 @@ struct RootView: View {
         return WealthSession(
             client: client, orderStore: FileAccountOrderStore(directory: directory), cache: cache,
             transactionStore: FileTransactionMirrorStore(directory: directory),
+            userDataStore: FileUserDataStore(directory: directory),
+            editQueueStore: FileEditQueueStore(directory: directory),
             isCurrent: { setup.revision == revision })
     }
 }

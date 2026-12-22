@@ -2,7 +2,7 @@ import Foundation
 
 /// Any JSON value: an edit's `item` (an account id, or a manual item's client id) and `value` (backend README,
 /// `POST /api/edits`).
-public enum EditJSONValue: Codable, Equatable, Sendable {
+public enum EditJSONValue: Codable, Hashable, Sendable {
     case null
     case bool(Bool)
     case number(Decimal)
@@ -37,6 +37,15 @@ public enum EditJSONValue: Codable, Equatable, Sendable {
         case .array(let value): try c.encode(value)
         case .object(let value): try c.encode(value)
         }
+    }
+}
+
+extension EditJSONValue {
+    /// A whole number that fits an `Int` (an account or transaction id); nil for anything else, 1.5 included.
+    var integer: Int? {
+        guard case .number(let number) = self else { return nil }
+        let value = NSDecimalNumber(decimal: number).intValue
+        return number == Decimal(value) ? value : nil
     }
 }
 
@@ -101,6 +110,8 @@ public struct EditFlushReport: Equatable, Sendable {
 
     /// Applied or already applied: off the queue.
     public var done: [String] = []
+    /// Those of `done` the backend had already applied before this flush: its value may have changed since.
+    public var duplicates: Set<String> = []
     /// Off the queue: the local change must be reverted, with the reason shown (#18 error behaviours).
     public var rejected: [Rejection] = []
     /// The flush stopped on it; every edit not in `done` or `rejected` is still queued.
@@ -125,6 +136,11 @@ public struct EditQueue: Codable, Equatable, Sendable {
         pending.append(edit)
     }
 
+    /// Takes settled edits off the queue: the outcome of a flush made on a copy, while new edits kept arriving here.
+    public mutating func remove(_ ids: Set<String>) {
+        pending.removeAll { ids.contains($0.id) }
+    }
+
     /// Sends the queue in order, in batches within the backend's limits, until it is empty or a batch cannot be
     /// settled: a send error, or an edit the backend did not answer (it is kept and sent again next time).
     public mutating func flush(_ send: ([Edit]) async throws(APIError) -> [EditResult]) async -> EditFlushReport {
@@ -145,8 +161,11 @@ public struct EditQueue: Codable, Equatable, Sendable {
             var settled = 0
             settle: for edit in batch {
                 switch byID[edit.id]?.status {
-                case "applied", "duplicate":
+                case "applied":
                     report.done.append(edit.id)
+                case "duplicate":
+                    report.done.append(edit.id)
+                    report.duplicates.insert(edit.id)
                 case "rejected":
                     report.rejected.append(.init(edit: edit, reason: byID[edit.id]?.reason ?? "rejected"))
                 default:
@@ -196,12 +215,33 @@ public enum EditQueueLoad: Equatable, Sendable {
     case unavailable
 }
 
-/// Where the edit queue lives between launches. These are the user's own edits: an unreadable file is set aside
+/// Where the edit queue lives between launches.
+public protocol EditQueueStore: Sendable {
+    func load() -> EditQueueLoad
+    /// Throws when the queue could not be written: the caller keeps it in memory and tries again.
+    func save(_ queue: EditQueue) throws
+    func clear()
+}
+
+/// Kept in memory only, gone with the process: the store of a session that must leave nothing on disk (fixtures,
+/// tests).
+public final class InMemoryEditQueueStore: EditQueueStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: EditQueue?
+
+    public init(_ queue: EditQueue? = nil) { self.queue = queue }
+
+    public func load() -> EditQueueLoad { lock.withLock { queue.map { .loaded($0) } ?? .empty } }
+    public func save(_ queue: EditQueue) { lock.withLock { self.queue = queue } }
+    public func clear() { lock.withLock { queue = nil } }
+}
+
+/// The queue in one file. These are the user's own edits: an unreadable file is set aside
 /// (`edit-queue.unreadable-<uuid>.json`, one per occurrence), never deleted, except by `clear()` with the
 /// certificate. Written like the other local data: complete Data Protection and excluded from backups on iOS.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "pending": [Edit as POST /api/edits takes it]}`.
-public struct FileEditQueueStore: Sendable {
+public struct FileEditQueueStore: EditQueueStore {
     public let directory: URL
     public let fileURL: URL
     static let asidePrefix = "edit-queue.unreadable-"

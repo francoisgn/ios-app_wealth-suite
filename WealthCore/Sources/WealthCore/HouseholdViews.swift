@@ -48,8 +48,8 @@ public struct AccountAssignment: Equatable, Sendable {
 
 /// One row of `GET /api/user-data` (backend README): the current value of an edited field, or one row of
 /// `GET /api/user-data/history` (one change, with its `made_at`). Every field is optional and unknown ones are
-/// ignored.
-public struct UserDataRow: Decodable, Sendable {
+/// ignored. Also the shape kept on the phone (`UserDataMirror`), so a field added here is optional.
+public struct UserDataRow: Codable, Equatable, Sendable {
     public let seq: Int?
     /// `account`, `manual`, `rule`, …
     public let kind: String?
@@ -74,27 +74,51 @@ public struct UserDataRow: Decodable, Sendable {
         case madeAt = "made_at"
     }
 
-    private struct Value: Decodable {
-        let owner: String
-        let share: Decimal
+    /// A row built in code: a value of the phone, or one kept on it. `accountID` and `assignment` are read from
+    /// `item` and `value`, as for a decoded row.
+    public init(
+        seq: Int? = nil, kind: String?, item: EditJSONValue?, field: String?, value: EditJSONValue?,
+        source: String? = nil, madeAt: String? = nil
+    ) {
+        self.seq = seq
+        self.kind = kind
+        self.item = item
+        self.field = field
+        self.value = value == .null ? nil : value
+        self.source = source
+        self.madeAt = madeAt
+        accountID = item?.integer
+        if case .object(let fields) = value, case .string(let name) = fields["owner"],
+            let owner = Owner(rawValue: name),
+            case .number(let share) = fields["share"]
+        {
+            assignment = AccountAssignment(owner: owner, share: share)
+        } else {
+            assignment = nil
+        }
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        seq = try? c.decodeIfPresent(Int.self, forKey: .seq)
-        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        accountID = try? c.decodeIfPresent(Int.self, forKey: .item)
-        field = try? c.decodeIfPresent(String.self, forKey: .field)
-        source = try? c.decodeIfPresent(String.self, forKey: .source)
-        item = try? c.decodeIfPresent(EditJSONValue.self, forKey: .item)
-        let raw = try? c.decodeIfPresent(EditJSONValue.self, forKey: .value)
-        self.value = raw == .null ? nil : raw
-        madeAt = try? c.decodeIfPresent(String.self, forKey: .madeAt)
-        if let value = try? c.decodeIfPresent(Value.self, forKey: .value), let owner = Owner(rawValue: value.owner) {
-            assignment = AccountAssignment(owner: owner, share: value.share)
-        } else {
-            assignment = nil
-        }
+        self.init(
+            seq: try? c.decodeIfPresent(Int.self, forKey: .seq),
+            kind: try? c.decodeIfPresent(String.self, forKey: .kind),
+            item: try? c.decodeIfPresent(EditJSONValue.self, forKey: .item),
+            field: try? c.decodeIfPresent(String.self, forKey: .field),
+            value: try? c.decodeIfPresent(EditJSONValue.self, forKey: .value),
+            source: try? c.decodeIfPresent(String.self, forKey: .source),
+            madeAt: try? c.decodeIfPresent(String.self, forKey: .madeAt))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(seq, forKey: .seq)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(item, forKey: .item)
+        try c.encodeIfPresent(field, forKey: .field)
+        try c.encodeIfPresent(value, forKey: .value)
+        try c.encodeIfPresent(source, forKey: .source)
+        try c.encodeIfPresent(madeAt, forKey: .madeAt)
     }
 }
 
