@@ -24,6 +24,11 @@ private final class HouseholdTransport: Transport, @unchecked Sendable {
     }
 }
 
+@MainActor
+private final class Flag {
+    var isOn = true
+}
+
 /// Holds computations until told.
 private actor Gate {
     private(set) var passed = 0
@@ -62,6 +67,7 @@ private struct Setup {
 
     init(
         book: CategoryBook = sampleBook(), accountsKnown: Bool = true, isLoaded: Bool = true,
+        isCurrent: @escaping @MainActor () -> Bool = { true },
         compute: (@Sendable (SpendingModel.Inputs) async -> SpendingAnalysis)? = nil
     ) async throws {
         let client = transport.client()
@@ -73,7 +79,7 @@ private struct Setup {
             transactions: TransactionsModel(
                 client: client, store: InMemoryTransactionMirrorStore(), timeZone: timeZone("UTC"), now: clock),
             accounts: { accounts }, userData: userData, locale: us, timeZone: timeZone("Europe/Paris"), now: clock,
-            newID: { ids.next() }, compute: compute ?? SpendingModel.analyse)
+            isCurrent: isCurrent, newID: { ids.next() }, compute: compute ?? SpendingModel.analyse)
     }
 
     var periodText: String? {
@@ -194,7 +200,9 @@ struct SpendingModelTests {
         s.userData.settle(refusing: ["e2": "unknown item"])
         #expect(s.userData.categoryBook.category(of: id)?.id == "groceries")
         #expect(
-            s.model.refusal == "The backend refused a category change (unknown item). The previous category is back.")
+            s.model.refusal
+                == "A category change was not saved: the backend does not have this transaction any more. "
+                + "The previous category is back.")
         s.model.dismissRefusal()
         #expect(s.model.refusal == nil)
     }
@@ -218,7 +226,27 @@ struct SpendingModelTests {
         s.userData.settle(refusing: Dictionary(uniqueKeysWithValues: s.userData.pending.map { ($0.id, "bad value") }))
         await s.model.settled()
         #expect(s.rows.map(\.id) == [.uncategorised])
-        #expect(s.model.refusal == "The backend refused 2 category changes (bad value). The previous values are back.")
+        #expect(
+            s.model.refusal
+                == "2 category changes were not saved: the backend refused them (bad value). The previous values are back."
+        )
+    }
+
+    @Test(
+        "a refusal is said in words, never as a bare code",
+        arguments: [
+            ("HTTP 413", "the backend could not take the request (HTTP 413)"),
+            ("no clear answer", "the backend gave no clear answer"),
+            ("unknown category", "the backend does not have this category any more"),
+            ("bad made_at", "the date of this iPhone looks wrong"),
+            ("rejected", "the backend refused it"),
+            ("something new", "the backend refused it (something new)"),
+        ])
+    func refusalWords(reason: String, words: String) async throws {
+        let s = try await Setup()
+        s.model.recategorise(1, to: "groceries")
+        s.userData.settle(refusing: [s.userData.pending[0].id: reason])
+        #expect(s.model.refusal == "A category change was not saved: \(words). The previous category is back.")
     }
 
     @Test("a sub-category is created under its parent")
@@ -239,7 +267,9 @@ struct SpendingModelTests {
         let s = try await Setup(book: CategoryBook())
         s.model.createCategory(CategoryDraft(label: "Groceries", kind: .spending), for: nil)
         s.userData.settle(refusing: [s.userData.pending[0].id: "bad value"])
-        #expect(s.model.refusal == "The backend refused the category (bad value). It is as it was before.")
+        #expect(
+            s.model.refusal == "The category was not saved: the backend refused it (bad value). It is as it was before."
+        )
         #expect(s.model.categoryBook.categories.isEmpty)
     }
 
@@ -276,6 +306,26 @@ struct SpendingModelTests {
         await s.model.settled()
         #expect(s.periodText == "November 2026")
         #expect(await gate.passed == 3)
+    }
+
+    @Test("figures in flight when the setup changes are dropped: they are those of another backend")
+    func lateForAnOldSession() async throws {
+        let (gate, session) = (Gate(), Flag())
+        let s = try await Setup(
+            isCurrent: { session.isOn },
+            compute: { inputs in
+                await gate.pass()
+                return await SpendingModel.analyse(inputs)
+            })
+        await s.model.refresh()
+        await gate.close()
+        s.model.period = .previousMonth
+        #expect(await eventually { await gate.waiting == 1 })
+        session.isOn = false
+        await gate.open()
+        await s.model.settled()
+        #expect(await gate.passed == 2)
+        #expect(s.periodText == "December 2026")
     }
 
     @Test("a change made elsewhere reaches the figures without asking")

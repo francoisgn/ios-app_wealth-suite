@@ -12,6 +12,8 @@
     /// the backend, `creditsRefused` where it refuses them, `creditsMoved` with one unsent edit made for another
     /// address.
     /// `noEndpoint` (#16): `allGood` from a backend without the balance history route, so the summary has no history entry.
+    /// `noUserData` (#38): `allGood` without the user-data routes, so no spending entry. `categoriesRefused` (#38):
+    /// `allGood` that takes the categories and refuses to put a transaction in one.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
 
@@ -35,6 +37,14 @@
             if scenario == "unreachable" { throw .unreachable }
             let path = request.url.path
             if path == "/api/sync" { return HTTPReply(status: 202, body: Data(#"{"syncing": [1, 2, 3]}"#.utf8)) }
+            if scenario == "noUserData" {
+                return path == "/api/user-data" || path == "/api/edits"
+                    ? HTTPReply(status: 404, body: Data()) : Self.allGoodHousehold.reply(to: request)
+            }
+            if scenario == "categoriesRefused" {
+                return path == "/api/edits"
+                    ? await Self.refusingTransactions(request) : Self.allGoodHousehold.reply(to: request)
+            }
             if scenario.hasPrefix("credits") {
                 if path == "/api/edits", scenario == "creditsOffline" { throw .unreachable }
                 if path == "/api/edits", scenario == "creditsRefused" { return Self.refused(request) }
@@ -72,6 +82,26 @@
             struct Batch: Decodable { let edits: [Edit] }
             let edits = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits) ?? []
             let results = edits.map { EditResult(id: $0.id, status: "rejected", reason: "not a credit") }
+            return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
+        }
+
+        /// Each edit applied by the household, but those of a transaction: refused as one the bank removed.
+        private static func refusingTransactions(_ request: URLRequestSpec) async -> HTTPReply {
+            struct Batch: Decodable { let edits: [Edit] }
+            struct Household: Transport {
+                let backend: SyntheticBackend
+                func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply { backend.reply(to: request) }
+            }
+            let edits = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits) ?? []
+            let accepted = edits.filter { $0.kind != "transaction" }
+            // swift-format-ignore: NeverUseForceTry (constant, valid https URL)
+            let url = try! BackendURL("https://fixtures.invalid")
+            let household = APIClient(
+                baseURL: url, transport: Household(backend: allGoodHousehold), hasIdentity: { true })
+            var results = accepted.isEmpty ? [] : (try? await household.sendEdits(accepted)) ?? []
+            results += edits.filter { $0.kind == "transaction" }.map {
+                EditResult(id: $0.id, status: "rejected", reason: "unknown item")
+            }
             return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
         }
 

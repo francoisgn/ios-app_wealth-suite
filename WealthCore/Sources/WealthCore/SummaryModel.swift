@@ -42,6 +42,8 @@ public final class SummaryModel {
     public let pending: PendingBankAdd
     /// The last accounts the phone has (cache, then every successful fetch): the source of the totals.
     private var accounts: [Account]?
+    /// The same, for the screens computed from the accounts (#38); nil when the phone never had them.
+    public var knownAccounts: [Account]? { accounts }
     /// The summary behind `presentation`, to compute it again when `creditTypes` change.
     private var shown: Summary?
     /// The types the user set on credits (#143).

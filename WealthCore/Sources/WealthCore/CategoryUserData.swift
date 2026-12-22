@@ -9,6 +9,8 @@ public protocol CategoryUserData: AnyObject {
     /// What the backend last said, with the edits still waiting in the queue applied on top
     /// (`CategoryBook.apply(_:)`, rows then edits): an edit shows as soon as it is queued, and is gone once refused.
     var categoryBook: CategoryBook { get }
+    /// False once the backend answered that it has no user data: no category can be read nor stored.
+    var isAvailable: Bool { get }
     /// Whether the user data was read at least once, from the phone or the backend: tells "no category yet" from
     /// "not known yet".
     var hasCategoryData: Bool { get }
@@ -59,6 +61,7 @@ public final class InMemoryCategoryUserData: CategoryUserData {
     public private(set) var pending: [Edit] = []
     public private(set) var refusedCategoryEdits: [EditFlushReport.Rejection] = []
     public let hasCategoryData: Bool
+    public let isAvailable = true
     public var banner: String? { nil }
     public var error: APIError? { nil }
     private var settled: CategoryBook

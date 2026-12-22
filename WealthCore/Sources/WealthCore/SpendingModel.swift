@@ -25,28 +25,32 @@ public final class SpendingModel {
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
     private let newID: () -> String
+    private let isCurrent: @MainActor () -> Bool
     /// Whether a first load ended, whatever its result: before that, no data means "loading".
     private var hasTried = false
 
     /// - Parameters:
     ///   - accounts: the last accounts the phone knows; nil when it never had them.
+    ///   - isCurrent: false once the setup changed (certificate removed, other backend): figures that land later are
+    ///     dropped.
     ///   - newID: gives a new id at each call, for edits and categories (1 to 64 of `A-Z a-z 0-9 _ -`).
     public convenience init(
         transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
         userData: any CategoryUserData, locale: Locale = .current, timeZone: TimeZone = .current,
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
         newID: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.init(
             transactions: transactions, accounts: accounts, userData: userData, locale: locale, timeZone: timeZone,
-            now: now, newID: newID, compute: Self.analyse)
+            now: now, isCurrent: isCurrent, newID: newID, compute: Self.analyse)
     }
 
     /// - Parameter compute: the computation, for tests that hold it.
     init(
         transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
         userData: any CategoryUserData, locale: Locale, timeZone: TimeZone, now: @escaping @Sendable () -> Date,
-        newID: @escaping () -> String, compute: @escaping @Sendable (Inputs) async -> SpendingAnalysis
+        isCurrent: @escaping @MainActor () -> Bool = { true }, newID: @escaping () -> String,
+        compute: @escaping @Sendable (Inputs) async -> SpendingAnalysis
     ) {
         self.compute = compute
         self.transactions = transactions
@@ -56,9 +60,15 @@ public final class SpendingModel {
         self.timeZone = timeZone
         self.now = now
         self.newID = newID
+        self.isCurrent = isCurrent
     }
 
     // MARK: What is shown
+
+    /// Whether the summary shows the entry to this screen (#38): never on a backend without the user data, and not
+    /// before something is known of it (user data on the phone, or an answer), so the entry does not appear and then
+    /// vanish. Any other error shows it: the screen explains the error.
+    public var isOffered: Bool { userData.isAvailable && (userData.hasCategoryData || userData.error != nil) }
 
     public var state: State {
         guard !transactions.mirror.isEmpty || transactions.lastSyncedAt != nil else {
@@ -155,13 +165,29 @@ public final class SpendingModel {
     public var refusal: String? {
         let refused = userData.refusedCategoryEdits
         guard let first = refused.first else { return nil }
-        let reasons = Set(refused.map(\.reason)).sorted().joined(separator: ", ")
         if refused.count > 1 {
-            return "The backend refused \(refused.count) category changes (\(reasons)). The previous values are back."
+            let reasons = Set(refused.map(\.reason)).sorted().joined(separator: ", ")
+            return "\(refused.count) category changes were not saved: the backend refused them (\(reasons)). "
+                + "The previous values are back."
         }
         return first.edit.kind == "transaction"
-            ? "The backend refused a category change (\(reasons)). The previous category is back."
-            : "The backend refused the category (\(reasons)). It is as it was before."
+            ? "A category change was not saved: \(Self.words(first.reason)). The previous category is back."
+            : "The category was not saved: \(Self.words(first.reason)). It is as it was before."
+    }
+
+    /// The backend's reasons in words (backend README › Categories and budgets), and those of `EditQueue.flush`.
+    private static func words(_ reason: String) -> String {
+        switch reason {
+        case "unknown item": "the backend does not have this transaction any more"
+        case "unknown category": "the backend does not have this category any more"
+        case "unknown parent": "the backend does not have the parent category any more"
+        case "unknown kind or field": "the backend does not know this setting; it may need an update"
+        case "bad made_at": "the date of this iPhone looks wrong"
+        case EditFlushReport.noClearAnswer: "the backend gave no clear answer"
+        case "rejected": "the backend refused it"
+        case _ where reason.hasPrefix("HTTP "): "the backend could not take the request (\(reason))"
+        default: "the backend refused it (\(reason))"
+        }
     }
 
     public func dismissRefusal() { userData.dismissRefusedCategoryEdits() }
@@ -229,12 +255,13 @@ public final class SpendingModel {
 
     /// One computation at a time. A result that is out of date when it lands is dropped and the current one computed.
     private func update() {
-        guard worker == nil, inputs != computedInputs else { return }
+        guard worker == nil, isCurrent(), inputs != computedInputs else { return }
         let compute = compute
         worker = Task { [weak self] in
             while let wanted = self?.inputs, wanted != self?.computedInputs {
                 let analysis = await compute(wanted)
-                guard let self, wanted == self.inputs else { continue }
+                guard let self, self.isCurrent() else { break }
+                guard wanted == self.inputs else { continue }
                 self.computedInputs = wanted
                 self.computed = ((self.computed?.version ?? 0) + 1, analysis)
             }

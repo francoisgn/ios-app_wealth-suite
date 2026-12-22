@@ -46,6 +46,8 @@ struct SpendingDetailView: View {
         .navigationTitle(detail?.title ?? "Category")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
+        // Replaced with the session (settings opened from here): the screen under this one does not load meanwhile.
+        .onChange(of: ObjectIdentifier(model)) { Task { await model.refresh() } }
         .sheet(item: $edited) { row in
             CategoryPickerView(model: model, transaction: row)
         }

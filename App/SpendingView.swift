@@ -45,7 +45,8 @@ struct SpendingView: View {
             SpendingDetailView(destination: destination, model: model, openSettings: openSettings)
         }
         .refreshable { await model.refresh() }
-        .task { await model.refresh() }
+        // The model is replaced with the session when the address or the certificate changes in the settings.
+        .task(id: ObjectIdentifier(model)) { await model.refresh() }
         .sheet(isPresented: $isCreating) {
             NavigationStack {
                 NewCategoryView(model: model, transaction: nil, kind: .spending) { isCreating = false }

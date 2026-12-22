@@ -6,23 +6,32 @@ import Testing
 /// The Spending screen on the session's own models: the feed and the user data of one synthetic backend.
 @MainActor
 private struct Household {
-    let transport = UserDataTransport()
+    let transport: UserDataTransport
     let session: WealthSession
-    let model: SpendingModel
+    let setup: Setup
+    var model: SpendingModel { session.spending }
 
-    init() async throws {
-        let client = transport.client()
-        let now: @Sendable () -> Date = { historyInstant("2026-12-09T12:00:00+00:00") }
-        let session = WealthSession(
-            client: client, orderStore: NoOrderStore(), editQueueStore: InMemoryEditQueueStore(),
-            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(), now: now)
-        self.session = session
-        let accounts = try await client.accounts()
-        model = SpendingModel(
-            transactions: session.transactions, accounts: { accounts }, userData: session.userData,
-            locale: Locale(identifier: "en_US_POSIX"), timeZone: timeZone("UTC"), now: now)
-        for (id, label) in [("groceries", "Groceries"), ("home", "Home")] {
-            try await transport.otherDevice([write(id, label)])
+    /// - Parameter knowsAccounts: the summary was refreshed once, so its accounts are known.
+    init(
+        transport: UserDataTransport = UserDataTransport(), userData: any UserDataStore = InMemoryUserDataStore(),
+        cache: (any SummaryCache)? = nil, withCategories: Bool = true, knowsAccounts: Bool = true
+    ) async throws {
+        self.transport = transport
+        let setup = Setup()
+        self.setup = setup
+        session = WealthSession(
+            client: transport.client(), orderStore: NoOrderStore(), cache: cache, userDataStore: userData,
+            editQueueStore: InMemoryEditQueueStore(), classificationStore: InMemoryClassificationStore(),
+            historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US_POSIX"),
+            now: { historyInstant("2026-12-09T12:00:00+00:00") }, isCurrent: { setup.isCurrent })
+        if withCategories {
+            for (id, label) in [("groceries", "Groceries"), ("home", "Home")] {
+                try await transport.otherDevice([write(id, label)])
+            }
+        }
+        if knowsAccounts {
+            await session.summary.refresh()
+            await session.userData.finishSync()
         }
     }
 
@@ -42,6 +51,12 @@ private struct Household {
     }
 }
 
+/// Whether the address and the certificate are still those of the session.
+@MainActor
+private final class Setup {
+    var isCurrent = true
+}
+
 private struct NoOrderStore: AccountOrderStore {
     func load() -> AccountOrderLoad { .absent }
     func save(_ order: AccountOrder) -> Bool { true }
@@ -52,8 +67,8 @@ private struct NoOrderStore: AccountOrderStore {
 struct SpendingUserDataTests {
     @Test("the hint waits for the user data; the categories of the backend are there after a refresh")
     func pull() async throws {
-        let h = try await Household()
-        #expect(!h.session.userData.hasCategoryData)
+        let h = try await Household(knowsAccounts: false)
+        #expect(!h.session.userData.hasCategoryData && !h.model.showsFirstCategoryHint)
         await h.model.refresh()
         #expect(h.session.userData.hasCategoryData && !h.model.showsFirstCategoryHint)
         #expect(Set(h.model.categoryBook.categories.keys) == ["groceries", "home"])
@@ -119,7 +134,8 @@ struct SpendingUserDataTests {
         #expect(h.model.categoryBook.category(of: id)?.id == "groceries")
         #expect(
             h.model.refusal
-                == "The backend refused a category change (unknown category). The previous category is back.")
+                == "A category change was not saved: the backend does not have this category any more. "
+                + "The previous category is back.")
         h.model.dismissRefusal()
         #expect(h.model.refusal == nil && h.session.userData.rejections.isEmpty)
     }
@@ -149,4 +165,79 @@ struct SpendingUserDataTests {
         await h.model.refresh()
         #expect(h.model.categoryBook.category(of: id)?.label == "Leisure")
     }
+
+    // MARK: The session's own model (#38)
+
+    @Test("the session's screen reads the summary's accounts, also from the cache of an earlier launch")
+    func accountsOfTheSummary() async throws {
+        let cache = SpendingCache()
+        let first = try await Household(cache: cache)
+        await first.model.refresh()
+        #expect(!first.rows.isEmpty)
+        #expect(first.session.summary.knownAccounts?.count == cache.stored?.accounts?.count)
+        // relaunched without a network: the summary has them, nothing was fetched
+        let offline = try await Household(cache: cache, knowsAccounts: false)
+        #expect(offline.session.summary.knownAccounts?.isEmpty == false)
+        let none = try await Household(knowsAccounts: false)
+        #expect(none.session.summary.knownAccounts == nil)
+    }
+
+    @Test("the entry: not before something is known, there once the user data answered")
+    func entry() async throws {
+        let h = try await Household(knowsAccounts: false)
+        #expect(!h.model.isOffered)
+        await h.session.summary.refresh()
+        #expect(await eventually { h.model.isOffered })
+    }
+
+    @Test("a backend without /api/user-data has no entry, even with user data on the phone, until it has the route")
+    func entryWithoutTheRoute() async throws {
+        let transport = UserDataTransport()
+        transport.readStatus = 404
+        let h = try await Household(transport: transport)
+        #expect(!h.model.isOffered)
+        let kept = UserDataMirror(syncedAt: historyInstant("2026-12-08T12:00:00+00:00"))
+        let known = try await Household(
+            transport: transport, userData: InMemoryUserDataStore(kept), knowsAccounts: false)
+        #expect(known.model.isOffered)
+        await known.session.summary.refresh()
+        #expect(await eventually { !known.model.isOffered })
+        transport.readStatus = nil
+        await known.session.summary.refresh()
+        #expect(await eventually { known.model.isOffered })
+    }
+
+    @Test("any other error says nothing about the route: the entry shows and the screen explains")
+    func entryOnAnError() async throws {
+        let transport = UserDataTransport()
+        transport.readStatus = 500
+        let h = try await Household(transport: transport)
+        #expect(h.model.isOffered && h.model.banner != nil)
+        // the edits refused with a 404 while the reading works: the categories are served
+        transport.readStatus = nil
+        transport.editsStatus = 404
+        await h.model.refresh()
+        h.model.recategorise(try #require(h.firstUncategorised), to: "home")
+        await h.session.userData.finishSync()
+        #expect(h.model.isOffered)
+    }
+
+    @Test("figures that land after the setup changed are dropped, and no edit is taken any more")
+    func oldSession() async throws {
+        let h = try await Household()
+        await h.model.refresh()
+        let id = try #require(h.firstUncategorised)
+        let before = h.rows
+        h.setup.isCurrent = false
+        h.model.period = .year
+        h.model.recategorise(id, to: "home")
+        await h.model.settled()
+        #expect(h.rows == before && h.session.userData.pendingCount == 0)
+    }
+}
+
+private final class SpendingCache: SummaryCache, @unchecked Sendable {
+    @Guarded private(set) var stored: CachedSummary?
+    func load() -> CachedSummary? { stored }
+    func save(_ value: CachedSummary) { stored = value }
 }

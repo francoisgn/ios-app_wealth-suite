@@ -15,6 +15,8 @@ public final class WealthSession {
     public let investments: InvestmentsModel
     /// The net worth over time (#16).
     public let history: NetWorthHistoryModel
+    /// Where the money went, by category (#38), over the transactions, the summary's accounts and the user data.
+    public let spending: SpendingModel
 
     /// The stores of the edit queue, of the classification and of the history have no default: a caller that forgot one
     /// of the first two would lose the user's edits or corrections at the next launch, in silence.
@@ -54,6 +56,9 @@ public final class WealthSession {
                 // Tells whether the backend has a history, for the summary's entry (#16).
                 Task { await history.refreshIfUnknown(isPolling: isPolling) }
             }, pause: pause, pending: pending)
+        spending = SpendingModel(
+            transactions: transactions, accounts: { [weak summary] in summary?.knownAccounts }, userData: userData,
+            locale: locale, now: now, isCurrent: isCurrent)
         // The credit types the user sets move the worth tile of both screens at once (#143).
         let follow = { @MainActor [weak summary, weak accounts, weak userData] in
             guard let types = userData?.creditTypes else { return }
