@@ -16,14 +16,14 @@ public final class WealthSession {
     /// The net worth over time (#16).
     public let history: NetWorthHistoryModel
 
-    /// The stores of the classification and of the history have no default: a caller that forgot the first would lose
-    /// the user's corrections at the next launch, in silence.
+    /// The stores of the edit queue, of the classification and of the history have no default: a caller that forgot one
+    /// of the first two would lose the user's edits or corrections at the next launch, in silence.
     /// - Parameter pause: the wait between two polls of the summary; for tests.
     public init(
         client: APIClient, orderStore: any AccountOrderStore, cache: (any SummaryCache)? = nil,
         transactionStore: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
         userDataStore: any UserDataStore = InMemoryUserDataStore(),
-        editQueueStore: any EditQueueStore = InMemoryEditQueueStore(),
+        editQueueStore: any EditQueueStore,
         classificationStore: any ClassificationStore, historyStore: any BalanceHistoryStore, locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init,
         isCurrent: @escaping @MainActor () -> Bool = { true },

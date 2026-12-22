@@ -541,6 +541,126 @@ struct UserDataModelTests {
         #expect(model(transport, queue: queue, address: "https://wealth.example.com/b").heldCount == 1)
     }
 
+    private func heldQueue(madeAt: String) -> ScriptedEditQueueStore {
+        ScriptedEditQueueStore(
+            EditQueue(
+                pending: [
+                    loanTypeEdit("old", "mortgage", madeAt: madeAt),
+                    loanTypeEdit("old2", nil, account: 101, madeAt: madeAt),
+                ], backend: "https://old.example.com"))
+    }
+
+    /// The equal case: made in the same second, the edit applied here is the later one, since the held one was made
+    /// before the address changed.
+    @Test(
+        "a held edit loses to an edit of the same field applied since, by the time they were made, also after a relaunch",
+        arguments: [
+            ("2026-12-09T11:00:00+01:00", "2026-12-09T10:30:00Z", "other"),  // applied later
+            ("2026-12-09T11:00:00+01:00", "2026-12-09T10:00:00Z", "other"),  // the same instant
+            ("2026-12-09T11:00:00Z", "2026-12-09T11:30:00+01:00", "mortgage"),  // the held one is the later
+        ], [false, true])
+    func heldOvertaken(times: (String, String, String), relaunch: Bool) async throws {
+        let transport = UserDataTransport()
+        let queue = heldQueue(madeAt: times.0)
+        var m = model(transport, queue: queue)
+        m.enqueue([loanTypeEdit("new", "other", madeAt: times.1)])
+        await m.finishSync()
+        #expect(m.heldCount == 2, "still held: they are the other backend's until the user says")
+        if relaunch { m = model(transport, queue: queue) }
+        m.sendHeld()
+        await m.finishSync()
+        #expect(m.value(for: loan) == .string(times.2) && m.pendingCount == 0 && m.heldCount == 0)
+        #expect(transport.sentBatches.last?.contains("old2") == true, "the other fields go")
+        #expect(transport.sentBatches.contains { $0.contains(#""old""#) } == (times.2 == "mortgage"))
+    }
+
+    @Test("an overtaken held edit is still sent to its own backend")
+    func overtakenElsewhereOnly() async throws {
+        let queue = heldQueue(madeAt: "2026-12-09T10:00:00Z")
+        let m = model(UserDataTransport(), queue: queue)
+        m.enqueue([loanTypeEdit("new", "other")])
+        await m.finishSync()
+        let first = UserDataTransport()
+        let back = model(first, queue: queue, address: "https://old.example.com")
+        #expect(back.pendingCount == 2 && back.heldCount == 0)
+        await back.sync()
+        #expect(back.value(for: loan) == .string("mortgage"))
+    }
+
+    @Test("held edits sent while a newer one is on its way do not win over it")
+    func sendHeldDuringASend() async throws {
+        let transport = UserDataTransport()
+        let m = model(transport, queue: heldQueue(madeAt: "2026-12-09T10:00:00Z"))
+        transport.holdPath = "/api/edits"
+        m.enqueue([loanTypeEdit("new", "other", madeAt: "2026-12-09T11:00:00Z")])
+        #expect(await eventually { transport.isHolding })
+        m.sendHeld()
+        #expect(m.heldNotice == nil, "the choice is made")
+        transport.release()
+        await m.finishSync()
+        #expect(m.value(for: loan) == .string("other") && m.pendingCount == 0 && m.heldCount == 0)
+        #expect(transport.sentBatches.last?.contains("old2") == true)
+    }
+
+    @Test("a screen of a replaced session cannot choose for the held edits")
+    func staleSessionHeld() async throws {
+        let transport = UserDataTransport()
+        let queue = heldQueue(madeAt: "2026-12-09T10:00:00Z")
+        let current = Guarded(wrappedValue: true)
+        let m = model(transport, queue: queue, isCurrent: { current.wrappedValue })
+        current.wrappedValue = false
+        let saves = queue.saves
+        m.sendHeld()
+        m.discardHeld()
+        await m.finishSync()
+        #expect(m.heldCount == 2 && m.pendingCount == 0 && queue.stored?.heldCount == 2 && queue.saves == saves)
+        #expect(transport.log.isEmpty)
+    }
+
+    @Test("the session is replaced between the choice and the end of the sync: the held edits stay held")
+    func sendHeldThenReplaced() async throws {
+        let transport = UserDataTransport()
+        let queue = heldQueue(madeAt: "2026-12-09T10:00:00Z")
+        let current = Guarded(wrappedValue: true)
+        let m = model(transport, queue: queue, isCurrent: { current.wrappedValue })
+        transport.holdPath = "/api/edits"
+        m.enqueue([loanTypeEdit("new", "other")])
+        #expect(await eventually { transport.isHolding })
+        m.sendHeld()
+        current.wrappedValue = false
+        transport.release()
+        await m.finishSync()
+        #expect(queue.stored?.heldCount == 2 && queue.stored?.pending.map(\.id) == ["new"])
+    }
+
+    @Test("a backend that refuses everything: kept, said as it is, one try per sync, sent once it accepts")
+    func refusesEverything() async throws {
+        let transport = UserDataTransport()
+        transport.editsStatus = 400
+        let m = model(transport)
+        m.set(.string("other"), for: loan)
+        await m.finishSync()
+        #expect(m.isPending(loan) && m.value(for: loan) == .string("other") && m.rejections.isEmpty)
+        #expect(transport.sentBatches.count == 1)
+        #expect(
+            m.banner
+                == "The backend refuses your changes (HTTP 400). They are kept on this iPhone and tried again at each refresh; the backend or the app may need an update."
+        )
+        await m.sync()
+        #expect(transport.sentBatches.count == 2 && m.isPending(loan))
+        transport.editsStatus = nil
+        transport.rewriteEditsReply = { _ in #"{"results": []}"# }
+        await m.sync()
+        #expect(m.isPending(loan) && transport.sentBatches.count == 3)
+        #expect(
+            m.banner
+                == "The backend's answer could not be read. Is the app up to date? Your changes are kept and sent again at the next refresh."
+        )
+        transport.rewriteEditsReply = nil
+        await m.sync()
+        #expect(!m.isPending(loan) && m.banner == nil && m.value(for: loan) == .string("other"))
+    }
+
     // MARK: A mirror file that cannot be read at launch
 
     private var otherMirror: UserDataMirror {
@@ -564,6 +684,34 @@ struct UserDataModelTests {
         await m.sync()
         #expect(m.value(for: loan) == .string("consumercredit"), "read again, though the backend is unreachable")
         #expect(m.value(for: owner) != nil)
+    }
+
+    @Test("applied while the mirror is locked and the reading fails: still there at the next launch")
+    func appliedWhileLocked() async throws {
+        let transport = UserDataTransport()
+        let store = ScriptedUserDataStore(otherMirror)
+        store.isReadable = false
+        transport.readError = .unreachable
+        let queue = ScriptedEditQueueStore()
+        let m = model(transport, store: store, queue: queue)
+        m.set(.string("mortgage"), for: loan)
+        await m.finishSync()
+        #expect(m.pendingCount == 0 && store.saves == 0)
+        // never shown on another backend
+        #expect(
+            model(transport, queue: ScriptedEditQueueStore(queue.stored), address: "https://other.example.com")
+                .rows.isEmpty)
+        store.isReadable = true
+        let next = model(transport, store: store, queue: queue)
+        #expect(next.value(for: loan) == .string("mortgage") && !next.isPending(loan))
+        await next.sync()
+        #expect(next.value(for: loan) == .string("mortgage"), "the reading fails again")
+        // read at last: the backend tells
+        try await transport.otherDevice([loanTypeEdit("o1", "other")])
+        transport.readError = nil
+        await next.sync()
+        #expect(next.value(for: loan) == .string("other"))
+        #expect(model(transport, store: store, queue: queue).value(for: loan) == .string("other"))
     }
 
     @Test("a mirror file that stays locked is replaced by a full pull only")

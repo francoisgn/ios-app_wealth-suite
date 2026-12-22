@@ -108,10 +108,12 @@ final class ScriptedEditQueueStore: EditQueueStore, @unchecked Sendable {
     func clear() { stored = nil }
 }
 
-func loanTypeEdit(_ id: String, _ value: String?, account: Int = 108) -> Edit {
+func loanTypeEdit(
+    _ id: String, _ value: String?, account: Int = 108, madeAt: String = "2026-12-09T10:00:00Z"
+) -> Edit {
     Edit(
         id: id, kind: "account", item: .number(Decimal(account)), field: "loan_type", op: value == nil ? .clear : .set,
-        value: value.map(EditJSONValue.string), madeAt: "2026-12-09T10:00:00Z")
+        value: value.map(EditJSONValue.string), madeAt: madeAt)
 }
 
 /// A mirror store whose file a test can lock.

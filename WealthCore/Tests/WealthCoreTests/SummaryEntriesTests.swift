@@ -78,7 +78,8 @@ struct SummaryEntriesTests {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), classificationStore: classification, historyStore: history,
+            orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: classification, historyStore: history,
             locale: Locale(identifier: "en_US"), now: { historyInstant("2026-12-08T12:00:00+00:00") },
             isCurrent: { setup.isCurrent },
             // Long enough for what a poll started to be answered before the next one.

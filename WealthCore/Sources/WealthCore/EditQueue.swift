@@ -136,6 +136,9 @@ public struct HeldEdits: Codable, Equatable, Sendable {
     /// `BackendURL.identity`: kept with the edits on the phone only, never shown nor logged.
     let backend: String
     let pending: [Edit]
+    /// Ids of the edits whose field has got a later one on another backend, by that backend's name: they are not sent
+    /// there. Optional: absent from older files.
+    var overtaken: [String: [String]]?
 }
 
 /// The edits made offline, in the order they were made (`docs/DECISIONS.md` › app.offline, app.offline-conflict).
@@ -145,6 +148,7 @@ public struct EditQueue: Equatable, Sendable {
     /// The backend's limits per batch (backend README, `POST /api/edits`).
     public static let maxEdits = 500
     public static let maxBytes = 1_048_576
+    static let route = "/api/edits"
 
     public private(set) var pending: [Edit]
 
@@ -152,12 +156,16 @@ public struct EditQueue: Equatable, Sendable {
     private(set) var backend: String?
     /// The edits of other backends, one group for each, in the order they were left. Never sent by `flush`.
     private(set) var held: [HeldEdits]
+    /// Edits the backend has, that the phone's copy of its values may not show yet (`UserDataModel`): kept here so a
+    /// relaunch does not show the older value. Not sent again.
+    var unconfirmed: [Edit]
 
     public init(pending: [Edit] = [], backend: String? = nil) {
         self.init(pending: pending, backend: backend, held: [])
     }
 
-    init(pending: [Edit], backend: String?, held: [HeldEdits]) {
+    init(pending: [Edit], backend: String?, held: [HeldEdits], unconfirmed: [Edit] = []) {
+        self.unconfirmed = unconfirmed
         self.pending = pending
         self.backend = backend
         self.held = held
@@ -176,13 +184,37 @@ public struct EditQueue: Equatable, Sendable {
         }
         let mine = held.filter { $0.backend == name }.flatMap(\.pending)
         held.removeAll { $0.backend == name }
+        if backend != nil { unconfirmed = [] }
         backend = name
         prepend(mine)
     }
 
-    /// The user says the held edits are for this backend (it moved): they go first, being older.
+    /// An edit was applied on this backend: the held ones of the same field made before it, or in the same second (the
+    /// address changed since, so they are older), are never to be sent here over it. They stay held: their own backend
+    /// still wants them.
+    mutating func markOvertaken(by edit: Edit) {
+        guard let backend else { return }
+        let key = UserDataKey(edit)
+        let made = BackendDate.parse(edit.madeAt)
+        for index in held.indices {
+            let ids = held[index].pending.filter { older in
+                guard UserDataKey(older) == key else { return false }
+                guard let made, let olderMade = BackendDate.parse(older.madeAt) else { return true }
+                return olderMade <= made
+            }.map(\.id)
+            if !ids.isEmpty {
+                held[index].overtaken = (held[index].overtaken ?? [:]).merging(
+                    [backend: ids], uniquingKeysWith: { $0 + $1 })
+            }
+        }
+    }
+
+    /// The user says the held edits are for this backend (it moved): they go first, being older, but those overtaken.
     mutating func releaseHeld() {
-        let older = held.flatMap(\.pending)
+        let older = held.flatMap { group in
+            let overtaken = Set(backend.flatMap { group.overtaken?[$0] } ?? [])
+            return group.pending.filter { !overtaken.contains($0.id) }
+        }
         held = []
         prepend(older)
     }
@@ -206,46 +238,70 @@ public struct EditQueue: Equatable, Sendable {
         pending.removeAll { ids.contains($0.id) }
     }
 
-    /// Sends the queue in order, in batches within the backend's limits, until it is empty or an error says to wait
-    /// (`APIError.refusesTheBatch` is false): then everything not settled stays queued.
+    /// Edits refused alone, one after the other and with others still to send, after which the server is taken to
+    /// refuse everything.
+    static let maxSuspects = 3
+
+    /// Sends the queue in order, in batches within the backend's limits, until it is empty or an error says to wait:
+    /// then everything not settled stays queued.
     ///
-    /// One edit never blocks the others. After a batch refused as a whole, the edits go again by 1, 2, 4… until the
-    /// culprit is alone; an edit without a clear answer is sent once more alone. If it still fails, it is set aside: in
-    /// `EditFlushReport.rejected`, off the queue.
+    /// One edit does not block the others. After a batch refused as a whole (`APIError.refusesTheBatch`), the edits go
+    /// again by 1, 2, 4… until the culprit is alone; an edit without a clear answer is sent once more alone. It is set
+    /// aside (`EditFlushReport.rejected`, off the queue) only on proof that the server accepts others: a clear answer
+    /// to another edit in this flush. Without it, or when `maxSuspects` fail in a row, the server is the problem: all
+    /// of them stay queued and the flush ends with the refusal as its error.
     public mutating func flush(_ send: ([Edit]) async throws(APIError) -> [EditResult]) async -> EditFlushReport {
         var report = EditFlushReport()
         var limit = Self.maxEdits
-        while !pending.isEmpty {
+        /// Refused alone and not settled yet: taken off `pending` so that the next ones can be tried.
+        var suspects: [EditFlushReport.Rejection] = []
+        var lastRefusal: APIError?
+        var hasProof = false
+        while !pending.isEmpty, suspects.count < Self.maxSuspects {
             let batch = nextBatch(limit, &report)
             guard !batch.isEmpty else { continue }
-            let results: [EditResult]
+            var reason = EditFlushReport.noClearAnswer
             do {
-                results = try await send(batch)
+                let results = try await send(batch)
+                let settled = settle(batch, results, &report)
+                pending.removeFirst(settled)
+                if Self.answersAny(of: batch, results) {
+                    hasProof = true
+                    report.rejected += suspects
+                    suspects = []
+                }
+                if settled == batch.count {
+                    limit = min(limit * 2, Self.maxEdits)
+                    continue
+                }
+                lastRefusal = .badResponse(route: Self.route)
             } catch {
                 guard error.refusesTheBatch, case .server(_, let status) = error else {
                     report.error = error
-                    return report
+                    break
                 }
-                if batch.count == 1 {
-                    report.rejected.append(.init(edit: batch[0], reason: "HTTP \(status)"))
-                    pending.removeFirst()
-                } else {
-                    limit = 1
-                }
-                continue
+                lastRefusal = error
+                reason = "HTTP \(status)"
             }
-            let settled = settle(batch, results, &report)
-            pending.removeFirst(settled)
-            if settled == batch.count {
-                limit = min(limit * 2, Self.maxEdits)
-            } else if batch.count == 1 {
-                report.rejected.append(.init(edit: batch[0], reason: EditFlushReport.noClearAnswer))
-                pending.removeFirst()
+            if batch.count == 1 {
+                suspects.append(.init(edit: pending.removeFirst(), reason: reason))
             } else {
                 limit = 1
             }
         }
+        if report.error == nil, pending.isEmpty, hasProof {
+            report.rejected += suspects
+        } else if !suspects.isEmpty {
+            pending = suspects.map(\.edit) + pending
+            report.error = report.error ?? lastRefusal
+        }
         return report
+    }
+
+    /// Whether the server gave a clear answer to one edit of the batch, wherever it is in it.
+    private static func answersAny(of batch: [Edit], _ results: [EditResult]) -> Bool {
+        let ids = Set(batch.map(\.id))
+        return results.contains { ids.contains($0.id) && ["applied", "duplicate", "rejected"].contains($0.status) }
     }
 
     /// Takes the answers in order, up to the first edit without a clear one: the rest stays queued behind it, so the
@@ -331,8 +387,8 @@ public final class InMemoryEditQueueStore: EditQueueStore, @unchecked Sendable {
 /// certificate. Written like the other local data: complete Data Protection and excluded from backups on iOS.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "pending": [Edit as POST /api/edits takes it],
-/// "backend": the address `pending` is for, "held": [{"backend", "pending"}] for other addresses}`; the last two are
-/// optional.
+/// "backend": the address `pending` is for, "held": [{"backend", "pending", "overtaken"}] for other addresses,
+/// "unconfirmed": [Edit]}`; all but the first two are optional, and so is "overtaken".
 public struct FileEditQueueStore: EditQueueStore {
     public let directory: URL
     public let fileURL: URL
@@ -349,6 +405,7 @@ public struct FileEditQueueStore: EditQueueStore {
         let pending: [Edit]
         var backend: String?
         var held: [HeldEdits]?
+        var unconfirmed: [Edit]?
     }
 
     /// The files set aside so far.
@@ -373,7 +430,9 @@ public struct FileEditQueueStore: EditQueueStore {
             return .empty
         }
         return .loaded(
-            EditQueue(pending: snapshot.pending, backend: snapshot.backend, held: snapshot.held ?? []))
+            EditQueue(
+                pending: snapshot.pending, backend: snapshot.backend, held: snapshot.held ?? [],
+                unconfirmed: snapshot.unconfirmed ?? []))
     }
 
     private struct VersionOnly: Decodable {
@@ -387,7 +446,8 @@ public struct FileEditQueueStore: EditQueueStore {
         let data = try encoder.encode(
             Snapshot(
                 version: Snapshot.currentVersion, pending: queue.pending, backend: queue.backend,
-                held: queue.held.isEmpty ? nil : queue.held))
+                held: queue.held.isEmpty ? nil : queue.held,
+                unconfirmed: queue.unconfirmed.isEmpty ? nil : queue.unconfirmed))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
             try data.write(to: fileURL, options: [.atomic, .completeFileProtection])

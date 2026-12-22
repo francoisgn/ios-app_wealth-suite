@@ -38,9 +38,9 @@ public final class UserDataModel {
 
     private var mirror: UserDataMirror
     private var queue = EditQueue()
-    /// Edits answered `duplicate`: applied before, so the value may have changed since; shown until the backend has
-    /// been read again, which tells. Also every applied edit while the mirror file has not been read.
-    private var unconfirmed: [Edit] = []
+    /// The user chose to send the held edits while a sync runs: done when its round ends, once it is known which of
+    /// them a newer edit overtook.
+    private var releasesHeld = false
     private var values: [UserDataKey: UserDataRow] = [:]
     private var pendingKeys: Set<UserDataKey> = []
     /// False until the mirror file has been read, or a full pull has replaced what it held: it is not written before.
@@ -103,6 +103,9 @@ public final class UserDataModel {
             return "\(error.userMessage) Your own settings could not be updated: showing the last ones."
         case .certificateRequired, .certificateRefused, .server(_, 401):
             return "\(error.userMessage) Your changes are kept and sent once the certificate is accepted."
+        case .server(_, let status) where error.refusesTheBatch:
+            return "The backend refuses your changes (HTTP \(status)). They are kept on this iPhone and tried again at "
+                + "each refresh; the backend or the app may need an update."
         default:
             return "\(error.userMessage) Your changes are kept and sent again at the next refresh."
         }
@@ -112,7 +115,7 @@ public final class UserDataModel {
 
     /// Unsent edits made while the app used another address: neither sent nor shown in `rows`, until the user chooses
     /// or the app is back on that address.
-    public var heldCount: Int { queue.heldCount }
+    public var heldCount: Int { releasesHeld ? 0 : queue.heldCount }
 
     /// What to say about them, above the two choices; nil when there is none. It never names the address.
     public var heldNotice: String? {
@@ -125,18 +128,28 @@ public final class UserDataModel {
         }
     }
 
-    /// The user's choice: this is the same backend, moved. The held edits show again and are sent, before newer ones.
-    public func sendHeld() { chooseHeld { $0.releaseHeld() } }
+    /// The user's choice: this is the same backend, moved. The held edits show again and are sent, before newer ones;
+    /// one whose field has got a later edit here since is dropped.
+    public func sendHeld() {
+        guard isCurrent(), heldCount > 0 else { return }
+        releasesHeld = true
+        if running == nil { releaseHeldIfChosen() }
+        Task { await sync() }
+    }
 
     /// The user's choice: the held edits are lost.
-    public func discardHeld() { chooseHeld { $0.discardHeld() } }
-
-    private func chooseHeld(_ choice: (inout EditQueue) -> Void) {
+    public func discardHeld() {
         guard isCurrent(), heldCount > 0 else { return }
-        choice(&queue)
+        queue.discardHeld()
+        saveQueue()
+    }
+
+    private func releaseHeldIfChosen() {
+        guard releasesHeld, isCurrent() else { return }
+        releasesHeld = false
+        queue.releaseHeld()
         saveQueue()
         rebuild()
-        if pendingCount > 0 { Task { await sync() } }
     }
 
     // MARK: Writing
@@ -210,6 +223,7 @@ public final class UserDataModel {
             repeat {
                 syncAgain = false
                 await round()
+                releaseHeldIfChosen()
             } while syncAgain && error == nil && isCurrent()
             running = nil
         }
@@ -242,7 +256,10 @@ public final class UserDataModel {
         }
         // The backend answered, if only with an error of its own: it can still be read. Not reached: it cannot.
         var canRead = failure == nil
-        if case .server = failure { canRead = true }
+        switch failure {
+        case .server, .badResponse: canRead = true
+        default: break
+        }
         if canRead {
             var state = mirror
             var readFailure: APIError?
@@ -254,13 +271,17 @@ public final class UserDataModel {
             guard isCurrent() else { return }
             if readFailure == nil {
                 state.syncedAt = now()
-                unconfirmed = []
                 // Everything the backend holds: it may replace a file that could not be read.
                 mirrorWasRead = true
             }
             if state != mirror {
                 mirror = state
                 saveMirror()
+            }
+            if readFailure == nil, !queue.unconfirmed.isEmpty {
+                // What the backend holds is now in the copy just saved.
+                queue.unconfirmed = []
+                saveQueue()
             }
             rebuild()
             failure = failure ?? readFailure
@@ -277,10 +298,13 @@ public final class UserDataModel {
             let key = UserDataKey(edit)
             if done.contains(edit.id) {
                 rejections.removeAll { $0.key == key }
+                queue.markOvertaken(by: edit)
+                queue.unconfirmed.removeAll { UserDataKey($0) == key }
+                // A duplicate was applied before, so the value may have changed since: shown until the next reading
+                // tells. So is any edit while the mirror file has not been read, as that file cannot take it.
                 if report.duplicates.contains(edit.id) || !mirrorWasRead {
-                    unconfirmed.append(edit)
+                    queue.unconfirmed.append(edit)
                 } else {
-                    unconfirmed.removeAll { UserDataKey($0) == key }
                     mirror.apply(edit)
                 }
             } else if let reason = refused[edit.id] {
@@ -354,7 +378,7 @@ public final class UserDataModel {
         let kept = mirror.rows
         var next = Dictionary(
             kept.compactMap { row in UserDataKey(row).map { ($0, row) } }, uniquingKeysWith: { _, last in last })
-        let local = unconfirmed + queue.pending
+        let local = queue.unconfirmed + queue.pending
         for edit in local {
             let row = UserDataRow(edit)
             next[UserDataKey(edit)] = row.value == nil ? nil : row

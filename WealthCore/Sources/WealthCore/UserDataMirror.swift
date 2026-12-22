@@ -41,7 +41,7 @@ extension APIClient {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let body = try? encoder.encode(EditBatch(edits: edits)) else { throw .protocolFailure }
-        return try await post("/api/edits", body: body, as: EditResults.self).results
+        return try await post(EditQueue.route, body: body, as: EditResults.self).results
     }
 }
 

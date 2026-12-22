@@ -59,7 +59,8 @@ private final class Clock: @unchecked Sendable {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), classificationStore: InMemoryClassificationStore(),
+            orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(),
             historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
     }
 
@@ -76,7 +77,7 @@ private final class Clock: @unchecked Sendable {
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: ChangingBackend(),
                 hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), transactionStore: store,
+            orderStore: MemoryOrderStore(), transactionStore: store, editQueueStore: InMemoryEditQueueStore(),
             classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
             locale: Locale(identifier: "en_US"))
         #expect(session.transactions.transactions(account: 3).map(\.id) == [9])

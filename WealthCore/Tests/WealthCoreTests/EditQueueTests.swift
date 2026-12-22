@@ -134,6 +134,85 @@ struct EditQueueTests {
         #expect(backend.batches.count <= 60, "\(backend.batches.count) requests")
     }
 
+    /// Answers each batch by a rule; records them.
+    private final class Rule: @unchecked Sendable {
+        private(set) var batches: [[String]] = []
+        let answer: ([String]) -> Result<[EditResult], APIError>
+        init(_ answer: @escaping ([String]) -> Result<[EditResult], APIError>) { self.answer = answer }
+        func send(_ edits: [Edit]) async throws(APIError) -> [EditResult] {
+            batches.append(edits.map(\.id))
+            return try answer(edits.map(\.id)).get()
+        }
+    }
+
+    private static let refusal = APIError.server(route: "/api/edits", status: 400)
+
+    private func queue(_ ids: [String]) -> EditQueue {
+        var queue = EditQueue()
+        for id in ids { queue.enqueue(edit(id)) }
+        return queue
+    }
+
+    private func applied(_ ids: [String]) -> [EditResult] { ids.map { EditResult(id: $0, status: "applied") } }
+
+    @Test(
+        "a server that refuses everything, or answers nothing, empties no queue: a few requests, all is kept",
+        arguments: [1, 2, 20, 600])
+    func refusesEverything(count: Int) async {
+        let ids = (0..<count).map { "e\($0)" }
+        for (answer, error) in [
+            (Result<[EditResult], APIError>.failure(Self.refusal), Self.refusal),
+            (.success([]), .badResponse(route: "/api/edits")),
+        ] {
+            var queue = queue(ids)
+            let backend = Rule { _ in answer }
+            let report = await queue.flush(backend.send)
+            #expect(queue.pending.map(\.id) == ids, "all kept, in order")
+            #expect(report.rejected.isEmpty && report.done.isEmpty && report.error == error)
+            #expect(backend.batches.count <= 4, "\(backend.batches.count) requests")
+            if count == 1 { #expect(backend.batches.count == 1, "one try") }
+        }
+    }
+
+    @Test("the proof can come after the culprit, or before it; a refusal with a reason is a proof")
+    func proof() async {
+        for ids in [["bad", "a"], ["a", "bad"], ["bad", "bad2", "a"], ["a", "bad", "bad2", "bad3"]] {
+            var queue = queue(ids)
+            let backend = Rule { [self] sent in
+                sent.contains { $0.hasPrefix("bad") } ? .failure(Self.refusal) : .success(applied(sent))
+            }
+            let report = await queue.flush(backend.send)
+            #expect(queue.pending.isEmpty && report.error == nil && report.done == ["a"], "\(ids)")
+            #expect(report.rejected.map(\.edit.id) == ids.filter { $0 != "a" }, "\(ids)")
+        }
+        var queue = queue(["bad", "a"])
+        let backend = Rule { sent in
+            sent.contains("bad")
+                ? .failure(Self.refusal) : .success([EditResult(id: "a", status: "rejected", reason: "bad value")])
+        }
+        let report = await queue.flush(backend.send)
+        #expect(queue.pending.isEmpty && Set(report.rejected.map(\.reason)) == ["HTTP 400", "bad value"])
+    }
+
+    @Test("a server that starts refusing in the middle of a flush keeps the rest of the queue")
+    func breaksMidway() async {
+        var queue = queue((0..<1_000).map { "e\($0)" })
+        let backend = Rule { [self] sent in
+            sent.contains("e0") ? .success(applied(sent)) : .failure(Self.refusal)
+        }
+        let report = await queue.flush(backend.send)
+        #expect(report.done.count == 500 && report.rejected.isEmpty && report.error == Self.refusal)
+        #expect(queue.pending.map(\.id) == (500..<1_000).map { "e\($0)" } && backend.batches.count <= 5)
+    }
+
+    @Test("a suspect is kept, first in the queue, when the network drops before the proof")
+    func suspectThenOffline() async {
+        var queue = queue(["bad", "a"])
+        let backend = Rule { sent in sent.contains("bad") ? .failure(Self.refusal) : .failure(.unreachable) }
+        let report = await queue.flush(backend.send)
+        #expect(queue.pending.map(\.id) == ["bad", "a"] && report.error == .unreachable && report.rejected.isEmpty)
+    }
+
     /// The limit is on the body as sent: `{"edits":[…]}` with its commas, not on the edits alone.
     @Test("the byte limit counts the envelope and the commas, to the byte")
     func byteLimitIsExact() async throws {
