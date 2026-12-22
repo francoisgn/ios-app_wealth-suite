@@ -184,11 +184,11 @@ private struct TotalsCard: View {
             } else {
                 // Summary only (accounts unavailable): the backend's total, nothing to swap.
                 Text("Net worth")
-                    .font(.headline)
+                    .font(Theme.cardTitle)
                     .foregroundStyle(Theme.textSecondary)
                 if presentation.totals.isEmpty {
                     Text("No account yet.")
-                        .font(.callout)
+                        .font(Theme.body)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 ForEach(presentation.totals) { total in
@@ -198,7 +198,7 @@ private struct TotalsCard: View {
             if let notice = presentation.totalsNotice {
                 // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
                 Label(notice, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.warning)
             }
             // Redrawn every minute, so the age moves while the screen stays open.
@@ -206,12 +206,12 @@ private struct TotalsCard: View {
                 // The totals come from accounts older than the summary (the last refresh could not fetch them).
                 if let notice = model.accountsNotice(at: context.date) {
                     Label(notice, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.warning)
                 }
                 if let age = model.dataAge(at: context.date) {
                     Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(age.isStale ? Theme.warning : Theme.textSecondary)
                 }
             }
@@ -242,7 +242,7 @@ struct WorthTile: View {
         .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
         if let notice = unknownCreditNotice {
             Label(notice, systemImage: "questionmark.circle")
-                .font(.footnote)
+                .font(Theme.secondary)
                 .foregroundStyle(Theme.textSecondary)
         }
     }
@@ -253,19 +253,19 @@ struct WorthTile: View {
         let small = netFirst ? Self.grossLabel : Self.netLabel
         return VStack(alignment: .leading, spacing: 10) {
             Text(large)
-                .font(.headline)
+                .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
             ForEach(worth) { pair in
                 AmountRow(total: netFirst ? pair.net : pair.gross)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(small)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
                 ForEach(worth) { pair in
                     let total = netFirst ? pair.gross : pair.net
                     Text(total.text)
-                        .font(Theme.title(.title3))
+                        .font(Theme.amountSecondary)
                         .monospacedDigit()
                         .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
                         .lineLimit(1)
@@ -300,7 +300,7 @@ private struct AmountRow: View {
             }
             if let qualifier = total.qualifier {
                 Text(qualifier)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -310,7 +310,7 @@ private struct AmountRow: View {
     /// `fitsWidth: true` reports the natural width so `ViewThatFits` can reject a style that is too wide.
     private func amount(_ style: Font.TextStyle, fitsWidth: Bool = true) -> some View {
         Text(total.amountText)
-            .font(Theme.title(style))
+            .font(Theme.amount(style))
             .monospacedDigit()
             .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
             .lineLimit(1)
@@ -335,10 +335,10 @@ private struct AttentionCard: View {
     var body: some View {
         Card {
             Text("Accounts and connections")
-                .font(.headline)
+                .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
-                .font(.subheadline)
+                .font(Theme.secondary)
                 .foregroundStyle(Theme.text)
             // A bank just added that the backend does not list yet (#109), shared with the Banks screen.
             if pending.entry != nil {
@@ -346,7 +346,7 @@ private struct AttentionCard: View {
                     ProgressView()
                         .accessibilityHidden(true)
                     Text("Adding your bank…")
-                        .font(.body.weight(.semibold))
+                        .font(Theme.bodyEmphasis)
                         .foregroundStyle(Theme.text)
                 }
                 .accessibilityElement(children: .combine)
@@ -358,10 +358,10 @@ private struct AttentionCard: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
-                            .font(.body.weight(.semibold))
+                            .font(Theme.bodyEmphasis)
                             .foregroundStyle(Theme.text)
                         Text(item.status.text)
-                            .font(.footnote)
+                            .font(Theme.secondary)
                             .foregroundStyle(Theme.textSecondary)
                     }
                 }
@@ -377,11 +377,11 @@ private struct AttentionCard: View {
                     let needsUser = problem.status.kind == .userAction
                     VStack(alignment: .leading, spacing: 4) {
                         Label(problem.name, systemImage: icon(for: problem.status.kind))
-                            .font(.body.weight(.semibold))
+                            .font(Theme.bodyEmphasis)
                             .foregroundStyle(needsUser ? Theme.warning : Theme.textSecondary)
                         // Words only: the raw Powens code stays in the VoiceOver hint (#84).
                         Text(problem.status.text)
-                            .font(.footnote)
+                            .font(Theme.secondary)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
@@ -421,7 +421,7 @@ private struct BrowseCard: View {
                     .foregroundStyle(Theme.text)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.secondaryEmphasis)
                     .foregroundStyle(Theme.textSecondary)
                     .accessibilityHidden(true)
             }
@@ -454,7 +454,7 @@ private struct Banner: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 8) {
                 Label(text, systemImage: systemImage)
-                    .font(.callout)
+                    .font(Theme.body)
                     .foregroundStyle(Theme.text)
                 if let action {
                     Button(action.title, action: action.run).buttonStyle(.bordered)
@@ -481,8 +481,8 @@ private struct EmptyState: View {
     var body: some View {
         VStack(spacing: 16) {
             CerneMark().frame(width: 120, height: 120)
-            Text(title).font(Theme.title(.title2)).foregroundStyle(Theme.text)
-            Text(text).font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+            Text(title).font(Theme.screenTitle).foregroundStyle(Theme.text)
+            Text(text).font(Theme.body).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
