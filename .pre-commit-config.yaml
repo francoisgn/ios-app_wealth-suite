@@ -66,7 +66,7 @@ repos:
         language: pygrep
         # Refused: a .font( not starting with a role (or a choice between two roles), a weight, design or width set
         # aside, Font.<style>, a literal step in Theme.amount( (the steps of a ViewThatFits come as a parameter).
-        entry: '\.font\((?!\s*(Theme\.\w|[\w.!]+\s*\?\s*Theme\.\w+\s*:\s*Theme\.\w+\s*\)))|\.(font)?(weight|Weight|Design|Width)\(|\.(bold|italic|monospaced)\(|\bFont\.(?!TextStyle\b)|\bFont\.TextStyle\.[a-z]|Theme\.amount\(\s*\.|\\\.font\b|\.font\s*='
+        entry: '\.font\((?!\s*(Theme\.\w|[^?(){}]+\?\s*Theme\.\w+\s*:\s*Theme\.\w+\s*\)))|\.(font)?([wW]eight|Design|[wW]idth)\(|\.(bold|italic|monospaced)\(|\bFont\.(?!TextStyle\b)|\bFont\.TextStyle\.[a-z]|Theme\.amount\(\s*\.|\\\.font\b|\.font\s*='
         args: [--multiline]
         files: ^App/.*\.swift$
         exclude: ^App/Theme\.swift$
