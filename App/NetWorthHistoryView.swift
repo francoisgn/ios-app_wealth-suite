@@ -9,6 +9,7 @@ import WealthCore
 struct NetWorthHistoryView: View {
     @Bindable var model: NetWorthHistoryModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
     /// The day under the finger while the chart is scrubbed.
     @State private var selectedDate: Date?
 
@@ -37,6 +38,10 @@ struct NetWorthHistoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
         .task { await model.refresh() }
+        // The backend answered that it has no history: back to the summary, which no longer shows the entry.
+        .onChange(of: model.isAvailable) { _, isAvailable in
+            if !isAvailable { dismiss() }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Back to the foreground: a new day may have started, and new observations may be waiting.
             if phase == .active { Task { await model.refresh() } }

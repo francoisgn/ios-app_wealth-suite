@@ -11,11 +11,11 @@ private struct Household {
     let model: SpendingModel
 
     init() async throws {
-        let client = APIClient(
-            baseURL: try BackendURL("https://wealth.example.com"), transport: SideBySide(userData: transport),
-            hasIdentity: { true })
+        let client = transport.client()
         let now: @Sendable () -> Date = { historyInstant("2026-12-09T12:00:00+00:00") }
-        let session = WealthSession(client: client, orderStore: NoOrderStore(), now: now)
+        let session = WealthSession(
+            client: client, orderStore: NoOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(), now: now)
         self.session = session
         let accounts = try await client.accounts()
         model = SpendingModel(
@@ -39,17 +39,6 @@ private struct Household {
 
     var firstUncategorised: Int? {
         model.detail(.uncategorised, side: .spending)?.days.first?.rows.first?.id
-    }
-}
-
-/// The screen pulls the feed and the user data at the same time, and `UserDataTransport` keeps its log without a
-/// lock: only the user data goes through it (`UserDataModel` sends one request at a time), the rest to the backend.
-private struct SideBySide: Transport {
-    let userData: UserDataTransport
-
-    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
-        ["/api/user-data", "/api/edits"].contains(request.url.path)
-            ? try await userData.send(request) : userData.backend.reply(to: request)
     }
 }
 

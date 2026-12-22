@@ -6,8 +6,8 @@ import Testing
 /// Answers each call with the next scripted reply. `/api/accounts` is not scripted: it always fails, so the screen
 /// shows the backend's totals (the fallback of #19; the accounts themselves are tested in SummaryAccountsTests).
 private final class ScriptedTransport: Transport, @unchecked Sendable {
-    var replies: [Result<HTTPReply, APIError>]
-    var paths: [String] = []
+    @Guarded var replies: [Result<HTTPReply, APIError>]
+    @Guarded var paths: [String] = []
     init(_ replies: [Result<HTTPReply, APIError>]) { self.replies = replies }
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         if request.url.path == "/api/accounts" { throw .unreachable }
@@ -213,12 +213,12 @@ private func summaryBody(syncing: Bool, id: Int = 5) -> Data {
 
 /// `/api/summary` from a list (the last repeats), `/api/sync` accepted; `hold` parks the next summary call.
 private final class PollTransport: Transport, @unchecked Sendable {
-    var summaries: [Data]
-    private(set) var summaryCalls = 0
-    private(set) var syncCalls = 0
-    var hold = false
-    private(set) var heldCalls = 0
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var summaries: [Data]
+    @Guarded private(set) var summaryCalls = 0
+    @Guarded private(set) var syncCalls = 0
+    @Guarded var hold = false
+    @Guarded private(set) var heldCalls = 0
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     init(_ summaries: [Data]) { self.summaries = summaries }
     func release() {
         hold = false
@@ -235,8 +235,11 @@ private final class PollTransport: Transport, @unchecked Sendable {
             let body = summaries[min(summaryCalls, summaries.count - 1)]
             summaryCalls += 1
             if hold {
-                heldCalls += 1
-                await withCheckedContinuation { held = $0 }
+                await withCheckedContinuation {
+                    held = $0
+                    // Last: a test that sees the call held may release it at once.
+                    heldCalls += 1
+                }
             }
             return HTTPReply(status: 200, body: body)
         }

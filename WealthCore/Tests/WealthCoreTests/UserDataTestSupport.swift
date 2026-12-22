@@ -6,18 +6,22 @@ import Foundation
 final class UserDataTransport: Transport, @unchecked Sendable {
     let backend: SyntheticBackend
     /// Every request sent, in order: "GET /api/user-data?after=0…" or "POST /api/edits [ids]".
-    private(set) var log: [String] = []
+    @Guarded private(set) var log: [String] = []
     /// Thrown instead of sending the edits.
-    var editsError: APIError?
+    @Guarded var editsError: APIError?
     /// Answered (with an empty body) instead of the edits' results.
-    var editsStatus: Int?
+    @Guarded var editsStatus: Int?
+    /// Edit ids whose presence makes the whole batch answer this status (a 413, a 400…): nothing is applied.
+    @Guarded var refusedBatches: [String: Int] = [:]
+    /// Rewrites the reply to the edits, once the backend has applied them.
+    @Guarded var rewriteEditsReply: ((String) -> String)?
     /// The edits reach the backend, then the reply is lost.
-    var losesEditsReply = false
-    var readError: APIError?
-    var readStatus: Int?
+    @Guarded var losesEditsReply = false
+    @Guarded var readError: APIError?
+    @Guarded var readStatus: Int?
     /// The next reply to this path is held until `release()`; the backend has already handled the request.
-    var holdPath: String?
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var holdPath: String?
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
 
     init(_ backend: SyntheticBackend = SyntheticBackend(today: LocalDay(iso: "2026-12-09")!, months: 1)) {
@@ -40,6 +44,9 @@ final class UserDataTransport: Transport, @unchecked Sendable {
             log.append("POST /api/edits \(ids)")
             if let editsError { throw editsError }
             if let editsStatus { return HTTPReply(status: editsStatus, body: Data()) }
+            if let status = ids.compactMap({ refusedBatches[$0] }).first {
+                return HTTPReply(status: status, body: Data(#"{"error": "refused"}"#.utf8))
+            }
         } else {
             log.append("\(request.method) \(path)")
             if path == "/api/user-data" {
@@ -53,12 +60,16 @@ final class UserDataTransport: Transport, @unchecked Sendable {
             await withCheckedContinuation { held = $0 }
         }
         if isEdits, losesEditsReply { throw .timedOut }
+        if isEdits, let rewriteEditsReply {
+            let text = rewriteEditsReply(String(decoding: reply.body, as: UTF8.self))
+            return HTTPReply(status: reply.status, body: Data(text.utf8))
+        }
         return reply
     }
 
-    func client() -> APIClient {
+    func client(_ address: String = "https://wealth.example.com") -> APIClient {
         // swift-format-ignore: NeverUseForceTry
-        APIClient(baseURL: try! BackendURL("https://wealth.example.com"), transport: self, hasIdentity: { true })
+        APIClient(baseURL: try! BackendURL(address), transport: self, hasIdentity: { true })
     }
 
     /// Another device of the user writes to the same backend.
@@ -78,10 +89,10 @@ final class UserDataTransport: Transport, @unchecked Sendable {
 /// A queue store whose reads and writes a test can break.
 final class ScriptedEditQueueStore: EditQueueStore, @unchecked Sendable {
     struct DiskFull: Error {}
-    var stored: EditQueue?
-    var isReadable = true
-    var isWritable = true
-    private(set) var saves = 0
+    @Guarded var stored: EditQueue?
+    @Guarded var isReadable = true
+    @Guarded var isWritable = true
+    @Guarded private(set) var saves = 0
 
     init(_ stored: EditQueue? = nil) { self.stored = stored }
 
@@ -97,10 +108,31 @@ final class ScriptedEditQueueStore: EditQueueStore, @unchecked Sendable {
     func clear() { stored = nil }
 }
 
-func loanTypeEdit(_ id: String, _ value: String?, account: Int = 108) -> Edit {
+func loanTypeEdit(
+    _ id: String, _ value: String?, account: Int = 108, madeAt: String = "2026-12-09T10:00:00Z"
+) -> Edit {
     Edit(
         id: id, kind: "account", item: .number(Decimal(account)), field: "loan_type", op: value == nil ? .clear : .set,
-        value: value.map(EditJSONValue.string), madeAt: "2026-12-09T10:00:00Z")
+        value: value.map(EditJSONValue.string), madeAt: madeAt)
+}
+
+/// A mirror store whose file a test can lock.
+final class ScriptedUserDataStore: UserDataStore, @unchecked Sendable {
+    @Guarded var stored: UserDataMirror?
+    @Guarded var isReadable = true
+    @Guarded private(set) var saves = 0
+
+    init(_ stored: UserDataMirror? = nil) { self.stored = stored }
+
+    func load() -> UserDataLoad {
+        guard isReadable else { return .unavailable }
+        return stored.map { .loaded($0) } ?? .empty
+    }
+    func save(_ mirror: UserDataMirror) {
+        saves += 1
+        stored = mirror
+    }
+    func clear() { stored = nil }
 }
 
 /// Waits for a condition another task makes true, at most a few seconds.

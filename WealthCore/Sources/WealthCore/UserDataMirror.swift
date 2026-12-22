@@ -41,7 +41,7 @@ extension APIClient {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let body = try? encoder.encode(EditBatch(edits: edits)) else { throw .protocolFailure }
-        return try await post("/api/edits", body: body, as: EditResults.self).results
+        return try await post(EditQueue.route, body: body, as: EditResults.self).results
     }
 }
 
@@ -130,9 +130,19 @@ extension UserDataRow {
     }
 }
 
+/// What reading the user-data file gave.
+public enum UserDataLoad: Equatable, Sendable {
+    /// Nothing on disk (first launch, wiped, or a corrupt file, removed): pull from 0.
+    case empty
+    case loaded(UserDataMirror)
+    /// A copy exists but cannot be read now (phone locked: complete Data Protection; or written by a later version of
+    /// the app). The caller reads it again later, and writes over it only what a full pull brought.
+    case unavailable
+}
+
 /// Where the user-data mirror lives between launches.
 public protocol UserDataStore: Sendable {
-    func load() -> UserDataMirror?
+    func load() -> UserDataLoad
     func save(_ mirror: UserDataMirror)
     func clear()
 }
@@ -145,14 +155,14 @@ public final class InMemoryUserDataStore: UserDataStore, @unchecked Sendable {
 
     public init(_ mirror: UserDataMirror? = nil) { self.mirror = mirror }
 
-    public func load() -> UserDataMirror? { lock.withLock { mirror } }
+    public func load() -> UserDataLoad { lock.withLock { mirror.map { .loaded($0) } ?? .empty } }
     public func save(_ mirror: UserDataMirror) { lock.withLock { self.mirror = mirror } }
     public func clear() { lock.withLock { mirror = nil } }
 }
 
 /// One JSON file, versioned, like `FileTransactionMirrorStore`: complete Data Protection and excluded from backups on
-/// iOS; what cannot be read is a miss, so the next pull starts from 0 and brings everything back (a corrupt file is
-/// removed, one of a later version is left in place until then).
+/// iOS. A corrupt file is removed and the next pull starts from 0; one that cannot be read now, or that a later version
+/// wrote, is left in place.
 ///
 /// Format 1 (a later version must keep reading it): `{"version": 1, "cursor": Int, "rows": [UserDataRow as the
 /// backend sends it], "synced_at": ISO 8601 instant, optional}`.
@@ -178,20 +188,22 @@ public struct FileUserDataStore: UserDataStore {
 
     private struct VersionOnly: Decodable { let version: Int }
 
-    public func load() -> UserDataMirror? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+    public func load() -> UserDataLoad {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .empty }
+        guard let data = try? Data(contentsOf: fileURL) else { return .unavailable }
         if let version = try? JSONDecoder().decode(VersionOnly.self, from: data).version,
             version > Snapshot.currentVersion
         {
-            return nil
+            return .unavailable
         }
         guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data), snapshot.cursor >= 0 else {
             clear()
-            return nil
+            return .empty
         }
-        return UserDataMirror(
-            cursor: snapshot.cursor, rows: snapshot.rows,
-            syncedAt: snapshot.syncedAt.flatMap { try? Date($0, strategy: .iso8601) })
+        return .loaded(
+            UserDataMirror(
+                cursor: snapshot.cursor, rows: snapshot.rows,
+                syncedAt: snapshot.syncedAt.flatMap { try? Date($0, strategy: .iso8601) }))
     }
 
     public func save(_ mirror: UserDataMirror) {

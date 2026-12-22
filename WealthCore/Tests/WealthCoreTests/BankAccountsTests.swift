@@ -217,8 +217,8 @@ private let refresh = Connection(
 
 /// Transport whose summary says whether the connection syncs; counts the accounts requests.
 private final class SyncTransport: Transport, @unchecked Sendable {
-    var syncing = true
-    private(set) var accountsCalls = 0
+    @Guarded var syncing = true
+    @Guarded private(set) var accountsCalls = 0
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         switch request.url.path {
         case "/api/summary":

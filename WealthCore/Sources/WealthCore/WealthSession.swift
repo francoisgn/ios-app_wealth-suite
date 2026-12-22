@@ -11,14 +11,23 @@ public final class WealthSession {
     public let transactions: TransactionsModel
     /// The user's own data and the edits on their way to the backend (#111).
     public let userData: UserDataModel
+    /// The positions and the user's classification of them (#32).
+    public let investments: InvestmentsModel
+    /// The net worth over time (#16).
+    public let history: NetWorthHistoryModel
 
+    /// The stores of the edit queue, of the classification and of the history have no default: a caller that forgot one
+    /// of the first two would lose the user's edits or corrections at the next launch, in silence.
+    /// - Parameter pause: the wait between two polls of the summary; for tests.
     public init(
         client: APIClient, orderStore: any AccountOrderStore, cache: (any SummaryCache)? = nil,
         transactionStore: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
         userDataStore: any UserDataStore = InMemoryUserDataStore(),
-        editQueueStore: any EditQueueStore = InMemoryEditQueueStore(), locale: Locale = .current,
+        editQueueStore: any EditQueueStore,
+        classificationStore: any ClassificationStore, historyStore: any BalanceHistoryStore, locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init,
-        isCurrent: @escaping @MainActor () -> Bool = { true }
+        isCurrent: @escaping @MainActor () -> Bool = { true },
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         let accounts = AccountsModel(client: client, store: orderStore, locale: locale, now: now)
         self.accounts = accounts
@@ -27,19 +36,24 @@ public final class WealthSession {
         let userData = UserDataModel(
             client: client, store: userDataStore, queueStore: editQueueStore, now: now, isCurrent: isCurrent)
         self.userData = userData
+        investments = InvestmentsModel(client: client, store: classificationStore, isCurrent: isCurrent)
+        let history = NetWorthHistoryModel(client: client, store: historyStore, now: now, isCurrent: isCurrent)
+        self.history = history
         // One pending add for both screens, outliving either (#109).
         let pending = PendingBankAdd(now: now)
         banks = BankConnectionsModel(client: client, pending: pending)
         summary = SummaryModel(
             client: client, cache: cache, locale: locale, now: now, isCurrent: isCurrent,
-            didRefresh: { rows, summary in
+            didRefresh: { rows, summary, isPolling in
                 accounts.apply(rows, summary: summary)
                 // Every summary refresh (appear, pull, Refresh banks, polling) brings the transactions too (#134);
                 // a pull already running makes this one return at once.
                 Task { await transactions.refresh() }
                 // The edits waiting are sent, then the user's own data is read again (#111).
                 Task { await userData.sync() }
-            }, pending: pending)
+                // Tells whether the backend has a history, for the summary's entry (#16).
+                Task { await history.refreshIfUnknown(isPolling: isPolling) }
+            }, pause: pause, pending: pending)
         // The credit types the user sets move the worth tile of both screens at once (#143).
         let follow = { @MainActor [weak summary, weak accounts, weak userData] in
             guard let types = userData?.creditTypes else { return }

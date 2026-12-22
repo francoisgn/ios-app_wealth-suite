@@ -5,15 +5,15 @@ import Testing
 
 /// A backend whose accounts (and reachability) change between two answers.
 private final class ChangingBackend: Transport, @unchecked Sendable {
-    var accounts: [Int] = [1, 2, 3]
-    var down = false
-    var summaryDown = false
-    var accountsDown = false
-    var accountsCalls = 0
-    var feedCalls = 0
+    @Guarded var accounts: [Int] = [1, 2, 3]
+    @Guarded var down = false
+    @Guarded var summaryDown = false
+    @Guarded var accountsDown = false
+    @Guarded var accountsCalls = 0
+    @Guarded var feedCalls = 0
     /// When set, the next `/api/accounts` answer (computed now) is delivered only after `release()`.
-    var holdNext = false
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var holdNext = false
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
     func release() {
         held?.resume()
@@ -59,7 +59,9 @@ private final class Clock: @unchecked Sendable {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
+            orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(),
+            historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
     }
 
     private func ids(_ session: WealthSession) -> [Int] {
@@ -75,7 +77,9 @@ private final class Clock: @unchecked Sendable {
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: ChangingBackend(),
                 hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), transactionStore: store, locale: Locale(identifier: "en_US"))
+            orderStore: MemoryOrderStore(), transactionStore: store, editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            locale: Locale(identifier: "en_US"))
         #expect(session.transactions.transactions(account: 3).map(\.id) == [9])
         #expect(InMemoryTransactionMirrorStore().load() == nil)
     }
@@ -95,15 +99,16 @@ private final class Clock: @unchecked Sendable {
     @Test func summaryRefreshAlsoSyncsTheUserData() async throws {
         let transport = UserDataTransport()
         let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("e1", "other")]))
-        let store = InMemoryUserDataStore()
+        let store = ScriptedUserDataStore()
         let session = WealthSession(
             client: transport.client(), orderStore: MemoryOrderStore(), userDataStore: store, editQueueStore: queue,
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
             locale: Locale(identifier: "en_US"))
         #expect(session.userData.pendingCount == 1)
         await session.summary.refresh()
         #expect(await eventually { session.userData.lastSyncedAt != nil })
         #expect(session.userData.pendingCount == 0 && queue.stored?.pending.isEmpty == true)
-        #expect(store.load()?.rows.count == 1)
+        #expect(store.stored?.rows.count == 1)
     }
 
     /// #117: the summary refresh is the only thing the operator did; Accounts must follow.
