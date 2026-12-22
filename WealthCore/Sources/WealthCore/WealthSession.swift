@@ -9,10 +9,16 @@ public final class WealthSession {
     public let accounts: AccountsModel
     /// The phone's copy of the transactions, for the account screens (#134).
     public let transactions: TransactionsModel
+    /// The positions and the user's classification of them (#32).
+    public let investments: InvestmentsModel
+    /// The net worth over time (#16).
+    public let history: NetWorthHistoryModel
 
     public init(
         client: APIClient, orderStore: any AccountOrderStore, cache: (any SummaryCache)? = nil,
-        transactionStore: any TransactionMirrorStore = InMemoryTransactionMirrorStore(), locale: Locale = .current,
+        transactionStore: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
+        classificationStore: any ClassificationStore = InMemoryClassificationStore(),
+        historyStore: any BalanceHistoryStore = InMemoryBalanceHistoryStore(), locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init,
         isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
@@ -20,6 +26,9 @@ public final class WealthSession {
         self.accounts = accounts
         let transactions = TransactionsModel(client: client, store: transactionStore, now: now, isCurrent: isCurrent)
         self.transactions = transactions
+        investments = InvestmentsModel(client: client, store: classificationStore, isCurrent: isCurrent)
+        let history = NetWorthHistoryModel(client: client, store: historyStore, now: now, isCurrent: isCurrent)
+        self.history = history
         // One pending add for both screens, outliving either (#109).
         let pending = PendingBankAdd(now: now)
         banks = BankConnectionsModel(client: client, pending: pending)
@@ -30,6 +39,8 @@ public final class WealthSession {
                 // Every summary refresh (appear, pull, Refresh banks, polling) brings the transactions too (#134);
                 // a pull already running makes this one return at once.
                 Task { await transactions.refresh() }
+                // Tells whether the backend has a history, for the summary's entry (#16).
+                Task { await history.refreshIfUnknown() }
             }, pending: pending)
     }
 }

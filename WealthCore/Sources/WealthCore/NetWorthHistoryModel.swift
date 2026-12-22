@@ -13,6 +13,10 @@ public final class NetWorthHistoryModel {
     /// False once the backend answered that it does not have the endpoint (a version from before it): the app
     /// hides the screen. A later refresh that succeeds brings it back.
     public private(set) var isAvailable = true
+    /// Whether the summary shows the entry to this screen (#16): never on a backend without the endpoint, and not
+    /// before something is known of it (a history on the phone, or an answer), so the entry does not appear and then
+    /// vanish. Any other error shows it: the screen explains the error.
+    public var isOffered: Bool { isAvailable && (hasSynced || error != nil || !series.isEmpty) }
     /// The last refresh error, nil after a successful one. A cancelled refresh leaves it as it was.
     public private(set) var error: APIError?
     public private(set) var isLoading = false
@@ -24,15 +28,20 @@ public final class NetWorthHistoryModel {
     private let store: any BalanceHistoryStore
     private let timeZone: TimeZone
     private let now: @Sendable () -> Date
+    private let isCurrent: @MainActor () -> Bool
 
+    /// - Parameter isCurrent: false once the setup changed (certificate removed, other backend) while a pull was in
+    ///   flight: its answer is dropped and nothing is written, so a wipe of the file is never undone.
     public init(
         client: APIClient, store: any BalanceHistoryStore, timeZone: TimeZone = .current,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         self.client = client
         self.store = store
         self.timeZone = timeZone
         self.now = now
+        self.isCurrent = isCurrent
         series = NetWorthSeries.daily(store.load().rows, through: now(), timeZone: timeZone)
     }
 
@@ -77,6 +86,13 @@ public final class NetWorthHistoryModel {
         }
     }
 
+    /// Asks the backend only while it is not known to have the endpoint: called after every summary refresh, it tells
+    /// whether to offer the screen without the user opening it. Once a pull succeeded the screen does its own.
+    public func refreshIfUnknown() async {
+        guard !hasSynced || !isAvailable else { return }
+        await refresh()
+    }
+
     /// Pulls the observations the phone does not have yet, keeps them and redraws. A call made while another is
     /// running does nothing (the screen asks at launch, on return to the foreground and on pull to refresh): two
     /// pulls from the same cursor would write the same rows twice over each other.
@@ -92,6 +108,7 @@ public final class NetWorthHistoryModel {
         } catch {
             failure = error
         }
+        guard isCurrent() else { return }
         // Pages pulled before a failure are kept too: the next refresh resumes after them.
         if state != before { store.save(state) }
         series = NetWorthSeries.daily(state.rows, through: now(), timeZone: timeZone)
