@@ -15,23 +15,41 @@ public final class InvestmentsModel {
 
     private let client: APIClient
     private let store: any ClassificationStore
+    private let isCurrent: @MainActor () -> Bool
     private var overrides: ClassificationOverrides
     /// False while the stored overrides exist and could not be read: nothing is saved over them. The changes made
     /// meanwhile are kept in `unsaved` and merged into the stored overrides once they can be read, which is tried
     /// again at every refresh and every change.
     private var storeWasRead: Bool
+    /// True once the stored overrides turned out to be undecodable and were set aside, until a change is saved: the
+    /// user's earlier choices are not applied, and the banner says so.
+    private var storeWasSetAside = false
     private var unsaved: [@MainActor (inout ClassificationOverrides) -> Void] = []
     /// Number of the refresh started last: an older one that answers late changes nothing.
     private var generation = 0
     private var accounts: [Account] = []
     private var investments: [Investment] = []
 
-    public init(client: APIClient, store: any ClassificationStore) {
+    /// - Parameter isCurrent: false once the setup changed (certificate removed, other backend) while a refresh was in
+    ///   flight: its answer is dropped.
+    public init(
+        client: APIClient, store: any ClassificationStore, isCurrent: @escaping @MainActor () -> Bool = { true }
+    ) {
         self.client = client
+        self.isCurrent = isCurrent
         self.store = store
-        let stored = store.load()
-        overrides = stored ?? ClassificationOverrides()
-        storeWasRead = stored != nil
+        switch store.read() {
+        case .stored(let stored):
+            overrides = stored
+            storeWasRead = true
+        case .setAside:
+            overrides = ClassificationOverrides()
+            storeWasRead = true
+            storeWasSetAside = true
+        case .unreadable:
+            overrides = ClassificationOverrides()
+            storeWasRead = false
+        }
     }
 
     /// True while the classification stored on the phone cannot be read: the screen shows the default classes, and
@@ -39,15 +57,18 @@ public final class InvestmentsModel {
     public var overridesUnreadable: Bool { !storeWasRead }
 
     /// Banner text: the stored classification that cannot be read, else the classification change that was not
-    /// saved, else the last refresh error. It promises the last values only when some are on screen. Never a body, a
-    /// token or a host.
+    /// saved, else the last refresh error, else the stored classification that was set aside. It promises the last
+    /// values only when some are on screen. Never a body, a token or a host.
     public var banner: String? {
         if overridesUnreadable {
             return "Your saved classification could not be read. Showing the default classes; "
                 + "changes are kept until the app closes."
         }
         if saveFailed { return "Your change could not be saved on this iPhone. It will be lost when the app closes." }
-        guard let error else { return nil }
+        guard let error else {
+            return storeWasSetAside
+                ? "Your saved classification could not be read and was set aside. Showing the default classes." : nil
+        }
         let text = error.userMessage
         guard portfolio != nil, error == .unreachable || error == .timedOut else { return text }
         return text + " Showing the last values."
@@ -68,7 +89,7 @@ public final class InvestmentsModel {
         do {
             let accounts = try await client.accounts()
             let investments = try await client.investments()
-            guard mine == generation else { return }
+            guard isCurrent(), mine == generation else { return }
             self.accounts = accounts
             self.investments = investments
             rebuild()
@@ -76,7 +97,7 @@ public final class InvestmentsModel {
         } catch .cancelled {
             return
         } catch {
-            guard mine == generation else { return }
+            guard isCurrent(), mine == generation else { return }
             self.error = error
         }
     }
@@ -102,6 +123,7 @@ public final class InvestmentsModel {
         change(&overrides)
         if storeWasRead {
             saveFailed = !store.save(overrides)
+            if !saveFailed { storeWasSetAside = false }
         } else {
             unsaved.append(change)
             saveFailed = true
@@ -113,7 +135,13 @@ public final class InvestmentsModel {
     /// session's changes in order; the caller saves the result and forgets `unsaved`.
     /// - Returns: true when the stored overrides were read by this call.
     private func readStoreAgain() -> Bool {
-        guard !storeWasRead, var stored = store.load() else { return false }
+        guard !storeWasRead else { return false }
+        var stored = ClassificationOverrides()
+        switch store.read() {
+        case .stored(let overrides): stored = overrides
+        case .setAside: storeWasSetAside = true
+        case .unreadable: return false
+        }
         for earlier in unsaved { earlier(&stored) }
         overrides = stored
         storeWasRead = true

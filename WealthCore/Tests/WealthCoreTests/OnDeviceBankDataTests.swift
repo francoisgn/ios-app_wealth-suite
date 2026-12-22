@@ -78,6 +78,30 @@ struct OnDeviceBankDataTests {
         #expect(model(second, "https://b.example.com").heldCount == 0)
     }
 
+    /// #32, criterion 5: the corrections are the user's input, not bank data.
+    @Test("neither wipe touches the classification, nor its unreadable copy; both remove the stored history")
+    func classificationStays() throws {
+        for wipe in [OnDeviceBankData.wipe(in:), OnDeviceBankData.wipeBackendData(in:)] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "agent-entries-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            var overrides = ClassificationOverrides()
+            overrides.setEnvelope(.pea, forAccount: 3)
+            let classification = FileClassificationStore(directory: directory)
+            #expect(classification.save(overrides))
+            let aside = directory.appendingPathComponent("classification-overrides.unreadable-1.json")
+            try Data("x".utf8).write(to: aside)
+            let history = FileBalanceHistoryStore(directory: directory)
+            history.save(
+                StoredBalanceHistory(cursor: 1, rows: [observation(1, at: "2026-12-01T08:00:00+00:00", 1)]))
+            #expect(history.load().cursor == 1)
+            wipe(directory)
+            #expect(classification.load() == overrides)
+            #expect(FileManager.default.fileExists(atPath: aside.path))
+            #expect(!FileManager.default.fileExists(atPath: history.fileURL.path))
+        }
+    }
+
     @Test("wipe in a missing directory does nothing")
     func missing() {
         OnDeviceBankData.wipe(in: FileManager.default.temporaryDirectory.appendingPathComponent("agent-setup5-none"))

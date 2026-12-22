@@ -249,22 +249,6 @@ struct BalanceHistoryStoreTests {
         #expect(store.load() == StoredBalanceHistory(cursor: 1, rows: [expected]))
     }
 
-    @Test("the history goes with the certificate only when the Keychain says there is none")
-    func wipedWithTheCertificate() {
-        let value = StoredBalanceHistory(cursor: 1, rows: [observation(1, at: day1, 1)])
-        let store = FileBalanceHistoryStore(directory: directory())
-        defer { store.clear() }
-        store.save(value)
-        store.clearIfNoCertificate(.present)
-        #expect(store.load() == value)
-        // Locked phone, Keychain error: the certificate may well be there, the history stays.
-        store.clearIfNoCertificate(.unknown)
-        #expect(store.load() == value)
-        store.clearIfNoCertificate(.absent)
-        #expect(store.load() == .empty)
-        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
-    }
-
     @Test("clear removes the file")
     func clear() {
         let store = FileBalanceHistoryStore(directory: directory())

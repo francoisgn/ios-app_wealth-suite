@@ -43,7 +43,8 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - **Secrets**: the `.p12` and its password go to the iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`);
   never in `UserDefaults`, files, logs or screenshots. No bank data in logs or analytics (there are no analytics).
 - **On-device data**: bounded cache only (`docs/DECISIONS.md` › app.cache: totals, accounts, 13 months of transactions),
-  complete Data Protection, excluded from backups, wiped with the certificate; offline edits queue (#18).
+  complete Data Protection, excluded from backups, wiped with the certificate (the user's investment classifications stay, #32); offline edits
+  queue (#18).
   The user's own data (#111): a mirror of `/api/user-data`, wiped with the certificate and on a new backend address,
   and the queue of unsent edits, wiped with the certificate only: after an address change they are held, never sent
   until the user says so.

@@ -11,6 +11,7 @@
     /// `credits` (#143): the household with two credits of unknown type; `creditsOffline` where the edits do not reach
     /// the backend, `creditsRefused` where it refuses them, `creditsMoved` with one unsent edit made for another
     /// address.
+    /// `noEndpoint` (#16): `allGood` from a backend without the balance history route, so the summary has no history entry.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
 
@@ -39,7 +40,9 @@
                 if path == "/api/edits", scenario == "creditsRefused" { return Self.refused(request) }
                 return Self.creditsHousehold.reply(to: request)
             }
-            if scenario == "attention" || scenario == "allGood" {
+            if scenario == "attention" || scenario == "allGood"
+                || (scenario == "noEndpoint" && path != "/api/balances/history")
+            {
                 return Self.household(attention: scenario == "attention").reply(to: request)
             }
             // The user's own data works in every scenario (#111), empty at first.
@@ -50,6 +53,8 @@
                 // `accountsUnavailable`: the summary answers, the accounts do not (summary.accounts-fallback).
                 return scenario == "accountsUnavailable"
                     ? HTTPReply(status: 503, body: Data()) : HTTPReply(status: 200, body: Data(accounts.utf8))
+            // No position without a household: the empty state of Investments (#32).
+            case "/api/investments": return HTTPReply(status: 200, body: Data(#"{"investments": []}"#.utf8))
             default: return HTTPReply(status: 404, body: Data())
             }
         }
