@@ -40,5 +40,13 @@ public final class WealthSession {
                 // The edits waiting are sent, then the user's own data is read again (#111).
                 Task { await userData.sync() }
             }, pending: pending)
+        // The credit types the user sets move the worth tile of both screens at once (#143).
+        let follow = { @MainActor [weak summary, weak accounts, weak userData] in
+            guard let types = userData?.creditTypes else { return }
+            summary?.apply(creditTypes: types)
+            accounts?.apply(creditTypes: types)
+        }
+        userData.didChange = follow
+        follow()
     }
 }

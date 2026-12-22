@@ -8,6 +8,8 @@
     /// summary while `/api/accounts` answers 503), `unreachable`. `attention` and `allGood` serve a 24-month synthetic
     /// household on every `GET` route (`SyntheticBackend`, #53). `twoBanks` (#123): two banks with accounts, one of
     /// them needing a repair, and a third in its first sync with no account yet, for the per-bank accounts screen.
+    /// `credits` (#143): the household with two credits of unknown type; `creditsOffline` where the edits do not reach
+    /// the backend, `creditsRefused` where it refuses them.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
 
@@ -22,6 +24,11 @@
             if scenario == "unreachable" { throw .unreachable }
             let path = request.url.path
             if path == "/api/sync" { return HTTPReply(status: 202, body: Data(#"{"syncing": [1, 2, 3]}"#.utf8)) }
+            if scenario.hasPrefix("credits") {
+                if path == "/api/edits", scenario == "creditsOffline" { throw .unreachable }
+                if path == "/api/edits", scenario == "creditsRefused" { return Self.refused(request) }
+                return Self.creditsHousehold.reply(to: request)
+            }
             if scenario == "attention" || scenario == "allGood" {
                 return Self.household(attention: scenario == "attention").reply(to: request)
             }
@@ -41,6 +48,17 @@
         private static let attentionHousehold = SyntheticBackend(
             today: LocalDay(.now, in: .current), connectionNeedingAttention: true)
         private static let allGoodHousehold = SyntheticBackend(today: LocalDay(.now, in: .current))
+
+        private static let creditsHousehold = SyntheticBackend(
+            today: LocalDay(.now, in: .current), untypedCredits: true)
+
+        /// Every edit of the batch refused, as the backend refuses a credit type on an account it does not take for one.
+        private static func refused(_ request: URLRequestSpec) -> HTTPReply {
+            struct Batch: Decodable { let edits: [Edit] }
+            let edits = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits) ?? []
+            let results = edits.map { EditResult(id: $0.id, status: "rejected", reason: "not a credit") }
+            return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
+        }
 
         private static func household(attention: Bool) -> SyntheticBackend {
             attention ? attentionHousehold : allGoodHousehold

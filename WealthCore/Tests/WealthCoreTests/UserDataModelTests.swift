@@ -153,6 +153,21 @@ struct UserDataModelTests {
         #expect(transport.sentBatches.count == 2 && Set(transport.sentBatches).count == 2)
     }
 
+    @Test("a refusal that lands while a newer edit of the same field waits says nothing")
+    func refusedWhileANewerWaits() async throws {
+        let transport = UserDataTransport()
+        let m = model(transport)
+        transport.holdPath = "/api/edits"
+        m.set(.string("gold"), for: loan)
+        #expect(await eventually { transport.isHolding })
+        m.set(.string("mortgage"), for: loan)
+        transport.readError = .unreachable  // the round after the refusal fails: the newer edit still waits
+        transport.release()
+        await m.finishSync()
+        #expect(m.value(for: loan) == .string("mortgage") && m.isPending(loan))
+        #expect(m.rejections.isEmpty)
+    }
+
     @Test("an edit made while the data is being read is not overwritten by the older answer")
     func editDuringRead() async throws {
         let transport = UserDataTransport()

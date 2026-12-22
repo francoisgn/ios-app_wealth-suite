@@ -123,6 +123,17 @@ public final class UserDataModel {
         Task { await sync() }
     }
 
+    /// One sentence about the refused edits, for a screen that is not the item's own; nil when there is none.
+    public var refusalNotice: String? {
+        switch rejections.count {
+        case 0: nil
+        case 1: "1 change was not saved: the backend refused it. The previous value is back."
+        case let count: "\(count) changes were not saved: the backend refused them. The previous values are back."
+        }
+    }
+
+    public func dismissRejections() { rejections = [] }
+
     public func dismissRejection(for key: UserDataKey) {
         rejections.removeAll { $0.key == key }
     }
@@ -232,6 +243,9 @@ public final class UserDataModel {
             }
         }
         queue.remove(done.union(refused.keys))
+        // A newer edit of the field still waits: the refused one is no longer what the user asked for.
+        let waiting = Set(queue.pending.map { UserDataKey($0) })
+        rejections.removeAll { waiting.contains($0.key) }
         // The values first: if the app dies between the two, the edits are sent again and come back `duplicate`.
         store.save(mirror)
         saveQueue()

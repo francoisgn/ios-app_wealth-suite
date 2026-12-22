@@ -40,6 +40,8 @@ public struct SummaryPresentation: Equatable, Sendable {
     public var canSwapWorth: Bool { !worth.isEmpty }
     /// Said under the pair when a credit of unknown type was deducted (Q1 on #132); nil otherwise.
     public let unknownCreditNotice: String?
+    /// The credits that line is about, by name: the list it opens (#143).
+    public let unknownCredits: [AccountsPresentation.Row]
     public let accounts: Int
     public let lastWebhookAt: Date?
     /// Connections the user has to repair, in backend order (`Connection.needsAttention`, rule to confirm in #3).
@@ -120,9 +122,11 @@ public struct SummaryPresentation: Equatable, Sendable {
         if let split {
             worth = Self.worth(split, locale)
             unknownCreditNotice = Self.unknownCreditNotice(split)
+            unknownCredits = AccountsPresentation.unknownCredits(split, locale)
         } else {
             worth = []
             unknownCreditNotice = nil
+            unknownCredits = []
         }
         self.accounts = accounts
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
