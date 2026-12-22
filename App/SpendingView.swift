@@ -1,0 +1,428 @@
+import Charts
+import SwiftUI
+import WealthCore
+
+/// What a row of the Spending screen opens. Value-based, like `AccountTransactionsDestination`.
+struct SpendingDestination: Hashable {
+    let row: SpendingRowID
+    let side: SpendingSide
+}
+
+/// Where the money went, by category (#38): spending or income over a period, as a donut or as monthly bars, and the
+/// list that is also the chart's legend. A row opens its transactions, where each can be recategorised (#9). The
+/// caller owns the `NavigationStack`.
+struct SpendingView: View {
+    @Bindable var model: SpendingModel
+    @State private var chart: SpendingChartStyle
+    @State private var isCreating = false
+
+    /// - Parameter chart: the chart shown first; the donut, except in the fixtures.
+    init(model: SpendingModel, chart: SpendingChartStyle = .donut) {
+        self.model = model
+        _chart = State(initialValue: chart)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                SpendingNotices(model: model)
+                Picker("Spending or income", selection: $model.side) {
+                    ForEach(SpendingSide.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                SpendingPeriodPicker(period: $model.period)
+                content
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.background)
+        .navigationTitle("Spending")
+        .navigationDestination(for: SpendingDestination.self) { destination in
+            SpendingDetailView(destination: destination, model: model)
+        }
+        .refreshable { await model.refresh() }
+        .task { await model.refresh() }
+        .sheet(isPresented: $isCreating) {
+            NavigationStack {
+                NewCategoryView(model: model, transaction: nil, kind: .spending) { isCreating = false }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { isCreating = false } }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.state {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+        case .unavailable(let text):
+            SpendingEmptyState(title: "No data yet", text: text)
+        case .content(let spending):
+            SpendingCard {
+                SpendingHeader(spending: spending)
+                if spending.emptyText == nil { SpendingChart(spending: spending, style: $chart) }
+            }
+            if let empty = spending.emptyText {
+                SpendingEmptyState(title: empty, text: "Choose another period, or pull down to refresh.")
+            } else {
+                if model.showsFirstCategoryHint { hint }
+                SpendingCard {
+                    Text("Categories")
+                        .font(Theme.cardTitle)
+                        .foregroundStyle(Theme.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    SpendingRows(rows: spending.rows, side: spending.side)
+                    Text("Transfers between your own accounts are not counted.")
+                        .font(Theme.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+
+    private var hint: some View {
+        SpendingCard {
+            Label("No category yet", systemImage: "tag")
+                .font(Theme.cardTitle)
+                .foregroundStyle(Theme.text)
+            Text("Create your categories, then open a transaction to put it in one.")
+                .font(Theme.body)
+                .foregroundStyle(Theme.textSecondary)
+            Button("New category") { isCreating = true }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// The five presets: a row of chips, a menu at the accessibility text sizes.
+private struct SpendingPeriodPicker: View {
+    @Binding var period: SpendingPeriod
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        if size.isAccessibilitySize {
+            Picker("Period", selection: $period) {
+                ForEach(SpendingPeriod.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(SpendingPeriod.allCases) { chip($0) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                // The row is wider than an iPhone: the chosen preset is always in view.
+                .onAppear { proxy.scrollTo(period.id) }
+                .onChange(of: period) { withAnimation { proxy.scrollTo(period.id) } }
+            }
+        }
+    }
+
+    private func chip(_ preset: SpendingPeriod) -> some View {
+        let isSelected = preset == period
+        return Button {
+            period = preset
+        } label: {
+            Text(preset.title)
+                .font(isSelected ? Theme.secondaryEmphasis : Theme.secondary)
+                .foregroundStyle(isSelected ? Theme.background : Theme.text)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(isSelected ? Theme.text : Theme.surface, in: Capsule())
+                // The capsule is small; the touch target is 44 points high.
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The period, its total, and the monthly average beside it on a longer period.
+private struct SpendingHeader: View {
+    let spending: SpendingPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(spending.periodText)
+                .font(Theme.cardTitle)
+                .foregroundStyle(Theme.textSecondary)
+            Text(spending.totalText)
+                .font(Theme.amount())
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+            if let average = spending.averageText {
+                Text(average)
+                    .font(Theme.amountSecondary)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+            if let note = spending.averageNote { secondary(note) }
+            if let note = spending.currencyNote { secondary(note) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func secondary(_ text: String) -> some View {
+        Text(text).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
+    }
+}
+
+enum SpendingChartStyle: String, CaseIterable, Identifiable {
+    case donut = "By category"
+    case bars = "By month"
+    var id: String { rawValue }
+}
+
+/// The donut (one part per category) or the stacked bars (one per month), one colour per category. Names, amounts and
+/// shares are in the list below: colour is never the only information.
+private struct SpendingChart: View {
+    let spending: SpendingPresentation
+    @Binding var style: SpendingChartStyle
+    @State private var angle: Double?
+    @State private var selected: SpendingRowID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("Chart", selection: $style) {
+                ForEach(SpendingChartStyle.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            switch style {
+            case .donut:
+                if spending.slices.isEmpty {
+                    note("Refunds exceed what was spent: there is nothing to split.")
+                } else {
+                    donut
+                    selection
+                }
+            case .bars: bars
+            }
+        }
+        // The slice chosen in one period or side says nothing about another.
+        .onChange(of: spending.periodText) { selected = nil }
+        .onChange(of: spending.side) { selected = nil }
+    }
+
+    private func color(_ id: SpendingRowID) -> Color {
+        InvestmentsPalette.color(categorySlot: spending.rows.first { $0.id == id }?.colorSlot)
+    }
+
+    private var donut: some View {
+        Chart(spending.slices) { slice in
+            SectorMark(angle: .value("Share", slice.fraction), innerRadius: .ratio(0.6), angularInset: 1.5)
+                .cornerRadius(3)
+                .foregroundStyle(color(slice.id))
+                .opacity(selected == nil || selected == slice.id ? 1 : 0.35)
+        }
+        .chartLegend(.hidden)
+        .chartAngleSelection(value: $angle)
+        .onChange(of: angle) { _, position in
+            // The chart clears its value when the finger lifts; the slice stays chosen.
+            if let position { selected = spending.slice(at: position) }
+        }
+        .frame(height: 210)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spending.chartSummary)
+        .accessibilityAddTraits(.isImage)
+    }
+
+    @ViewBuilder private var selection: some View {
+        if let row = spending.rows.first(where: { $0.id == selected }) {
+            SpendingRowLabel(row: row)
+        } else {
+            note("Tap a part of the chart to see its category.").accessibilityHidden(true)
+        }
+    }
+
+    private var bars: some View {
+        Chart {
+            ForEach(spending.bars) { bar in
+                // An empty month keeps its place on the axis.
+                RuleMark(x: .value("Month", bar.title)).opacity(0)
+                ForEach(bar.segments) { segment in
+                    BarMark(
+                        x: .value("Month", bar.title), yStart: .value("From", segment.start),
+                        yEnd: .value("To", segment.end)
+                    )
+                    .foregroundStyle(color(segment.id))
+                    .cornerRadius(3)
+                }
+            }
+        }
+        .chartXAxis { AxisMarks { AxisValueLabel().font(Theme.chartLabel) } }
+        .chartYAxis {
+            AxisMarks { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let amount = value.as(Double.self) {
+                        Text(amount, format: .number.notation(.compactName)).font(Theme.chartLabel)
+                    }
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .frame(height: 210)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(spending.side.title) by month: "
+                + spending.bars.map { "\($0.fullTitle) \($0.totalText)" }.joined(separator: ", ")
+        )
+        .accessibilityAddTraits(.isImage)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
+    }
+}
+
+/// Rows that open their transactions.
+struct SpendingRows: View {
+    let rows: [SpendingPresentation.Row]
+    let side: SpendingSide
+
+    var body: some View {
+        ForEach(rows) { row in
+            if row.id != rows.first?.id { Divider() }
+            NavigationLink(value: SpendingDestination(row: row.id, side: side)) {
+                HStack(spacing: 10) {
+                    SpendingRowLabel(row: row)
+                    Image(systemName: "chevron.right")
+                        .imageScale(.small)
+                        .foregroundStyle(Theme.textSecondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows its transactions")
+        }
+    }
+}
+
+/// Colour, name and number of transactions on the left, amount and share on the right; one above the other when the
+/// text size or a long name asks for it.
+private struct SpendingRowLabel: View {
+    let row: SpendingPresentation.Row
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                name
+                Spacer(minLength: 8)
+                figures(.trailing)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                figures(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var name: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            CategoryDot(slot: row.colorSlot)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).font(Theme.body).foregroundStyle(Theme.text)
+                Text(row.countText).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    private func figures(_ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(row.amountText).font(Theme.body).foregroundStyle(Theme.text)
+            if let share = row.shareText {
+                Text(share).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+    }
+}
+
+/// The colour of a category; a question mark for "Uncategorised", which has none.
+struct CategoryDot: View {
+    let slot: Int?
+    @ScaledMetric(relativeTo: .body) private var diameter = 10.0
+
+    var body: some View {
+        Group {
+            if slot == nil {
+                Image(systemName: "questionmark.circle").foregroundStyle(Theme.textSecondary)
+                    .font(Theme.secondary)
+            } else {
+                Circle().fill(InvestmentsPalette.color(categorySlot: slot))
+                    .frame(width: diameter, height: diameter)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            }
+        }
+        .frame(width: diameter * 1.6)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What went wrong, above the figures: the transactions that may be old, the edits the backend refused.
+struct SpendingNotices: View {
+    let model: SpendingModel
+
+    var body: some View {
+        if let text = model.banner { AccountsBanner(text: text, systemImage: "wifi.exclamationmark") }
+        if let text = model.refusal {
+            VStack(alignment: .leading, spacing: 4) {
+                AccountsBanner(text: text, systemImage: "exclamationmark.triangle")
+                Button("Dismiss") { model.dismissRefusal() }
+                    .font(Theme.secondaryEmphasis)
+                    .frame(minHeight: 44)
+            }
+            .onAppear { AccessibilityNotification.Announcement(text).post() }
+        }
+        if let synced = model.lastSyncedAt {
+            TimelineView(.everyMinute) { context in
+                Label(DataAge(from: synced, to: context.date).text, systemImage: "clock")
+                    .font(Theme.secondary)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+}
+
+struct SpendingCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) { content }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+struct SpendingEmptyState: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(title)
+                .font(Theme.screenTitle)
+                .foregroundStyle(Theme.text)
+            Text(text)
+                .font(Theme.body)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 40)
+        .frame(maxWidth: .infinity)
+    }
+}

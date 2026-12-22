@@ -16,6 +16,8 @@ struct WealthManagerApp: App {
                     BankConnectionsFixtureRoot()
                 } else if InvestmentsFixtureRoot.isRequested {
                     InvestmentsFixtureRoot()
+                } else if SpendingFixtureRoot.isRequested {  // `-spendingFixtures`: the spending screen (#38)
+                    SpendingFixtureRoot()
                 } else {
                     root
                 }
