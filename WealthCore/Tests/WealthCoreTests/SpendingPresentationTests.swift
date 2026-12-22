@@ -27,9 +27,10 @@ private let pins = [
 
 private func analysis(
     _ period: SpendingPeriod = .currentMonth, transactions rows: [BankTransaction] = transactions,
-    accounts: [Account] = [account(1), account(2)], book: CategoryBook = sampleBook(pins: pins)
+    accounts: [Account] = [account(1), account(2)], book: CategoryBook = sampleBook(pins: pins), currency: String? = nil
 ) -> SpendingAnalysis {
-    SpendingAnalysis(transactions: rows, accounts: accounts, period: period, book: book, today: today)
+    SpendingAnalysis(
+        transactions: rows, accounts: accounts, period: period, book: book, currency: currency, today: today)
 }
 
 @Suite("Spending screen (#38): periods")
@@ -108,8 +109,43 @@ struct SpendingPresentationTests {
         #expect(p.rows.last?.id == .category("home"))
         #expect(p.slices.map(\.id) == [.category("food"), .uncategorised])
         #expect(abs(p.slices.map(\.fraction).reduce(0, +) - 1) < 0.000_001)
-        // the total is negative: no share, never a wrong one
-        #expect(p.rows.allSatisfy { $0.shareText == nil })
+        // the total is negative and stays the true one; the shares are the donut's
+        #expect(p.totalText == euros(-140))
+        #expect(p.rows.map(\.shareText) == ["75%", "25%", "Refund"])
+    }
+
+    @Test("a net refund: the shares of the list are the parts of the donut, and add up to 100")
+    func sharesWithRefund() {
+        let rows = [
+            bankTx(1, 1, "2026-12-01", -148), bankTx(2, 1, "2026-12-02", -1), bankTx(3, 1, "2026-12-03", 49),
+        ]
+        let p = analysis(transactions: rows, book: sampleBook(pins: [1: "groceries", 3: "home"]))
+            .presentation(side: .spending, locale: us)
+        #expect(p.totalText == euros(100))
+        #expect(p.rows.map(\.title) == ["Food", "Uncategorised", "Home"])
+        #expect(p.rows.map(\.shareText) == ["99.3%", "0.7%", "Refund"])
+        #expect(p.rows.map(\.amountText) == [euros(148), euros(1), euros(-49)])
+        #expect(p.slices.map { ($0.fraction * 1000).rounded() } == [993, 7])
+        #expect(p.chartSummary.contains("Food 99.3%") && p.chartSummary.contains("Home refund \(euros(-49))"))
+        // the income side has no refunds: money that went out of an income category
+        let income = analysis(transactions: rows, book: sampleBook(pins: [1: "salary"]))
+            .presentation(side: .income, locale: us)
+        #expect(income.rows.map(\.shareText) == ["100%", "Paid back"])
+    }
+
+    @Test("sub-categories share their parent, not the whole side")
+    func childShares() {
+        let rows = [
+            bankTx(1, 1, "2026-12-01", -90), bankTx(2, 1, "2026-12-02", -30), bankTx(3, 1, "2026-12-03", 20),
+            bankTx(4, 1, "2026-12-04", -100),
+        ]
+        let a = analysis(
+            transactions: rows, book: sampleBook(pins: [1: "groceries", 2: "food", 3: "restaurants", 4: "home"]))
+        let food = a.detail(.category("food"), side: .spending, locale: us)!
+        #expect(food.shareText == "50% of spending")
+        #expect(food.children.map(\.shareText) == ["75%", "25%", "Refund"])
+        #expect(a.detail(food.children[0].id, side: .spending, locale: us)?.shareText == "75% of Food")
+        #expect(a.detail(food.children[2].id, side: .spending, locale: us)?.shareText == "Refund")
     }
 
     @Test("a tap on the donut names the slice under it")
@@ -120,6 +156,18 @@ struct SpendingPresentationTests {
         #expect(p.slice(at: 0.95) == .category("food"))
         #expect(p.slice(at: 0.99) == .uncategorised && p.slice(at: 1) == .uncategorised)
         #expect(p.slice(at: 1.01) == nil && p.slice(at: -0.1) == nil)
+    }
+
+    @Test("a point of the donut: clockwise from the top, nothing in the hole nor outside the ring")
+    func donutPosition() {
+        func at(_ x: Double, _ y: Double) -> Double? {
+            SpendingPresentation.donutPosition(x: x, y: y, radius: 100, hole: 60)
+        }
+        #expect(at(0, -80) == 0)
+        #expect(abs((at(80, 0) ?? 9) - 0.25) < 0.000_001)
+        #expect(abs((at(0, 80) ?? 9) - 0.5) < 0.000_001)
+        #expect(abs((at(-80, 0) ?? 9) - 0.75) < 0.000_001)
+        #expect(at(10, 10) == nil && at(100, 100) == nil)
     }
 
     @Test("bars: one per month, one segment per category, refunds stacked under zero")
@@ -137,6 +185,12 @@ struct SpendingPresentationTests {
         #expect(december.map(\.end).max() == 760)
         #expect(zip(december, december.dropFirst()).allSatisfy { $0.end == $1.start })
         #expect(p.bars[2].totalText == euros(760))
+        // each month's figures in words: colour is never alone
+        #expect(p.bars[1].segments.map(\.title) == ["Food", "Home"])
+        #expect(p.bars[1].segments.map(\.amountText) == [euros(100), euros(-900)])
+        #expect(p.bars[1].summary == "\(euros(-800)): Food \(euros(100)), Home \(euros(-900))")
+        #expect(p.bars[0].summary == "Nothing")
+        #expect(p.bars[1].segments[0].colorSlot == p.rows.first { $0.title == "Food" }?.colorSlot)
     }
 
     @Test("the chart in one sentence for VoiceOver")
@@ -145,21 +199,55 @@ struct SpendingPresentationTests {
         #expect(text.contains("Home 92.1%") && text.contains("Food 5.9%") && text.contains(euros(760)))
     }
 
-    @Test("one currency: accounts in another one are left out and named, never summed")
+    @Test("one currency at a time, never summed: the one with the most counted transactions first, then the user's")
     func currencies() {
-        let mixed = analysis(
-            transactions: transactions + [bankTx(30, 3, "2026-12-04", -999)],
-            accounts: [account(1), account(2), account(3, currency: "USD")])
-        #expect(mixed.currency == "EUR")
-        let p = mixed.presentation(side: .spending, locale: us)
-        #expect(p.totalText == euros(760))
-        #expect(p.currencyNote == "Accounts in another currency are not counted: USD.")
-        // silent when the other account has nothing in the period
-        let quiet = analysis(accounts: [account(1), account(2), account(3, currency: "USD")])
-        #expect(quiet.presentation(side: .spending, locale: us).currencyNote == nil)
-        // an unknown currency never wins over a known one
+        let accounts = [account(1, currency: "USD"), account(2, currency: "USD"), account(3), account(4, currency: "")]
+        let rows = [
+            bankTx(1, 1, "2026-12-01", -5), bankTx(2, 3, "2026-12-02", -7), bankTx(3, 3, "2026-12-03", -8),
+            bankTx(4, 4, "2026-12-03", -9),
+        ]
+        let mine = analysis(transactions: rows, accounts: accounts)
+        // two accounts in dollars, but the money moves in euros
+        #expect(mine.currency == "EUR" && mine.currencies == ["EUR", "USD", "?"])
+        #expect(mine.presentation(side: .spending, locale: us).totalText == euros(15))
+        let dollars = analysis(transactions: rows, accounts: accounts, currency: "USD")
         #expect(
-            analysis(accounts: [account(1, currency: nil), account(2, currency: nil), account(3)]).currency == "EUR")
+            dollars.presentation(side: .spending, locale: us).totalText == SummaryPresentation.format(5, "USD", us))
+        // a chosen currency that left the accounts: back to the default
+        #expect(analysis(transactions: rows, accounts: accounts, currency: "CHF").currency == "EUR")
+        #expect(analysis().currencies == ["EUR"])
+    }
+
+    @Test("transfers do not make a currency the main one")
+    func currencyCountsWhatCounts() {
+        let accounts = [account(1), account(2), account(3, currency: "USD")]
+        let rows = [
+            bankTx(1, 1, "2026-12-01", -50), bankTx(2, 2, "2026-12-01", 50), bankTx(3, 3, "2026-12-02", -7),
+        ]
+        #expect(analysis(transactions: rows, accounts: accounts).currency == "USD")
+    }
+
+    @Test("the other currencies are named, the unknown one in words; the note on transfers is true")
+    func currencyNotes() {
+        let accounts = [account(1), account(3, currency: "USD"), account(4, currency: nil)]
+        let rows = transactions + [bankTx(30, 3, "2026-12-04", -999), bankTx(31, 4, "2026-12-04", -1)]
+        let p = analysis(transactions: rows, accounts: accounts).presentation(side: .spending, locale: us)
+        #expect(p.totalText == euros(760))
+        #expect(p.currencyNote == "Not counted here: accounts in USD, accounts without a known currency.")
+        #expect(
+            p.transferNote
+                == "Transfers between the accounts counted here are left out. One to an account in another currency "
+                + "counts as spending.")
+        let income = analysis(transactions: rows, accounts: accounts).presentation(side: .income, locale: us)
+        #expect(income.transferNote.hasSuffix("One from an account in another currency counts as income."))
+        // nothing moved there in the period: no note, but the transfer rule still holds
+        let quiet = analysis(accounts: accounts).presentation(side: .spending, locale: us)
+        #expect(quiet.currencyNote == nil && quiet.transferNote == p.transferNote)
+        #expect(
+            analysis().presentation(side: .spending, locale: us).transferNote
+                == "Transfers between the accounts counted here are left out.")
+        #expect(
+            SpendingAnalysis.currencyName("?") == "Unknown currency" && SpendingAnalysis.currencyName("EUR") == "EUR")
     }
 }
 
@@ -172,7 +260,7 @@ struct SpendingDetailTests {
         let detail = a.detail(row.id, side: .spending, locale: us)!
         #expect(detail.title == "Food" && detail.amountText == row.amountText && detail.countText == row.countText)
         #expect(detail.children.map(\.title) == ["Directly in Food", "Groceries"])
-        #expect(detail.children.map(\.id) == [.direct("food"), .category("groceries")])
+        #expect(detail.children.map(\.id) == [.direct("food"), .child("groceries", of: "food")])
         #expect(detail.children.allSatisfy { $0.colorSlot == row.colorSlot })
         #expect(detail.days.map(\.id) == ["2026-12-04", "2026-12-03", "2026-12-02"])
         #expect(detail.days.flatMap(\.rows).count == row.count)
@@ -197,6 +285,27 @@ struct SpendingDetailTests {
                 }
             }
         }
+    }
+
+    @Test("a category that is both a row and a child opens the row that was tapped")
+    func fullPath() {
+        // `middle` sits under `top` and has a child of its own: more than the two levels the backend allows
+        let book = CategoryBook(
+            categories: [
+                UserCategory(id: "top", label: "Top", kind: .spending),
+                UserCategory(id: "middle", label: "Middle", kind: .spending, parent: "top"),
+                UserCategory(id: "leaf", label: "Leaf", kind: .spending, parent: "middle"),
+            ], transactionCategories: [1: "middle", 2: "leaf"])
+        let a = analysis(
+            transactions: [bankTx(1, 1, "2026-12-01", -10), bankTx(2, 1, "2026-12-02", -3)], book: book)
+        let rows = a.presentation(side: .spending, locale: us).rows
+        #expect(rows.map(\.id) == [.category("top"), .category("middle")])
+        let child = a.detail(.category("top"), side: .spending, locale: us)!.children[0]
+        #expect(child.id == .child("middle", of: "top"))
+        #expect(a.detail(child.id, side: .spending, locale: us)?.amountText == euros(10))
+        #expect(a.detail(.category("middle"), side: .spending, locale: us)?.amountText == euros(3))
+        #expect(rows[0].colorSlot == CategoryColor.slot(of: "top"))
+        #expect(rows[1].colorSlot == CategoryColor.slot(of: "middle"))
     }
 
     @Test("uncategorised opens too; a category with nothing left gives none")

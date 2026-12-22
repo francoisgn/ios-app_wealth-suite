@@ -48,8 +48,10 @@ public enum SpendingSide: String, CaseIterable, Sendable, Identifiable {
 public enum SpendingRowID: Hashable, Sendable {
     /// The transactions without a category.
     case uncategorised
-    /// A category, its children included.
+    /// A top-level category, its children included.
     case category(String)
+    /// A child category, by its whole path: a child's id alone may also be a row of its own.
+    case child(String, of: String)
     /// The transactions put on a parent category itself, in none of its children.
     case direct(String)
 }
@@ -60,7 +62,8 @@ public struct SpendingPresentation: Equatable, Sendable {
         public let id: SpendingRowID
         public let title: String
         public let amountText: String
-        /// Of the side's total; nil when that total is not positive.
+        /// Its part of the positive rows it is listed with, as the donut draws them: of the side, or of the parent for
+        /// a sub-category. "Refund" when it is a net refund, which is no part of them.
         public let shareText: String?
         public let count: Int
         /// "3 transactions".
@@ -80,6 +83,9 @@ public struct SpendingPresentation: Equatable, Sendable {
     public struct Bar: Equatable, Sendable, Identifiable {
         public struct Segment: Equatable, Sendable, Identifiable {
             public let id: SpendingRowID
+            public let title: String
+            public let amountText: String
+            public let colorSlot: Int?
             public let start: Double
             /// Below `start`, under zero, when the refunds of the month exceed its spending.
             public let end: Double
@@ -94,6 +100,8 @@ public struct SpendingPresentation: Equatable, Sendable {
         public let totalText: String
         /// In the order of the rows, the empty ones left out.
         public let segments: [Segment]
+        /// The month in words, for VoiceOver: its total, then each category.
+        public let summary: String
     }
 
     public let side: SpendingSide
@@ -115,8 +123,19 @@ public struct SpendingPresentation: Equatable, Sendable {
     public let emptyText: String?
     /// Names the currencies left out, when their accounts moved in the period.
     public let currencyNote: String?
+    /// Which transfers are left out, and which are not.
+    public let transferNote: String
     /// The chart in one sentence, for VoiceOver.
     public let chartSummary: String
+
+    /// How far around the donut a point is, 0 to 1 clockwise from the top; nil in the hole or outside the ring.
+    /// - Parameters: `x` and `y` from the centre, `y` pointing down.
+    public static func donutPosition(x: Double, y: Double, radius: Double, hole: Double) -> Double? {
+        let distance = (x * x + y * y).squareRoot()
+        guard distance >= hole, distance <= radius else { return nil }
+        let turn = atan2(x, -y) / (2 * .pi)
+        return turn < 0 ? turn + 1 : turn
+    }
 
     /// The slice at this distance around the donut, 0 to 1 from its top: what a tap on it means.
     public func slice(at position: Double) -> SpendingRowID? {
@@ -155,6 +174,7 @@ public struct SpendingDetail: Equatable, Sendable {
     public let title: String
     public let periodText: String
     public let amountText: String
+    /// "46.7% of spending", "91.6% of Home", or "Refund".
     public let shareText: String?
     public let countText: String
     public let colorSlot: Int?
@@ -163,10 +183,12 @@ public struct SpendingDetail: Equatable, Sendable {
     public let days: [Day]
 }
 
-/// The figures of one period, both sides: computed once, presented as often as needed.
+/// The figures of one period and one currency, both sides: computed once, presented as often as needed.
 public struct SpendingAnalysis: Sendable {
     /// The currency of the figures (`?` when the banks sent none): amounts are never converted nor mixed.
     public let currency: String
+    /// The currencies of the enabled accounts, the unknown one last.
+    public let currencies: [String]
     let report: CategorySpendingReport
     private let book: CategoryBook
     private let accountNames: [Int: String]
@@ -174,37 +196,47 @@ public struct SpendingAnalysis: Sendable {
 
     /// - Parameters:
     ///   - transactions: every transaction on the phone (`CategorySpending.report`).
-    ///   - accounts: as the backend lists them. The figures cover the enabled ones in the currency most of them have.
+    ///   - accounts: as the backend lists them. The figures cover the enabled ones of one currency.
+    ///   - currency: the user's choice; nil, or one no account has any more, takes the currency with the most counted
+    ///     transactions on the phone, whatever the period, so it does not change from one period to the next.
     public init(
         transactions: [BankTransaction], accounts: [Account], period: SpendingPeriod, book: CategoryBook,
-        today: LocalDay
+        currency chosen: String? = nil, today: LocalDay
     ) {
-        let byCurrency = Dictionary(grouping: accounts.filter { !$0.disabled }) {
-            $0.currency ?? SummaryPresentation.Total.unknownCurrency
+        let groups = Dictionary(grouping: accounts.filter { !$0.disabled }, by: AccountsPresentation.currency)
+        let books = groups.mapValues { accounts in
+            let ledger = MonthlyBalance.Ledger(transactions: transactions, accounts: Set(accounts.map(\.id)))
+            return (ledger: ledger, counted: ledger.counted)
         }
-        // the most accounts first, a known currency before an unknown one, then by name: a stable choice
-        let ranked = byCurrency.sorted { a, b in
-            let unknown = SummaryPresentation.Total.unknownCurrency
-            if (a.key == unknown) != (b.key == unknown) { return b.key == unknown }
-            return a.value.count != b.value.count ? a.value.count > b.value.count : a.key < b.key
+        currencies = NetWorthSeries.ordered(groups.keys)
+        // Strictly more only: of equal currencies the first listed stays.
+        var main = currencies.first
+        for code in currencies {
+            if let best = main, (books[code]?.counted.count ?? 0) > (books[best]?.counted.count ?? 0) { main = code }
         }
-        currency = ranked.first?.key ?? SummaryPresentation.Total.unknownCurrency
-        let scope = AnalysisScope(period: period.scope(today: today))
-        let resolved = scope.resolved(accounts: ranked.first?.value ?? [], today: today)
-        report = CategorySpending.report(transactions: transactions, scope: resolved, book: book, today: today)
-        leftOut = ranked.dropFirst().filter { _, accounts in
-            !scope.resolved(accounts: accounts, today: today).transactions(transactions).isEmpty
-        }.map(\.key).sorted()
+        let shown = chosen.flatMap { groups[$0] == nil ? nil : $0 } ?? main ?? NetWorthSeries.unknownCurrency
+        currency = shown
+        let months = period.scope(today: today).months(today: today)
+        let ledger = books[shown]?.ledger ?? MonthlyBalance.Ledger(transactions: [], accounts: [])
+        report = CategorySpending.report(
+            ledger: ledger, counted: books[shown]?.counted ?? [], from: months.lowerBound, through: months.upperBound,
+            book: book, today: today)
+        leftOut = currencies.filter { code in
+            code != shown && books[code]?.counted.contains { months.contains($0.month) } == true
+        }
         self.book = book
         accountNames = Dictionary(
             accounts.compactMap { account in account.name.map { (account.id, $0) } }, uniquingKeysWith: { $1 })
     }
 
+    /// As the net worth history names it.
+    public static func currencyName(_ code: String) -> String {
+        code == NetWorthSeries.unknownCurrency ? "Unknown currency" : code
+    }
+
     public func presentation(side: SpendingSide, locale: Locale) -> SpendingPresentation {
         let figures = figures(side)
-        let rows = figures.lines.map { row($0, id: Self.id($0), locale: locale) }
-        let positive = zip(rows, figures.lines).filter { $0.1.amount > 0 }
-        let drawn = positive.reduce(Decimal(0)) { $0 + $1.1.amount }
+        let rows = figures.lines.map { row($0, path: Path($0), side: side, locale: locale) }
         let isLong = report.months.count > 1
         let total = SummaryPresentation.format(figures.total, currency, locale)
         let period = periodText(locale)
@@ -217,19 +249,26 @@ public struct SpendingAnalysis: Sendable {
                 : figures.averagePerMonth == nil
                     ? "No complete month in this period yet." : "Average per month, complete months only",
             rows: rows,
-            slices: positive.map { .init(id: $0.0.id, fraction: Self.double($0.1.amount / drawn)) },
-            bars: figures.isEmpty ? [] : bars(figures, locale: locale),
+            slices: zip(rows, figures.lines).compactMap { row, line in
+                guard line.amount > 0, let share = line.share else { return nil }
+                return .init(id: row.id, fraction: Self.double(share / 100))
+            },
+            bars: figures.isEmpty ? [] : bars(figures, rows: rows, locale: locale),
             emptyText: figures.isEmpty ? "No \(side.title.lowercased()) in this period." : nil,
-            currencyNote: leftOut.isEmpty
-                ? nil : "Accounts in another currency are not counted: \(leftOut.joined(separator: ", ")).",
+            currencyNote: currencyNote, transferNote: transferNote(side),
             chartSummary: "\(side.title), \(period), \(total): "
-                + rows.map { "\($0.title) \($0.shareText ?? $0.amountText)" }.joined(separator: ", "))
+                + zip(rows, figures.lines).map { row, line in
+                    line.share == nil
+                        ? "\(row.title) \(Self.refund(side).lowercased()) \(row.amountText)"
+                        : "\(row.title) \(row.shareText ?? row.amountText)"
+                }.joined(separator: ", "))
     }
 
     /// What a row opens; nil when nothing is left behind it (its last transaction went to another category).
     public func detail(_ id: SpendingRowID, side: SpendingSide, locale: Locale) -> SpendingDetail? {
-        guard let line = line(id, in: figures(side)) else { return nil }
-        let row = row(line, id: id, locale: locale)
+        guard let (line, path) = line(id, in: figures(side)) else { return nil }
+        let row = row(line, path: path, side: side, locale: locale)
+        let whole = path.parent.map { book.categories[$0]?.label ?? "" } ?? side.title.lowercased()
         let byDay = Dictionary(grouping: line.transactions) { $0.date.flatMap(LocalDay.init(iso:)) }
         // the engine counts dated transactions only
         let days = byDay.keys.compactMap { $0 }.sorted(by: >).map { day in
@@ -238,12 +277,11 @@ public struct SpendingAnalysis: Sendable {
                 rows: transactionRows(byDay[day] ?? [], locale: locale))
         }
         return SpendingDetail(
-            title: row.title, periodText: periodText(locale), amountText: row.amountText, shareText: row.shareText,
+            title: row.title, periodText: periodText(locale), amountText: row.amountText,
+            shareText: line.share == nil ? row.shareText : row.shareText.map { "\($0) of \(whole)" },
             countText: row.countText, colorSlot: row.colorSlot,
-            children: line.children.map { child in
-                let isDirect = child.category == line.category
-                return self.row(
-                    child, id: isDirect ? .direct(child.category ?? "") : Self.id(child), locale: locale)
+            children: line.children.map {
+                self.row($0, path: Path($0, under: line.category), side: side, locale: locale)
             }, days: days)
     }
 
@@ -253,30 +291,74 @@ public struct SpendingAnalysis: Sendable {
         side == .spending ? report.spending : report.income
     }
 
-    private static func id(_ line: CategoryLine) -> SpendingRowID {
-        line.category.map(SpendingRowID.category) ?? .uncategorised
-    }
+    /// Where a line sits: a row of the side, or one of a parent's.
+    private struct Path {
+        let id: SpendingRowID
+        /// The top-level category it is listed under; nil for a row of the side.
+        let parent: String?
+        /// The category that gives its colour.
+        let top: String?
 
-    private func line(_ id: SpendingRowID, in side: CategorySpendingReport.Side) -> CategoryLine? {
-        switch id {
-        case .uncategorised: return side.lines.first { $0.category == nil }
-        case .category(let category):
-            return side.lines.first { $0.category == category }
-                ?? side.lines.lazy.flatMap(\.children).first { $0.category == category }
-        case .direct(let parent):
-            return side.lines.first { $0.category == parent }?.children.first { $0.category == parent }
+        init(_ line: CategoryLine) {
+            id = line.category.map(SpendingRowID.category) ?? .uncategorised
+            parent = nil
+            top = line.category
+        }
+
+        init(_ child: CategoryLine, under parent: String?) {
+            let parent = parent ?? ""
+            let category = child.category ?? parent
+            id = category == parent ? .direct(parent) : .child(category, of: parent)
+            self.parent = parent
+            top = parent
         }
     }
 
-    private func row(_ line: CategoryLine, id: SpendingRowID, locale: Locale) -> SpendingPresentation.Row {
+    private func line(_ id: SpendingRowID, in side: CategorySpendingReport.Side) -> (CategoryLine, Path)? {
+        func top(_ category: String?) -> CategoryLine? { side.lines.first { $0.category == category } }
+        func child(_ category: String, of parent: String) -> (CategoryLine, Path)? {
+            top(parent)?.children.first { $0.category == category }.map { ($0, Path($0, under: parent)) }
+        }
+        switch id {
+        case .uncategorised: return top(nil).map { ($0, Path($0)) }
+        case .category(let category): return top(category).map { ($0, Path($0)) }
+        case .child(let category, let parent): return child(category, of: parent)
+        case .direct(let parent): return child(parent, of: parent)
+        }
+    }
+
+    private func row(
+        _ line: CategoryLine, path: Path, side: SpendingSide, locale: Locale
+    ) -> SpendingPresentation.Row {
         let name = line.category.flatMap { book.categories[$0]?.label }
         let title: String
-        if case .direct = id { title = "Directly in \(name ?? "")" } else { title = name ?? Self.uncategorised }
+        if case .direct = path.id { title = "Directly in \(name ?? "")" } else { title = name ?? Self.uncategorised }
         return SpendingPresentation.Row(
-            id: id, title: title, amountText: SummaryPresentation.format(line.amount, currency, locale),
-            shareText: line.share.map { PortfolioFormat(locale: locale).share(Self.double($0 / 100)) },
+            id: path.id, title: title, amountText: SummaryPresentation.format(line.amount, currency, locale),
+            shareText: line.share.map { PortfolioFormat(locale: locale).share(Self.double($0 / 100)) }
+                ?? Self.refund(side),
             count: line.count, countText: line.count == 1 ? "1 transaction" : "\(line.count) transactions",
-            colorSlot: line.category.flatMap { book.topLevel(of: $0) }.map { CategoryColor.slot(of: $0.id) })
+            colorSlot: path.top.map(CategoryColor.slot))
+    }
+
+    /// What a row is when more came back than went out, or the reverse for an income.
+    private static func refund(_ side: SpendingSide) -> String { side == .spending ? "Refund" : "Paid back" }
+
+    private var currencyNote: String? {
+        guard !leftOut.isEmpty else { return nil }
+        let names = leftOut.map {
+            $0 == NetWorthSeries.unknownCurrency ? "accounts without a known currency" : "accounts in \($0)"
+        }
+        return "Not counted here: \(names.joined(separator: ", "))."
+    }
+
+    /// Both legs must be in the figures for a transfer to leave them (`balance.transfer-window`).
+    private func transferNote(_ side: SpendingSide) -> String {
+        let rule = "Transfers between the accounts counted here are left out."
+        guard currencies.count > 1 else { return rule }
+        return side == .spending
+            ? rule + " One to an account in another currency counts as spending."
+            : rule + " One from an account in another currency counts as income."
     }
 
     private static let uncategorised = "Uncategorised"
@@ -292,22 +374,31 @@ public struct SpendingAnalysis: Sendable {
         }
     }
 
-    private func bars(_ side: CategorySpendingReport.Side, locale: Locale) -> [SpendingPresentation.Bar] {
+    private func bars(
+        _ side: CategorySpendingReport.Side, rows: [SpendingPresentation.Row], locale: Locale
+    ) -> [SpendingPresentation.Bar] {
         report.months.enumerated().map { index, month in
             // what is spent stacks up from zero, a net refund stacks down from it
             var top = 0.0
             var bottom = 0.0
-            let segments = side.lines.compactMap { line -> SpendingPresentation.Bar.Segment? in
+            let segments = zip(side.lines, rows).compactMap { line, row -> SpendingPresentation.Bar.Segment? in
                 let amount = Self.double(line.monthly[index])
                 guard amount != 0 else { return nil }
                 let start = amount > 0 ? top : bottom
                 if amount > 0 { top += amount } else { bottom += amount }
-                return .init(id: Self.id(line), start: start, end: start + amount)
+                return .init(
+                    id: row.id, title: row.title,
+                    amountText: SummaryPresentation.format(line.monthly[index], currency, locale),
+                    colorSlot: row.colorSlot, start: start, end: start + amount)
             }
+            let total = SummaryPresentation.format(side.monthly[index], currency, locale)
             return SpendingPresentation.Bar(
                 id: month.description, title: Self.text(month, .abbreviated, year: false, locale),
                 fullTitle: Self.text(month, .wide, year: true, locale),
-                totalText: SummaryPresentation.format(side.monthly[index], currency, locale), segments: segments)
+                totalText: total, segments: segments,
+                summary: segments.isEmpty
+                    ? "Nothing"
+                    : "\(total): " + segments.map { "\($0.title) \($0.amountText)" }.joined(separator: ", "))
         }
     }
 

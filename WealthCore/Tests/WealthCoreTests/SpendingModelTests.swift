@@ -24,13 +24,46 @@ private final class HouseholdTransport: Transport, @unchecked Sendable {
     }
 }
 
+/// Holds computations until told.
+private actor Gate {
+    private(set) var passed = 0
+    private var isOpen = true
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var waiting: Int { held.count }
+
+    func pass() async {
+        if !isOpen { await withCheckedContinuation { held.append($0) } }
+        passed += 1
+    }
+
+    func close() { isOpen = false }
+    func letOne() { if !held.isEmpty { held.removeFirst().resume() } }
+    func open() {
+        isOpen = true
+        while !held.isEmpty { letOne() }
+    }
+}
+
+/// Waits for a condition another task makes true, at most a few seconds.
+@MainActor
+private func eventually(_ condition: @MainActor () async -> Bool) async -> Bool {
+    for _ in 0..<5_000 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
+    return await condition()
+}
+
 @MainActor
 private struct Setup {
     let transport = HouseholdTransport()
     let userData: InMemoryCategoryUserData
     let model: SpendingModel
 
-    init(book: CategoryBook = sampleBook(), accountsKnown: Bool = true, isLoaded: Bool = true) async throws {
+    init(
+        book: CategoryBook = sampleBook(), accountsKnown: Bool = true, isLoaded: Bool = true,
+        compute: (@Sendable (SpendingModel.Inputs) async -> SpendingAnalysis)? = nil
+    ) async throws {
         let client = transport.client()
         let accounts = accountsKnown ? try await client.accounts() : nil
         userData = InMemoryCategoryUserData(book: book, hasCategoryData: isLoaded)
@@ -40,7 +73,12 @@ private struct Setup {
             transactions: TransactionsModel(
                 client: client, store: InMemoryTransactionMirrorStore(), timeZone: timeZone("UTC"), now: clock),
             accounts: { accounts }, userData: userData, locale: us, timeZone: timeZone("Europe/Paris"), now: clock,
-            newID: { ids.next() })
+            newID: { ids.next() }, compute: compute ?? SpendingModel.analyse)
+    }
+
+    var periodText: String? {
+        guard case .content(let p) = model.state else { return nil }
+        return p.periodText
     }
 
     /// The current month's rows of the Spending side.
@@ -61,6 +99,7 @@ struct SpendingModelTests {
         #expect(s.rows.map(\.id) == [.uncategorised])
         #expect(s.rows[0].count > 5)
         s.model.period = .year
+        await s.model.settled()
         guard case .content(let year) = s.model.state else { return #expect(Bool(false), "no content") }
         #expect(year.bars.count == 12 && year.averageText != nil)
         s.model.side = .income
@@ -120,6 +159,7 @@ struct SpendingModelTests {
         let detail = s.model.detail(.uncategorised, side: .spending)!
         let id = detail.days[0].rows[0].id
         s.model.recategorise(id, to: "groceries")
+        await s.model.settled()
         #expect(
             s.userData.pending == [
                 Edit(
@@ -131,9 +171,11 @@ struct SpendingModelTests {
         #expect(s.model.detail(.uncategorised, side: .spending)?.days.flatMap(\.rows).contains { $0.id == id } == false)
         // the same choice again, or a category that does not exist: nothing queued
         s.model.recategorise(id, to: "groceries")
+        await s.model.settled()
         s.model.recategorise(id, to: "nope")
         #expect(s.userData.pending.count == 1)
         s.model.recategorise(id, to: nil)
+        await s.model.settled()
         #expect(s.userData.pending.last?.op == .clear)
         #expect(s.rows == [before])
     }
@@ -144,9 +186,11 @@ struct SpendingModelTests {
         await s.model.refresh()
         let id = s.model.detail(.uncategorised, side: .spending)!.days[0].rows[0].id
         s.model.recategorise(id, to: "groceries")
+        await s.model.settled()
         s.userData.settle()
         #expect(s.model.refusal == nil && s.userData.pending.isEmpty)
         s.model.recategorise(id, to: "home")
+        await s.model.settled()
         s.userData.settle(refusing: ["e2": "unknown item"])
         #expect(s.userData.categoryBook.category(of: id)?.id == "groceries")
         #expect(
@@ -162,6 +206,7 @@ struct SpendingModelTests {
         let id = s.model.detail(.uncategorised, side: .spending)!.days[0].rows[0].id
         let draft = CategoryDraft(label: "  Groceries ", kind: .spending)
         #expect(s.model.createCategory(draft, for: id) == nil)
+        await s.model.settled()
         #expect(s.userData.pending.map(\.kind) == ["category", "transaction"])
         let created = s.userData.categoryBook.categories.values.first!
         #expect(created.label == "Groceries" && created.parent == nil)
@@ -171,8 +216,94 @@ struct SpendingModelTests {
         #expect(!s.model.showsFirstCategoryHint)
         // refused: neither the category nor the choice stays
         s.userData.settle(refusing: Dictionary(uniqueKeysWithValues: s.userData.pending.map { ($0.id, "bad value") }))
+        await s.model.settled()
         #expect(s.rows.map(\.id) == [.uncategorised])
         #expect(s.model.refusal == "The backend refused 2 category changes (bad value). The previous values are back.")
+    }
+
+    @Test("a sub-category is created under its parent")
+    func createChild() async throws {
+        let s = try await Setup()
+        #expect(
+            s.model.createCategory(CategoryDraft(label: "Bakery", kind: .spending, parent: "food"), for: nil) == nil)
+        let created = s.model.categoryBook.categories.values.first { $0.label == "Bakery" }
+        #expect(created?.parent == "food")
+        #expect(
+            s.userData.pending.map(\.value) == [
+                .object(["label": .string("Bakery"), "kind": .string("spending"), "parent": .string("food")])
+            ])
+    }
+
+    @Test("a category refused alone: said as such, and it is gone")
+    func categoryRefused() async throws {
+        let s = try await Setup(book: CategoryBook())
+        s.model.createCategory(CategoryDraft(label: "Groceries", kind: .spending), for: nil)
+        s.userData.settle(refusing: [s.userData.pending[0].id: "bad value"])
+        #expect(s.model.refusal == "The backend refused the category (bad value). It is as it was before.")
+        #expect(s.model.categoryBook.categories.isEmpty)
+    }
+
+    @Test("each new category takes a colour the others do not have")
+    func colours() async throws {
+        let s = try await Setup(book: CategoryBook())
+        // ids come as e1, e2…: taken as they come, two of the first seven would share a colour
+        for n in 1...CategoryColor.count {
+            s.model.createCategory(CategoryDraft(label: "Category \(n)", kind: .spending), for: nil)
+        }
+        let slots = s.model.categoryBook.categories.keys.map(CategoryColor.slot)
+        #expect(Set(slots).count == CategoryColor.count)
+    }
+
+    @Test("a slow computation: the figures on screen stay until the new ones, and one that is out of date is dropped")
+    func lateResult() async throws {
+        let gate = Gate()
+        let s = try await Setup(compute: { inputs in
+            await gate.pass()
+            return await SpendingModel.analyse(inputs)
+        })
+        await s.model.refresh()
+        #expect(s.periodText == "December 2026")
+        await gate.close()
+        s.model.period = .year
+        #expect(await eventually { await gate.waiting == 1 })
+        #expect(s.periodText == "December 2026")
+        s.model.period = .previousMonth
+        await gate.letOne()
+        // the year came back after the user had left it: never shown, and the month asked last is computed
+        #expect(await eventually { await gate.waiting == 1 })
+        #expect(s.periodText == "December 2026")
+        await gate.open()
+        await s.model.settled()
+        #expect(s.periodText == "November 2026")
+        #expect(await gate.passed == 3)
+    }
+
+    @Test("a change made elsewhere reaches the figures without asking")
+    func follows() async throws {
+        let s = try await Setup()
+        await s.model.refresh()
+        let id = s.model.detail(.uncategorised, side: .spending)!.days[0].rows[0].id
+        s.userData.enqueue(
+            CategoryEdits.recategorise(
+                [id], to: "home", in: s.userData.categoryBook, madeAt: "2026-12-18T10:00:00Z", newID: { "elsewhere" })!)
+        #expect(await eventually { s.rows.contains { $0.id == .category("home") } })
+    }
+
+    @Test("a refused certificate is told apart: the fix is in the settings")
+    func certificate() async throws {
+        let s = try await Setup()
+        s.transport.failure = .unreachable
+        await s.model.refresh()
+        #expect(!s.model.needsCertificate)
+        s.transport.failure = .certificateRefused
+        await s.model.refresh()
+        #expect(s.model.needsCertificate && s.model.banner != nil)
+        s.transport.failure = .certificateRequired
+        await s.model.refresh()
+        #expect(s.model.needsCertificate)
+        s.transport.failure = nil
+        await s.model.refresh()
+        #expect(!s.model.needsCertificate)
     }
 
     @Test("a draft that is not valid queues nothing")

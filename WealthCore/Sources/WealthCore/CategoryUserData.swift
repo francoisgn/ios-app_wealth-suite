@@ -16,6 +16,8 @@ public protocol CategoryUserData: AnyObject {
     var refusedCategoryEdits: [EditFlushReport.Rejection] { get }
     /// One sentence when the last exchange failed; nil otherwise. Never a host or a body.
     var banner: String? { get }
+    /// That failure, to tell a refused certificate from the rest.
+    var error: APIError? { get }
 
     /// Queues edits, in this order, to be sent when possible. `categoryBook` holds them on return.
     func enqueue(_ edits: [Edit])
@@ -58,6 +60,7 @@ public final class InMemoryCategoryUserData: CategoryUserData {
     public private(set) var refusedCategoryEdits: [EditFlushReport.Rejection] = []
     public let hasCategoryData: Bool
     public var banner: String? { nil }
+    public var error: APIError? { nil }
     private var settled: CategoryBook
 
     public init(book: CategoryBook = CategoryBook(), hasCategoryData: Bool = true) {

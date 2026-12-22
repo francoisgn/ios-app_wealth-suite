@@ -6,6 +6,7 @@ import WealthCore
 struct SpendingDetailView: View {
     let destination: SpendingDestination
     let model: SpendingModel
+    let openSettings: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
     @State private var edited: SpendingDetail.TransactionRow?
 
@@ -13,7 +14,7 @@ struct SpendingDetailView: View {
         let detail = model.detail(destination.row, side: destination.side)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                SpendingNotices(model: model)
+                SpendingNotices(model: model, openSettings: openSettings)
                 if let detail {
                     header(detail)
                     if !detail.children.isEmpty {

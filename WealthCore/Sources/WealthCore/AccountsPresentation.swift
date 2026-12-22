@@ -159,7 +159,7 @@ public struct AccountsPresentation: Equatable, Sendable {
 
     // MARK: figures
 
-    private static func currency(_ account: Account) -> String {
+    static func currency(_ account: Account) -> String {
         let code = account.currency?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return code.isEmpty ? SummaryPresentation.Total.unknownCurrency : code
     }

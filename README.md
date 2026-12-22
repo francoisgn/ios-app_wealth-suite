@@ -71,6 +71,11 @@ The net worth history without a backend (Debug builds only): launch with `-fixtu
 `-fixtureScenario` followed by `history` (default), `startsToday`, `empty`, `unreachable` or `noEndpoint`; all values
 are invented, e.g. `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -screen history`.
 
+The Spending screen in the same way (Debug builds only, invented values, edits kept in memory): `-spendingFixtures`, after
+its options `-spendingScenario` (`categories` by default, `noCategory`, `empty`, `unreachable`, `certificate`, `refused`,
+`refund`, `currencies`), `-spendingPeriod` (`currentMonth`, `previousMonth`, `threeMonths`, `sixMonths`, `year`),
+`-spendingSide income`, `-spendingChart bars` and `-spendingOpen` followed by a category id or `uncategorised`.
+
 ## Quick start
 
 ```bash

@@ -114,8 +114,35 @@ public enum MonthlyBalance {
     public static func report(
         transactions: [BankTransaction], accounts: Set<Int>, from: MonthKey, through: MonthKey, today: LocalDay
     ) -> MonthlyBalanceReport {
-        let rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
-        let transfers = pairTransfers(rows)
+        Ledger(transactions: transactions, accounts: accounts).report(from: from, through: through, today: today)
+    }
+
+    /// The transactions of some accounts, read and paired once: what counts and the balance of any period come from
+    /// it without pairing the transfers again, the costly part.
+    struct Ledger: Sendable {
+        private let rows: [Row]
+        private let transfers: Set<Int>
+
+        init(transactions: [BankTransaction], accounts: Set<Int>) {
+            rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
+            transfers = pairTransfers(rows)
+        }
+
+        /// `MonthlyBalance.counted`.
+        var counted: [Counted] {
+            rows.filter { counts($0, transfers: transfers) }.map {
+                Counted(transaction: $0.transaction, day: $0.day, value: $0.value)
+            }
+        }
+
+        func report(from: MonthKey, through: MonthKey, today: LocalDay) -> MonthlyBalanceReport {
+            MonthlyBalance.report(rows, transfers: transfers, from: from, through: through, today: today)
+        }
+    }
+
+    private static func report(
+        _ rows: [Row], transfers: Set<Int>, from: MonthKey, through: MonthKey, today: LocalDay
+    ) -> MonthlyBalanceReport {
         let current = MonthKey(today)
         let last = min(through, current)
 
@@ -169,11 +196,7 @@ public enum MonthlyBalance {
     /// out; those without an account, a valid date or a value ignored). Transfers are paired over everything given,
     /// so a transfer across a month boundary is left out of both months: filter by month afterwards, not before.
     public static func counted(transactions: [BankTransaction], accounts: Set<Int>) -> [Counted] {
-        let rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
-        let transfers = pairTransfers(rows)
-        return rows.filter { counts($0, transfers: transfers) }.map {
-            Counted(transaction: $0.transaction, day: $0.day, value: $0.value)
-        }
+        Ledger(transactions: transactions, accounts: accounts).counted
     }
 
     /// Whether a row enters income or spending (`docs/DECISIONS.md` › balance.transfer-window, balance.deferred-card).
@@ -202,7 +225,7 @@ public enum MonthlyBalance {
     }
 
     /// A usable transaction of the scope.
-    private struct Row {
+    private struct Row: Sendable {
         let id: Int
         let account: Int
         let day: LocalDay

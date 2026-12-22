@@ -15,6 +15,8 @@ public final class SpendingModel {
 
     public var period = SpendingPeriod.currentMonth
     public var side = SpendingSide.spending
+    /// The currency the user chose; nil, or one no account has any more, shows the main one (`SpendingAnalysis`).
+    public var currency: String?
 
     private let transactions: TransactionsModel
     private let accounts: @MainActor () -> [Account]?
@@ -29,12 +31,24 @@ public final class SpendingModel {
     /// - Parameters:
     ///   - accounts: the last accounts the phone knows; nil when it never had them.
     ///   - newID: gives a new id at each call, for edits and categories (1 to 64 of `A-Z a-z 0-9 _ -`).
-    public init(
+    public convenience init(
         transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
         userData: any CategoryUserData, locale: Locale = .current, timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = Date.init,
         newID: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
+        self.init(
+            transactions: transactions, accounts: accounts, userData: userData, locale: locale, timeZone: timeZone,
+            now: now, newID: newID, compute: Self.analyse)
+    }
+
+    /// - Parameter compute: the computation, for tests that hold it.
+    init(
+        transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
+        userData: any CategoryUserData, locale: Locale, timeZone: TimeZone, now: @escaping @Sendable () -> Date,
+        newID: @escaping () -> String, compute: @escaping @Sendable (Inputs) async -> SpendingAnalysis
+    ) {
+        self.compute = compute
         self.transactions = transactions
         self.accounts = accounts
         self.userData = userData
@@ -50,20 +64,40 @@ public final class SpendingModel {
         guard !transactions.mirror.isEmpty || transactions.lastSyncedAt != nil else {
             return transactions.isLoading || !hasTried ? .loading : .unavailable("Pull down to try again.")
         }
-        guard let analysis else {
+        guard accounts() != nil else {
             return .unavailable("Your accounts are not loaded yet. Refresh the Summary first.")
         }
+        // The first figures are on their way; later ones replace those on screen when they are ready.
+        guard let analysis = computed?.analysis else { return .loading }
         return .content(analysis.presentation(side: side, locale: locale))
     }
 
+    /// The currencies to choose from, and the one shown; a choice is worth offering from two on.
+    public var currencies: [String] { computed?.analysis.currencies ?? [] }
+    public var shownCurrency: String { computed?.analysis.currency ?? NetWorthSeries.unknownCurrency }
+
     /// What a row of `side` opens; nil when nothing is left behind it.
     public func detail(_ row: SpendingRowID, side: SpendingSide) -> SpendingDetail? {
-        analysis?.detail(row, side: side, locale: locale)
+        guard let computed else { return nil }
+        if let last = lastDetail, last.version == computed.version, last.row == row, last.side == side {
+            return last.detail
+        }
+        let detail = computed.analysis.detail(row, side: side, locale: locale)
+        lastDetail = (computed.version, row, side, detail)
+        return detail
     }
 
     /// Why the transactions may be old, else why the categories may be or why edits still wait; nil after a successful
     /// refresh.
     public var banner: String? { transactions.banner ?? userData.banner }
+
+    /// The backend answered that the certificate is missing or refused: the fix is in the settings (#38).
+    public var needsCertificate: Bool {
+        switch transactions.error ?? userData.error {
+        case .certificateRequired?, .certificateRefused?: true
+        default: false
+        }
+    }
 
     /// When the transactions were last brought up to date.
     public var lastSyncedAt: Date? { transactions.lastSyncedAt }
@@ -82,6 +116,7 @@ public final class SpendingModel {
         await userData.refresh()
         await feed.value
         hasTried = true
+        await settled()
     }
 
     // MARK: Categories
@@ -138,28 +173,78 @@ public final class SpendingModel {
 
     // MARK: The figures
 
-    private struct Inputs: Equatable {
+    /// Everything the figures depend on.
+    struct Inputs: Equatable, Sendable {
         let mirror: TransactionMirror
         let accounts: [Account]
         let period: SpendingPeriod
+        let currency: String?
         let book: CategoryBook
         let today: LocalDay
     }
 
-    /// The last figures and what they were computed from: a redraw, the other side or a detail computes nothing.
-    @ObservationIgnored private var computed: (inputs: Inputs, analysis: SpendingAnalysis)?
+    /// The figures on screen: the last ones computed, kept until the next are ready.
+    private var computed: (version: Int, analysis: SpendingAnalysis)?
+    /// What `computed` was computed from.
+    @ObservationIgnored private var computedInputs: Inputs?
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var isFollowing = false
+    /// The detail shown last: a redraw does not lay out hundreds of transactions again.
+    @ObservationIgnored private var lastDetail:
+        (version: Int, row: SpendingRowID, side: SpendingSide, detail: SpendingDetail?)?
+    @ObservationIgnored private let compute: @Sendable (Inputs) async -> SpendingAnalysis
+
+    /// Off the main actor: reading a year of transactions and pairing the transfers takes several frames.
+    nonisolated static func analyse(_ inputs: Inputs) async -> SpendingAnalysis {
+        await Task.detached(priority: .userInitiated) {
+            SpendingAnalysis(
+                transactions: inputs.mirror.transactions, accounts: inputs.accounts, period: inputs.period,
+                book: inputs.book, currency: inputs.currency, today: inputs.today)
+        }.value
+    }
 
     /// nil while the accounts are not known.
-    private var analysis: SpendingAnalysis? {
+    private var inputs: Inputs? {
         guard let accounts = accounts() else { return nil }
-        let inputs = Inputs(
-            mirror: transactions.mirror, accounts: accounts, period: period, book: userData.categoryBook,
-            today: LocalDay(now(), in: timeZone))
-        if let computed, computed.inputs == inputs { return computed.analysis }
-        let analysis = SpendingAnalysis(
-            transactions: inputs.mirror.transactions, accounts: accounts, period: period, book: inputs.book,
-            today: inputs.today)
-        computed = (inputs, analysis)
-        return analysis
+        return Inputs(
+            mirror: transactions.mirror, accounts: accounts, period: period, currency: currency,
+            book: userData.categoryBook, today: LocalDay(now(), in: timeZone))
+    }
+
+    /// Computes what changed, and again at every later change of the inputs: the period, an edit, a pull.
+    private func follow() {
+        update()
+        guard !isFollowing else { return }
+        isFollowing = true
+        withObservationTracking {
+            _ = inputs
+        } onChange: { [weak self] in
+            // Called before the change is made: read it afterwards.
+            Task { @MainActor in
+                self?.isFollowing = false
+                self?.follow()
+            }
+        }
+    }
+
+    /// One computation at a time. A result that is out of date when it lands is dropped and the current one computed.
+    private func update() {
+        guard worker == nil, inputs != computedInputs else { return }
+        let compute = compute
+        worker = Task { [weak self] in
+            while let wanted = self?.inputs, wanted != self?.computedInputs {
+                let analysis = await compute(wanted)
+                guard let self, wanted == self.inputs else { continue }
+                self.computedInputs = wanted
+                self.computed = ((self.computed?.version ?? 0) + 1, analysis)
+            }
+            self?.worker = nil
+        }
+    }
+
+    /// Waits until the figures are those of the current inputs.
+    func settled() async {
+        follow()
+        while let worker { await worker.value }
     }
 }

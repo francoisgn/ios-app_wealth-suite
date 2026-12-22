@@ -9,7 +9,8 @@ public struct CategoryLine: Equatable, Sendable {
     public let amount: Decimal
     /// Number of transactions behind the row.
     public let count: Int
-    /// `amount` as a percentage of its side's total; nil when that total is not positive.
+    /// `amount` as a percentage of the positive rows beside it (its side's, or its parent's for a child): what a
+    /// donut of them draws. Nil for a net refund, which is no part of a whole.
     public let share: Decimal?
     /// `amount` month by month, aligned with `CategorySpendingReport.months`.
     public let monthly: [Decimal]
@@ -62,24 +63,31 @@ public enum CategorySpending {
     public static func report(
         transactions: [BankTransaction], scope: AnalysisScope.Resolved, book: CategoryBook, today: LocalDay
     ) -> CategorySpendingReport {
+        let ledger = MonthlyBalance.Ledger(transactions: transactions, accounts: scope.accounts)
+        return report(
+            ledger: ledger, counted: ledger.counted, from: scope.from, through: scope.through, book: book, today: today)
+    }
+
+    /// The same from a ledger already read, `counted` being its own.
+    static func report(
+        ledger: MonthlyBalance.Ledger, counted entries: [MonthlyBalance.Counted], from: MonthKey, through: MonthKey,
+        book: CategoryBook, today: LocalDay
+    ) -> CategorySpendingReport {
         var months: [MonthKey] = []
-        var cursor: MonthKey? = scope.from
-        let last = min(scope.through, MonthKey(today))
+        var cursor: MonthKey? = from
+        let last = min(through, MonthKey(today))
         while let month = cursor, month <= last {
             months.append(month)
             cursor = month.next
         }
         // spending.average: the months the monthly balance counts, the current one left out
         let complete = Set(
-            MonthlyBalance.report(
-                transactions: transactions, accounts: scope.accounts, from: scope.from, through: scope.through,
-                today: today
-            ).months.filter(\.isCounted).map(\.month))
+            ledger.report(from: from, through: through, today: today).months.filter(\.isCounted).map(\.month))
         let counted = months.map { complete.contains($0) }
         let index = Dictionary(uniqueKeysWithValues: months.enumerated().map { ($0.element, $0.offset) })
 
         var sides: [UserCategory.Kind: [String?: [String?: Bucket]]] = [.spending: [:], .income: [:]]
-        for entry in MonthlyBalance.counted(transactions: transactions, accounts: scope.accounts) {
+        for entry in entries {
             guard let position = index[entry.month] else { continue }
             let category = book.category(of: entry.transaction.id)
             let top = category.flatMap { book.topLevel(of: $0.id) }
@@ -131,23 +139,26 @@ public enum CategorySpending {
             whole.add(bucket)
             merged.append((id, bucket, parts))
         }
-        let total = whole.amount
-        func line(_ id: String?, _ bucket: Bucket, children: [CategoryLine]) -> CategoryLine {
+        /// - Parameter drawn: the positive amounts of the rows it is listed with, added up.
+        func line(_ id: String?, _ bucket: Bucket, of drawn: Decimal, children: [CategoryLine]) -> CategoryLine {
             CategoryLine(
                 category: id, amount: bucket.amount, count: bucket.entries.count,
-                share: total > 0 ? bucket.amount * 100 / total : nil, monthly: bucket.monthly,
+                share: bucket.amount >= 0 && drawn > 0 ? bucket.amount * 100 / drawn : nil, monthly: bucket.monthly,
                 averagePerMonth: average(bucket.monthly), children: children,
                 transactions: bucket.entries.sorted { ($0.day, $0.transaction.id) > ($1.day, $1.transaction.id) }
                     .map(\.transaction))
         }
+        func positive(_ buckets: some Sequence<Bucket>) -> Decimal { buckets.reduce(0) { $0 + max($1.amount, 0) } }
+        let drawn = positive(merged.map(\.bucket))
         let lines = merged.map { top in
             // a category used alone needs no second level
             let split = top.parts.keys.contains { $0 != top.id }
-            let children = split ? sorted(top.parts.map { line($0.key, $0.value, children: []) }) : []
-            return line(top.id, top.bucket, children: children)
+            let parts = positive(top.parts.values)
+            let children = split ? sorted(top.parts.map { line($0.key, $0.value, of: parts, children: []) }) : []
+            return line(top.id, top.bucket, of: drawn, children: children)
         }
         return CategorySpendingReport.Side(
-            total: total, monthly: whole.monthly, averagePerMonth: average(whole.monthly),
+            total: whole.amount, monthly: whole.monthly, averagePerMonth: average(whole.monthly),
             lines: sorted(lines))
     }
 

@@ -13,19 +13,22 @@ struct SpendingDestination: Hashable {
 /// caller owns the `NavigationStack`.
 struct SpendingView: View {
     @Bindable var model: SpendingModel
+    /// Opens the app's settings, offered when the certificate is missing or refused; nil offers nothing.
+    let openSettings: (() -> Void)?
     @State private var chart: SpendingChartStyle
     @State private var isCreating = false
 
     /// - Parameter chart: the chart shown first; the donut, except in the fixtures.
-    init(model: SpendingModel, chart: SpendingChartStyle = .donut) {
+    init(model: SpendingModel, chart: SpendingChartStyle = .donut, openSettings: (() -> Void)? = nil) {
         self.model = model
+        self.openSettings = openSettings
         _chart = State(initialValue: chart)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                SpendingNotices(model: model)
+                SpendingNotices(model: model, openSettings: openSettings)
                 Picker("Spending or income", selection: $model.side) {
                     ForEach(SpendingSide.allCases) { Text($0.title).tag($0) }
                 }
@@ -39,7 +42,7 @@ struct SpendingView: View {
         .background(Theme.background)
         .navigationTitle("Spending")
         .navigationDestination(for: SpendingDestination.self) { destination in
-            SpendingDetailView(destination: destination, model: model)
+            SpendingDetailView(destination: destination, model: model, openSettings: openSettings)
         }
         .refreshable { await model.refresh() }
         .task { await model.refresh() }
@@ -61,8 +64,10 @@ struct SpendingView: View {
             SpendingEmptyState(title: "No data yet", text: text)
         case .content(let spending):
             SpendingCard {
-                SpendingHeader(spending: spending)
-                if spending.emptyText == nil { SpendingChart(spending: spending, style: $chart) }
+                SpendingHeader(spending: spending, model: model)
+                if spending.emptyText == nil {
+                    SpendingChart(spending: spending, currency: model.shownCurrency, style: $chart)
+                }
             }
             if let empty = spending.emptyText {
                 SpendingEmptyState(title: empty, text: "Choose another period, or pull down to refresh.")
@@ -74,7 +79,7 @@ struct SpendingView: View {
                         .foregroundStyle(Theme.textSecondary)
                         .accessibilityAddTraits(.isHeader)
                     SpendingRows(rows: spending.rows, side: spending.side)
-                    Text("Transfers between your own accounts are not counted.")
+                    Text(spending.transferNote)
                         .font(Theme.secondary)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -146,8 +151,25 @@ private struct SpendingPeriodPicker: View {
 /// The period, its total, and the monthly average beside it on a longer period.
 private struct SpendingHeader: View {
     let spending: SpendingPresentation
+    @Bindable var model: SpendingModel
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // As on the net worth history: the figures are in one currency, the menu gives the others.
+            if model.currencies.count > 1 {
+                Picker("Currency", selection: Binding(get: { model.shownCurrency }, set: { model.currency = $0 })) {
+                    ForEach(model.currencies, id: \.self) { Text(SpendingAnalysis.currencyName($0)).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .tint(Theme.textSecondary)
+                // The menu's own padding, so its text lines up with the rest.
+                .padding(.leading, -12)
+            }
+            figures
+        }
+    }
+
+    private var figures: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(spending.periodText)
                 .font(Theme.cardTitle)
@@ -185,9 +207,12 @@ enum SpendingChartStyle: String, CaseIterable, Identifiable {
 /// shares are in the list below: colour is never the only information.
 private struct SpendingChart: View {
     let spending: SpendingPresentation
+    let currency: String
     @Binding var style: SpendingChartStyle
-    @State private var angle: Double?
+    private static let holeRatio = 0.6
     @State private var selected: SpendingRowID?
+    /// The id of the month chosen in the bars.
+    @State private var selectedMonth: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -203,12 +228,16 @@ private struct SpendingChart: View {
                     donut
                     selection
                 }
-            case .bars: bars
+            case .bars:
+                bars
+                monthFigures
             }
         }
-        // The slice chosen in one period or side says nothing about another.
-        .onChange(of: spending.periodText) { selected = nil }
-        .onChange(of: spending.side) { selected = nil }
+        // What was chosen in one period, side or currency says nothing about another.
+        .onChange(of: [spending.periodText, spending.side.rawValue, currency]) {
+            selected = nil
+            selectedMonth = nil
+        }
     }
 
     private func color(_ id: SpendingRowID) -> Color {
@@ -217,16 +246,26 @@ private struct SpendingChart: View {
 
     private var donut: some View {
         Chart(spending.slices) { slice in
-            SectorMark(angle: .value("Share", slice.fraction), innerRadius: .ratio(0.6), angularInset: 1.5)
+            SectorMark(angle: .value("Share", slice.fraction), innerRadius: .ratio(Self.holeRatio), angularInset: 1.5)
                 .cornerRadius(3)
                 .foregroundStyle(color(slice.id))
                 .opacity(selected == nil || selected == slice.id ? 1 : 0.35)
         }
         .chartLegend(.hidden)
-        .chartAngleSelection(value: $angle)
-        .onChange(of: angle) { _, position in
-            // The chart clears its value when the finger lifts; the slice stays chosen.
-            if let position { selected = spending.slice(at: position) }
+        // Not `chartAngleSelection`: it can take a drag meant to scroll the screen.
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard let plot = proxy.plotFrame.map({ geometry[$0] }) else { return }
+                        let radius = min(plot.width, plot.height) / 2
+                        // A tap in the hole or beside the ring lets go of the slice.
+                        selected = SpendingPresentation.donutPosition(
+                            x: location.x - plot.midX, y: location.y - plot.midY, radius: radius,
+                            hole: radius * Self.holeRatio
+                        ).flatMap(spending.slice)
+                    }
+            }
         }
         .frame(height: 210)
         .accessibilityElement(children: .ignore)
@@ -252,8 +291,9 @@ private struct SpendingChart: View {
                         x: .value("Month", bar.title), yStart: .value("From", segment.start),
                         yEnd: .value("To", segment.end)
                     )
-                    .foregroundStyle(color(segment.id))
+                    .foregroundStyle(InvestmentsPalette.color(categorySlot: segment.colorSlot))
                     .cornerRadius(3)
+                    .opacity(selectedMonth == nil || selectedMonth == bar.id ? 1 : 0.35)
                 }
             }
         }
@@ -269,13 +309,68 @@ private struct SpendingChart: View {
             }
         }
         .chartLegend(.hidden)
+        // Not `chartXSelection`: it wants a press held in place, a plain tap does nothing.
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard let plot = proxy.plotFrame.map({ geometry[$0] }),
+                            let title: String = proxy.value(atX: location.x - plot.minX)
+                        else { return }
+                        selectedMonth = spending.bars.first { $0.title == title }?.id
+                    }
+            }
+        }
         .frame(height: 210)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(spending.side.title) by month: "
-                + spending.bars.map { "\($0.fullTitle) \($0.totalText)" }.joined(separator: ", ")
-        )
-        .accessibilityAddTraits(.isImage)
+        .accessibilityLabel("\(spending.side.title) by month")
+        // One element per month, with its figures in words.
+        .accessibilityChildren {
+            HStack {
+                ForEach(spending.bars) { bar in
+                    Rectangle().accessibilityLabel(bar.fullTitle).accessibilityValue(bar.summary)
+                }
+            }
+        }
+    }
+
+    /// The figures of the chosen month, by category: colour is not the only way to read a bar.
+    @ViewBuilder private var monthFigures: some View {
+        if let bar = spending.bars.first(where: { $0.id == selectedMonth }) {
+            VStack(alignment: .leading, spacing: 10) {
+                pair(Text(bar.fullTitle), bar.totalText)
+                    .font(Theme.bodyEmphasis)
+                ForEach(bar.segments) { segment in
+                    pair(
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            CategoryDot(slot: segment.colorSlot)
+                            Text(segment.title)
+                        }, segment.amountText
+                    )
+                    .font(Theme.secondary)
+                }
+            }
+            .foregroundStyle(Theme.text)
+        } else {
+            note("Tap a month to see its categories.").accessibilityHidden(true)
+        }
+    }
+
+    /// A name and its amount, one above the other when the text size asks for it.
+    private func pair(_ name: some View, _ amount: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                name
+                Spacer(minLength: 8)
+                Text(amount).monospacedDigit()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                name
+                Text(amount).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func note(_ text: String) -> some View {
@@ -375,9 +470,21 @@ struct CategoryDot: View {
 /// What went wrong, above the figures: the transactions that may be old, the edits the backend refused.
 struct SpendingNotices: View {
     let model: SpendingModel
+    let openSettings: (() -> Void)?
 
     var body: some View {
-        if let text = model.banner { AccountsBanner(text: text, systemImage: "wifi.exclamationmark") }
+        if let text = model.banner {
+            VStack(alignment: .leading, spacing: 4) {
+                AccountsBanner(
+                    text: text,
+                    systemImage: model.needsCertificate ? "exclamationmark.triangle" : "wifi.exclamationmark")
+                if model.needsCertificate, let openSettings {
+                    Button("Open Settings", action: openSettings)
+                        .font(Theme.secondaryEmphasis)
+                        .frame(minHeight: 44)
+                }
+            }
+        }
         if let text = model.refusal {
             VStack(alignment: .leading, spacing: 4) {
                 AccountsBanner(text: text, systemImage: "exclamationmark.triangle")

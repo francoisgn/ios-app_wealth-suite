@@ -5,7 +5,8 @@
     /// The spending screen (#38) on the synthetic household, for simulator screenshots (`-spendingFixtures`; put it
     /// after the options below, or it is read as their value). Nothing is sent or written; edits stay in memory.
     /// `-spendingScenario <name>`: `categories` (default), `noCategory` (a new user), `empty` (no transaction),
-    /// `unreachable`, `refused` (the backend refused an edit). `-spendingPeriod <SpendingPeriod>`,
+    /// `unreachable`, `certificate` (refused, with "Open Settings"), `refused` (the backend refused an edit),
+    /// `refund` (a category with a net refund), `currencies` (an account in dollars, one without a currency). `-spendingPeriod <SpendingPeriod>`,
     /// `-spendingSide income`, `-spendingChart bars`, `-spendingOpen <category id>|uncategorised` (its transactions),
     /// and with `-spendingOpen`, `-spendingSheet picker|new` (a simulator screenshot cannot tap).
     struct SpendingFixtureRoot: View {
@@ -15,18 +16,22 @@
 
         @State private var model: SpendingModel?
         @State private var path: [SpendingDestination] = []
+        @State private var showsSettings = false
         @State private var sheetRow: SpendingDetail.TransactionRow?
 
         var body: some View {
             NavigationStack(path: $path) {
                 if let model {
-                    SpendingView(model: model, chart: Self.option("spendingChart") == "bars" ? .bars : .donut)
+                    SpendingView(
+                        model: model, chart: Self.option("spendingChart") == "bars" ? .bars : .donut,
+                        openSettings: { showsSettings = true })
                 } else {
                     ProgressView()
                 }
             }
             .tint(.accentColor)
             .task { await start() }
+            .sheet(isPresented: $showsSettings) { Text("The app's settings open here.") }
             .sheet(item: $sheetRow) { row in
                 if let model, Self.option("spendingSheet") == "new" {
                     NavigationStack {
@@ -78,12 +83,14 @@
                 UserCategory(id: "salary", label: "Salary", kind: .income),
                 UserCategory(id: "partner", label: "Partner's share", kind: .income),
             ]
-            let wordings = [
+            let known = [
                 "ECHEANCE PRET": "mortgage", "FOURNISSEUR ENERGIE": "energy", "ASSURANCE HABITATION": "insurance",
                 "SUPERMARCHE": "groceries", "PLATEFORME VIDEO": "leisure", "OPERATEUR MOBILE": "phone",
                 "GRAND ACHAT": "home", "SALAIRE": "salary", "PARTENAIRE": "partner", "CB COMMERCE 1": "cards",
                 "CB COMMERCE 2": "leisure",
             ]
+            var wordings = known
+            if option("spendingScenario") == "refund" { wordings["PARTENAIRE"] = "insurance" }
             var pins: [Int: String] = [:]
             for row in rows {
                 pins[row.id] = wordings.first { row.wording?.contains($0.key) == true }?.value
@@ -101,13 +108,30 @@
             return APIClient(baseURL: url, transport: SpendingFixtureTransport(), hasIdentity: { true })
         }
 
+        /// The joint account in dollars, the Livret A without a currency.
+        private static func withCurrencies(_ body: Data) -> Data {
+            guard var json = try? JSONSerialization.jsonObject(with: body) as? [String: [[String: Any]]],
+                let accounts = json["accounts"]
+            else { return body }
+            json["accounts"] = accounts.map { account in
+                var account = account
+                if account["id"] as? Int == 102 { account["currency"] = "USD" }
+                if account["id"] as? Int == 103 { account["currency"] = NSNull() }
+                return account
+            }
+            return (try? JSONSerialization.data(withJSONObject: json)) ?? body
+        }
+
         func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
             let isFeed = request.url.path == "/api/transactions/feed"
             if isFeed && scenario == "unreachable" { throw .unreachable }
+            if isFeed && scenario == "certificate" { throw .certificateRefused }
             if isFeed && scenario == "empty" {
                 return HTTPReply(status: 200, body: Data(#"{"rows": [], "next": 0, "more": false, "latest": 0}"#.utf8))
             }
-            return try await FixtureTransport().send(request)
+            let reply = try await FixtureTransport().send(request)
+            guard scenario == "currencies", request.url.path == "/api/accounts" else { return reply }
+            return HTTPReply(status: reply.status, body: Self.withCurrencies(reply.body))
         }
     }
 #endif

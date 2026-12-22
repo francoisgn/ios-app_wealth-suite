@@ -76,14 +76,18 @@ struct SpendingUserDataTests {
         await h.model.refresh()
         let id = try #require(h.firstUncategorised)
         h.model.recategorise(id, to: "groceries")
+        await h.model.settled()
         #expect(h.rows.first { $0.id == .category("groceries") }?.count == 1)
         await h.session.userData.finishSync()
+        await h.model.settled()
         #expect(h.session.userData.pendingCount == 0 && h.model.refusal == nil)
         await h.model.refresh()
         #expect(h.model.categoryBook.transactionCategories == [id: "groceries"])
         h.model.recategorise(id, to: nil)
+        await h.model.settled()
         #expect(h.model.categoryBook.transactionCategories.isEmpty)
         await h.session.userData.finishSync()
+        await h.model.settled()
         await h.model.refresh()
         #expect(h.rows.map(\.id) == [.uncategorised])
     }
@@ -95,7 +99,9 @@ struct SpendingUserDataTests {
         let id = try #require(h.firstUncategorised)
         h.transport.editsStatus = 503
         h.model.recategorise(id, to: "home")
+        await h.model.settled()
         await h.session.userData.finishSync()
+        await h.model.settled()
         #expect(h.rows.contains { $0.id == .category("home") })
         #expect(h.model.banner?.contains("Your changes are kept and sent again at the next refresh.") == true)
         h.transport.editsStatus = nil
@@ -109,14 +115,18 @@ struct SpendingUserDataTests {
         await h.model.refresh()
         let id = try #require(h.firstUncategorised)
         h.model.recategorise(id, to: "groceries")
+        await h.model.settled()
         await h.session.userData.finishSync()
+        await h.model.settled()
         try await h.transport.otherDevice([
             Edit(
                 id: "gone", kind: "category", item: .string("home"), field: "data", op: .clear, value: nil,
                 madeAt: "2026-12-09T11:00:00Z")
         ])
         h.model.recategorise(id, to: "home")
+        await h.model.settled()
         await h.session.userData.finishSync()
+        await h.model.settled()
         #expect(h.model.categoryBook.category(of: id)?.id == "groceries")
         #expect(
             h.model.refusal
@@ -130,6 +140,7 @@ struct SpendingUserDataTests {
         let h = try await Household()
         h.session.userData.enqueue([loanTypeEdit("l1", "mortgage", account: 101)])  // a current account
         await h.session.userData.finishSync()
+        await h.model.settled()
         #expect(h.session.userData.rejections.count == 1)
         #expect(h.model.refusal == nil)
         h.model.dismissRefusal()
@@ -144,6 +155,7 @@ struct SpendingUserDataTests {
         let sent = h.transport.sentBatches.count
         #expect(h.model.createCategory(CategoryDraft(label: "Leisure", kind: .spending), for: id) == nil)
         await h.session.userData.finishSync()
+        await h.model.settled()
         #expect(h.transport.sentBatches.count == sent + 1 && h.model.refusal == nil)
         await h.model.refresh()
         #expect(h.model.categoryBook.category(of: id)?.label == "Leisure")
