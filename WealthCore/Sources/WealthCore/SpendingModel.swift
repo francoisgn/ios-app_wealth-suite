@@ -61,8 +61,9 @@ public final class SpendingModel {
         analysis?.detail(row, side: side, locale: locale)
     }
 
-    /// Why the transactions may be old; nil after a successful refresh.
-    public var banner: String? { transactions.banner }
+    /// Why the transactions may be old, else why the categories may be or why edits still wait; nil after a successful
+    /// refresh.
+    public var banner: String? { transactions.banner ?? userData.banner }
 
     /// When the transactions were last brought up to date.
     public var lastSyncedAt: Date? { transactions.lastSyncedAt }
@@ -76,9 +77,10 @@ public final class SpendingModel {
 
     /// Pulls the transactions and the user data. The accounts are the Summary's: it refreshes them.
     public func refresh() async {
-        async let feed: Void = transactions.refresh()
-        async let own: Void = userData.refresh()
-        _ = await (feed, own)
+        // Side by side: neither waits for the other.
+        let feed = Task { await transactions.refresh() }
+        await userData.refresh()
+        await feed.value
         hasTried = true
     }
 
