@@ -8,6 +8,7 @@
     /// summary while `/api/accounts` answers 503), `unreachable`. `attention` and `allGood` serve a 24-month synthetic
     /// household on every `GET` route (`SyntheticBackend`, #53). `twoBanks` (#123): two banks with accounts, one of
     /// them needing a repair, and a third in its first sync with no account yet, for the per-bank accounts screen.
+    /// `noEndpoint` (#16): `allGood` from a backend without the balance history route, so the summary has no history entry.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
 
@@ -22,7 +23,9 @@
             if scenario == "unreachable" { throw .unreachable }
             let path = request.url.path
             if path == "/api/sync" { return HTTPReply(status: 202, body: Data(#"{"syncing": [1, 2, 3]}"#.utf8)) }
-            if scenario == "attention" || scenario == "allGood" {
+            if scenario == "attention" || scenario == "allGood"
+                || (scenario == "noEndpoint" && path != "/api/balances/history")
+            {
                 let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
                 let reply = Self.household(attention: scenario == "attention").reply(path: path, query: query)
@@ -34,6 +37,8 @@
                 // `accountsUnavailable`: the summary answers, the accounts do not (summary.accounts-fallback).
                 return scenario == "accountsUnavailable"
                     ? HTTPReply(status: 503, body: Data()) : HTTPReply(status: 200, body: Data(accounts.utf8))
+            // No position without a household: the empty state of Investments (#32).
+            case "/api/investments": return HTTPReply(status: 200, body: Data(#"{"investments": []}"#.utf8))
             default: return HTTPReply(status: 404, body: Data())
             }
         }

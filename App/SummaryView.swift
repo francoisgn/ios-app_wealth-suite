@@ -14,10 +14,16 @@ struct SummaryView: View {
     let accounts: AccountsModel
     /// The phone's copy of the transactions, for the account screens (#134).
     let transactions: TransactionsModel
+    /// Pushed by the "Investments" entry (#32).
+    let investments: InvestmentsModel
+    /// Pushed by the "Net worth history" entry (#16), hidden while `isOffered` is false.
+    let history: NetWorthHistoryModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
         case banks
+        case investments
+        case history
     }
     #if DEBUG
         /// `-openSettings` launch argument: opens the settings sheet at once, for simulator screenshots.
@@ -63,6 +69,8 @@ struct SummaryView: View {
                 switch destination {
                 case .accounts: AccountsView(model: accounts)
                 case .banks: BankConnectionsView(model: banks)
+                case .investments: InvestmentsView(model: investments)
+                case .history: NetWorthHistoryView(model: history)
                 }
             }
             // A tap on a bank in Banks (#123).
@@ -161,7 +169,7 @@ struct SummaryView: View {
                         + "Powens sync, usually within minutes of connecting a bank.")
             } else {
                 TotalsCard(presentation: presentation, model: model)
-                BrowseCard()
+                BrowseCard(showsHistory: history.isOffered)
                 AttentionCard(presentation: presentation, pending: model.pending)
             }
         } else if model.isLoading {
@@ -402,13 +410,22 @@ private struct AttentionCard: View {
     }
 }
 
-/// The two screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
+/// The screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
 private struct BrowseCard: View {
+    /// False on a backend without the balance history endpoint (#16).
+    let showsHistory: Bool
+
     var body: some View {
         Card {
             link("Accounts", systemImage: "list.bullet.rectangle", .accounts)
             Divider()
             link("Banks", systemImage: "building.columns", .banks)
+            Divider()
+            link("Investments", systemImage: "chart.pie", .investments)
+            if showsHistory {
+                Divider()
+                link("Net worth history", systemImage: "chart.line.uptrend.xyaxis", .history)
+            }
         }
     }
 
