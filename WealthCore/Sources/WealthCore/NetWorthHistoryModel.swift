@@ -88,8 +88,11 @@ public final class NetWorthHistoryModel {
 
     /// Asks the backend only while it is not known to have the endpoint: called after every summary refresh, it tells
     /// whether to offer the screen without the user opening it. Once a pull succeeded the screen does its own.
-    public func refreshIfUnknown() async {
+    /// - Parameter isPolling: a poll tick of the summary, which asks only while nothing was answered. After a 404 or
+    ///   another error, the next appearance of the summary or the user's next refresh asks again.
+    public func refreshIfUnknown(isPolling: Bool) async {
         guard !hasSynced || !isAvailable else { return }
+        if isPolling, !isAvailable || error != nil { return }
         await refresh()
     }
 

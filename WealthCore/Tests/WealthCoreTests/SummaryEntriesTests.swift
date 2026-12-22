@@ -7,8 +7,13 @@ import Testing
 private final class EntriesBackend: Transport, @unchecked Sendable {
     var historyStatus = 200
     var historyCalls = 0
+    var summaryCalls = 0
+    /// How many summary answers still report a connection as syncing (the summary polls meanwhile).
+    var syncingAnswers = 0
     /// When set, the next answer of this route is delivered only after `release()`.
     var hold: String?
+    /// The held call then fails instead of answering.
+    var failsOnceReleased = false
     private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
     func release() {
@@ -22,6 +27,7 @@ private final class EntriesBackend: Transport, @unchecked Sendable {
         if hold == path {
             hold = nil
             await withCheckedContinuation { held = $0 }
+            if failsOnceReleased { throw .unreachable }
         }
         return reply
     }
@@ -30,7 +36,14 @@ private final class EntriesBackend: Transport, @unchecked Sendable {
         func ok(_ body: String) -> HTTPReply { HTTPReply(status: 200, body: Data(body.utf8)) }
         switch path {
         case "/api/summary":
-            return ok(#"{"net_worth": {"EUR": 10}, "accounts": 1, "last_webhook_at": null, "connections": []}"#)
+            summaryCalls += 1
+            let syncing = syncingAnswers > 0
+            if syncing { syncingAnswers -= 1 }
+            return ok(
+                #"""
+                {"net_worth": {"EUR": 10}, "accounts": 1, "last_webhook_at": null,
+                "connections": [{"id": 5, "connector": "Bank", "state": null, "syncing": \#(syncing)}]}
+                """#)
         case "/api/accounts": return ok(#"{"accounts": \#(portfolioAccountsJSON)}"#)
         case "/api/investments": return ok(#"{"investments": \#(portfolioInvestmentsJSON)}"#)
         case "/api/transactions/feed": return ok(#"{"rows": [], "next": 0, "more": false, "latest": 0}"#)
@@ -67,7 +80,9 @@ struct SummaryEntriesTests {
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
             orderStore: MemoryOrderStore(), classificationStore: classification, historyStore: history,
             locale: Locale(identifier: "en_US"), now: { historyInstant("2026-12-08T12:00:00+00:00") },
-            isCurrent: { setup.isCurrent })
+            isCurrent: { setup.isCurrent },
+            // Long enough for what a poll started to be answered before the next one.
+            pause: { _ in for _ in 0..<200 { await Task.yield() } })
     }
 
     /// Lets the tasks a summary refresh starts reach `condition`; gives up after a bounded number of turns.
@@ -130,6 +145,21 @@ struct SummaryEntriesTests {
         #expect(session.investments.portfolio == nil && !session.investments.isLoading)
     }
 
+    @Test("an error that lands after the setup changed is dropped too")
+    func lateInvestmentsErrorIsDropped() async throws {
+        let (backend, setup) = (EntriesBackend(), Setup())
+        let session = try session(backend, setup: setup)
+        backend.hold = "/api/accounts"
+        backend.failsOnceReleased = true
+        let refresh = Task { await session.investments.refresh() }
+        await settle { backend.isHolding }
+        try #require(backend.isHolding)
+        setup.isCurrent = false
+        backend.release()
+        await refresh.value
+        #expect(session.investments.error == nil && session.investments.banner == nil)
+    }
+
     // MARK: The history entry (#16, criterion 6)
 
     @Test("a backend without the endpoint: the entry never shows, and no screen had to be opened to know it")
@@ -179,6 +209,47 @@ struct SummaryEntriesTests {
         await session.summary.refresh()
         await settle { session.history.isOffered }
         #expect(session.history.isOffered)
+    }
+
+    @Test("a 404 after an earlier success hides the entry, and the next summary refresh asks again")
+    func entryComesBackAfterALateNotFound() async throws {
+        let backend = EntriesBackend()
+        let session = try session(backend)
+        await session.history.refresh()
+        try #require(session.history.hasSynced && session.history.isOffered)
+        backend.historyStatus = 404
+        await session.history.refresh()
+        #expect(!session.history.isOffered)
+        backend.historyStatus = 200
+        await session.summary.refresh()
+        await settle { session.history.isOffered }
+        #expect(session.history.isOffered)
+    }
+
+    @Test("while the summary polls, a backend without the endpoint is asked once; the user's next refresh asks again")
+    func pollingDoesNotAskAgain() async throws {
+        let backend = EntriesBackend()
+        backend.historyStatus = 404
+        backend.syncingAnswers = 4
+        let session = try session(backend)
+        await session.summary.refreshAndWatch()
+        await session.summary.finishPolling()
+        await settle { !session.history.isLoading && backend.historyCalls > 1 }
+        #expect(backend.summaryCalls == 5)
+        #expect(backend.historyCalls == 1)
+        #expect(!session.history.isOffered)
+        backend.historyStatus = 200
+        await session.summary.refresh()
+        await settle { session.history.isOffered }
+        #expect(session.history.isOffered)
+    }
+
+    @Test("a poll asks when nothing was answered yet")
+    func pollAsksWhenNothingIsKnown() async throws {
+        let backend = EntriesBackend()
+        let session = try session(backend)
+        await session.history.refreshIfUnknown(isPolling: true)
+        #expect(backend.historyCalls == 1 && session.history.isOffered)
     }
 
     @Test("an error that says nothing about the endpoint shows the entry: the screen explains the error")

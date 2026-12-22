@@ -414,6 +414,8 @@ private struct AttentionCard: View {
 private struct BrowseCard: View {
     /// False on a backend without the balance history endpoint (#16).
     let showsHistory: Bool
+    /// One width for every icon, so the titles start at the same x; follows Dynamic Type like the text beside it.
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 24.0
 
     var body: some View {
         Card {
@@ -434,8 +436,12 @@ private struct BrowseCard: View {
     {
         NavigationLink(value: destination) {
             HStack {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(Theme.text)
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: systemImage).frame(width: iconWidth)
+                }
+                .foregroundStyle(Theme.text)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(Theme.secondaryEmphasis)

@@ -115,7 +115,8 @@ struct RootView: View {
                 let fixtures = directory.appending(path: "fixtures")
                 return WealthSession(
                     client: client, orderStore: FileAccountOrderStore(directory: fixtures),
-                    classificationStore: FileClassificationStore(directory: fixtures))
+                    classificationStore: FileClassificationStore(directory: fixtures),
+                    historyStore: InMemoryBalanceHistoryStore())
             }
         #endif
         let cache = FileSummaryCache(directory: directory)
