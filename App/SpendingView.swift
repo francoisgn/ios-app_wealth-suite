@@ -17,6 +17,7 @@ struct SpendingView: View {
     let openSettings: (() -> Void)?
     @State private var chart: SpendingChartStyle
     @State private var isCreating = false
+    @State private var isChoosingAccounts = false
 
     /// - Parameter chart: the chart shown first; the donut, except in the fixtures.
     init(model: SpendingModel, chart: SpendingChartStyle = .donut, openSettings: (() -> Void)? = nil) {
@@ -34,6 +35,7 @@ struct SpendingView: View {
                 }
                 .pickerStyle(.segmented)
                 SpendingPeriodPicker(period: $model.period)
+                if let choice = model.accountChoice { accountsButton(choice.text) }
                 content
             }
             .padding(20)
@@ -47,6 +49,7 @@ struct SpendingView: View {
         .refreshable { await model.refresh() }
         // The model is replaced with the session when the address or the certificate changes in the settings.
         .task(id: ObjectIdentifier(model)) { await model.refresh() }
+        .sheet(isPresented: $isChoosingAccounts) { SpendingAccountsView(model: model) }
         .sheet(isPresented: $isCreating) {
             NavigationStack {
                 NewCategoryView(model: model, transaction: nil, kind: .spending) { isCreating = false }
@@ -88,6 +91,29 @@ struct SpendingView: View {
         }
     }
 
+    /// How many accounts are in the figures, and the way to change it.
+    private func accountsButton(_ text: String) -> some View {
+        Button {
+            isChoosingAccounts = true
+        } label: {
+            HStack(spacing: 8) {
+                Label(text, systemImage: "slider.horizontal.3")
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .imageScale(.small)
+                    .foregroundStyle(Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .font(Theme.secondary)
+            .foregroundStyle(Theme.text)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Chooses the accounts counted")
+    }
+
     private var hint: some View {
         SpendingCard {
             Label("No category yet", systemImage: "tag")
@@ -98,6 +124,7 @@ struct SpendingView: View {
                 .foregroundStyle(Theme.textSecondary)
             Button("New category") { isCreating = true }
                 .buttonStyle(.borderedProminent)
+            if model.offersStarterCategories { StarterCategoriesButton(model: model) }
         }
     }
 }
@@ -189,6 +216,7 @@ private struct SpendingHeader: View {
             }
             if let note = spending.averageNote { secondary(note) }
             if let note = spending.currencyNote { secondary(note) }
+            if let note = spending.movedNote { secondary(note) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -487,6 +515,9 @@ struct SpendingNotices: View {
             }
         }
         if let text = model.unsavedNotice {
+            AccountsBanner(text: text, systemImage: "externaldrive.badge.exclamationmark")
+        }
+        if let text = model.accountsNotice {
             AccountsBanner(text: text, systemImage: "externaldrive.badge.exclamationmark")
         }
         if let text = model.refusal {

@@ -56,6 +56,12 @@ public final class InvestmentsModel {
     /// the count of items to classify includes what the user had already classified.
     public var overridesUnreadable: Bool { !storeWasRead }
 
+    /// The envelope of an account: the user's own choice, else the default of its type. For the other screens that
+    /// depend on it (#37); it changes with the choice made here.
+    public func envelope(of account: Account) -> Envelope {
+        Classifier(overrides: overrides).envelope(of: account)
+    }
+
     /// Banner text: the stored classification that cannot be read, else the classification change that was not
     /// saved, else the last refresh error, else the stored classification that was set aside. It promises the last
     /// values only when some are on screen. Never a body, a token or a host.

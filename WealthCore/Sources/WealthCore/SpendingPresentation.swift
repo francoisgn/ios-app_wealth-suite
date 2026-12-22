@@ -16,17 +16,24 @@ public enum SpendingPeriod: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// The months it covers; the longer ones end with the month in progress (`AnalysisScope.Period.lastMonths`).
+    /// The months it covers. The longer ones are complete months: they end with the last one, the month in progress is
+    /// left out (`docs/DECISIONS.md` › spending.periods).
     public func scope(today: LocalDay) -> AnalysisScope.Period {
         switch self {
-        case .currentMonth: return .currentMonth
-        case .previousMonth:
-            let month = MonthKey(today).previous ?? MonthKey(today)
-            return .custom(from: month, through: month)
-        case .threeMonths: return .lastMonths(3)
-        case .sixMonths: return .lastMonths(6)
-        case .year: return .lastMonths(12)
+        case .currentMonth: .currentMonth
+        case .previousMonth: Self.complete(1, today)
+        case .threeMonths: Self.complete(3, today)
+        case .sixMonths: Self.complete(6, today)
+        case .year: Self.complete(12, today)
         }
+    }
+
+    /// The `count` months before the current one.
+    private static func complete(_ count: Int, _ today: LocalDay) -> AnalysisScope.Period {
+        let last = MonthKey(today).previous ?? MonthKey(today)
+        var first = last
+        for _ in 1..<max(count, 1) { first = first.previous ?? first }
+        return .custom(from: first, through: last)
     }
 }
 
@@ -125,6 +132,9 @@ public struct SpendingPresentation: Equatable, Sendable {
     public let currencyNote: String?
     /// Which transfers are left out, and which are not.
     public let transferNote: String
+    /// How much of the figures is money moved to, or from, the user's own accounts left out; nil without any. It counts
+    /// (`docs/DECISIONS.md` › balance.transfer-window), so it is said.
+    public let movedNote: String?
     /// The chart in one sentence, for VoiceOver.
     public let chartSummary: String
 
@@ -162,6 +172,8 @@ public struct SpendingDetail: Equatable, Sendable {
         /// The category it is in, nil when uncategorised.
         public let categoryID: String?
         public let categoryTitle: String
+        /// "To PEA, left out": the other leg is on an account of the user that is not counted; nil otherwise.
+        public let movedText: String?
     }
 
     public struct Day: Equatable, Sendable, Identifiable {
@@ -187,23 +199,30 @@ public struct SpendingDetail: Equatable, Sendable {
 public struct SpendingAnalysis: Sendable {
     /// The currency of the figures (`?` when the banks sent none): amounts are never converted nor mixed.
     public let currency: String
-    /// The currencies of the enabled accounts, the unknown one last.
+    /// The currencies of the accounts counted, the unknown one last.
     public let currencies: [String]
     let report: CategorySpendingReport
     private let book: CategoryBook
     private let accountNames: [Int: String]
     private let leftOut: [String]
+    /// Whether enabled accounts are not counted.
+    private let hasUncounted: Bool
+    /// The accounts counted that moved money to, or got it from, an account left out: transaction id → that account.
+    private let moved: [Int: Int]
 
     /// - Parameters:
     ///   - transactions: every transaction on the phone (`CategorySpending.report`).
-    ///   - accounts: as the backend lists them. The figures cover the enabled ones of one currency.
+    ///   - accounts: as the backend lists them.
+    ///   - counted: the ids of those in the figures (nil: all), which cover the enabled ones of one currency.
     ///   - currency: the user's choice; nil, or one no account has any more, takes the currency with the most counted
     ///     transactions on the phone, whatever the period, so it does not change from one period to the next.
     public init(
-        transactions: [BankTransaction], accounts: [Account], period: SpendingPeriod, book: CategoryBook,
-        currency chosen: String? = nil, today: LocalDay
+        transactions: [BankTransaction], accounts: [Account], counted: Set<Int>? = nil, period: SpendingPeriod,
+        book: CategoryBook, currency chosen: String? = nil, today: LocalDay
     ) {
-        let groups = Dictionary(grouping: accounts.filter { !$0.disabled }, by: AccountsPresentation.currency)
+        let enabled = accounts.filter { !$0.disabled }
+        let inFigures = enabled.filter { counted?.contains($0.id) ?? true }
+        let groups = Dictionary(grouping: inFigures, by: AccountsPresentation.currency)
         let books = groups.mapValues { accounts in
             let ledger = MonthlyBalance.Ledger(transactions: transactions, accounts: Set(accounts.map(\.id)))
             return (ledger: ledger, counted: ledger.counted)
@@ -224,9 +243,25 @@ public struct SpendingAnalysis: Sendable {
         leftOut = currencies.filter { code in
             code != shown && books[code]?.counted.contains { months.contains($0.month) } == true
         }
+        hasUncounted = inFigures.count < enabled.count
+        // The same pairing over the accounts left out too tells which counted transactions went to one of them.
+        let uncounted = Set(
+            enabled.filter { counted?.contains($0.id) == false && AccountsPresentation.currency($0) == shown }
+                .map(\.id))
+        if uncounted.isEmpty {
+            moved = [:]
+        } else {
+            let own = Set((groups[shown] ?? []).map(\.id))
+            let wide = MonthlyBalance.Ledger(transactions: transactions, accounts: own.union(uncounted))
+            moved = Dictionary(
+                (books[shown]?.counted ?? []).compactMap { entry in
+                    wide.otherAccounts[entry.transaction.id].flatMap {
+                        uncounted.contains($0) ? (entry.transaction.id, $0) : nil
+                    }
+                }, uniquingKeysWith: { $1 })
+        }
         self.book = book
-        accountNames = Dictionary(
-            accounts.compactMap { account in account.name.map { (account.id, $0) } }, uniquingKeysWith: { $1 })
+        accountNames = Dictionary(accounts.map { ($0.id, AccountsPresentation.name($0)) }, uniquingKeysWith: { $1 })
     }
 
     /// As the net worth history names it.
@@ -256,6 +291,7 @@ public struct SpendingAnalysis: Sendable {
             bars: figures.isEmpty ? [] : bars(figures, rows: rows, locale: locale),
             emptyText: figures.isEmpty ? "No \(side.title.lowercased()) in this period." : nil,
             currencyNote: currencyNote, transferNote: transferNote(side),
+            movedNote: movedNote(side, figures, locale: locale),
             chartSummary: "\(side.title), \(period), \(total): "
                 + zip(rows, figures.lines).map { row, line in
                     line.share == nil
@@ -355,10 +391,26 @@ public struct SpendingAnalysis: Sendable {
     /// Both legs must be in the figures for a transfer to leave them (`balance.transfer-window`).
     private func transferNote(_ side: SpendingSide) -> String {
         let rule = "Transfers between the accounts counted here are left out."
-        guard currencies.count > 1 else { return rule }
+        var others: [String] = []
+        if hasUncounted { others.append("left out") }
+        if currencies.count > 1 { others.append("in another currency") }
+        guard !others.isEmpty else { return rule }
+        let which = "an account \(others.joined(separator: " or "))"
         return side == .spending
-            ? rule + " One to an account in another currency counts as spending."
-            : rule + " One from an account in another currency counts as income."
+            ? rule + " One to \(which) counts as spending." : rule + " One from \(which) counts as income."
+    }
+
+    private func movedNote(
+        _ side: SpendingSide, _ figures: CategorySpendingReport.Side, locale: Locale
+    ) -> String? {
+        let values = figures.lines.flatMap(\.transactions).filter { moved[$0.id] != nil }.compactMap(\.value)
+            .filter { side == .spending ? $0 < 0 : $0 > 0 }
+        guard !values.isEmpty else { return nil }
+        let amount = SummaryPresentation.format(abs(values.reduce(0, +)), currency, locale)
+        let count = values.count == 1 ? "1 transfer" : "\(values.count) transfers"
+        return side == .spending
+            ? "Includes \(amount) moved to your accounts left out (\(count))."
+            : "Includes \(amount) from your accounts left out (\(count))."
     }
 
     private static let uncategorised = "Uncategorised"
@@ -370,7 +422,10 @@ public struct SpendingAnalysis: Sendable {
             return SpendingDetail.TransactionRow(
                 id: row.id, wording: row.wording, amountText: row.amountText, isNegative: row.isNegative,
                 isPending: row.isPending, accountName: accounts[row.id].flatMap { $0 }.flatMap { accountNames[$0] },
-                categoryID: category?.id, categoryTitle: category?.label ?? Self.uncategorised)
+                categoryID: category?.id, categoryTitle: category?.label ?? Self.uncategorised,
+                movedText: moved[row.id].map {
+                    "\(row.isNegative ? "To" : "From") \(accountNames[$0] ?? "Account \($0)"), left out"
+                })
         }
     }
 

@@ -101,7 +101,7 @@ struct CreditTypeSessionTests {
         WealthSession(
             client: transport.client(), orderStore: MemoryOrderStore(), cache: cache, userDataStore: store,
             editQueueStore: queue, classificationStore: InMemoryClassificationStore(),
-            historyStore: InMemoryBalanceHistoryStore(), locale: en)
+            historyStore: InMemoryBalanceHistoryStore(), spendingScopeStore: InMemoryAnalysisScopeStore(), locale: en)
     }
 
     private func transport() -> UserDataTransport {

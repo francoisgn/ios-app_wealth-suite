@@ -27,19 +27,22 @@ private let pins = [
 
 private func analysis(
     _ period: SpendingPeriod = .currentMonth, transactions rows: [BankTransaction] = transactions,
-    accounts: [Account] = [account(1), account(2)], book: CategoryBook = sampleBook(pins: pins), currency: String? = nil
+    accounts: [Account] = [account(1), account(2)], book: CategoryBook = sampleBook(pins: pins),
+    currency: String? = nil,
+    counted: Set<Int>? = nil
 ) -> SpendingAnalysis {
     SpendingAnalysis(
-        transactions: rows, accounts: accounts, period: period, book: book, currency: currency, today: today)
+        transactions: rows, accounts: accounts, counted: counted, period: period, book: book, currency: currency,
+        today: today)
 }
 
 @Suite("Spending screen (#38): periods")
 struct SpendingPeriodTests {
-    @Test("the five presets, in months")
+    @Test("the five presets, in months: 3, 6 and 12 complete months, the current one left out")
     func months() {
         let expected: [(SpendingPeriod, String, String)] = [
             (.currentMonth, "2026-12", "2026-12"), (.previousMonth, "2026-11", "2026-11"),
-            (.threeMonths, "2026-10", "2026-12"), (.sixMonths, "2026-07", "2026-12"), (.year, "2026-01", "2026-12"),
+            (.threeMonths, "2026-09", "2026-11"), (.sixMonths, "2026-06", "2026-11"), (.year, "2025-12", "2026-11"),
         ]
         #expect(SpendingPeriod.allCases == expected.map(\.0))
         for (period, from, through) in expected {
@@ -49,6 +52,12 @@ struct SpendingPeriodTests {
         #expect(
             SpendingPeriod.previousMonth.scope(today: january).months(today: january)
                 == monthKey("2025-12")...monthKey("2025-12"))
+        #expect(
+            SpendingPeriod.threeMonths.scope(today: january).months(today: january)
+                == monthKey("2025-10")...monthKey("2025-12"))
+        // the phone keeps 13 months: the longest preset is whole
+        let start = CacheWindow.default.start(today: today)!
+        #expect(MonthKey(start) < SpendingPeriod.year.scope(today: today).months(today: today).lowerBound)
     }
 }
 
@@ -81,13 +90,18 @@ struct SpendingPresentationTests {
         #expect(analysis().presentation(side: .spending, locale: us).averageText == nil)
         #expect(analysis(.previousMonth).presentation(side: .spending, locale: us).averageText == nil)
         let p = analysis(.threeMonths).presentation(side: .spending, locale: us)
-        #expect(p.totalText == euros(860))
-        // October has no data, December is in progress: November alone counts
+        // December is in progress: not in the period at all
+        #expect(p.totalText == euros(100))
+        // September and October have no data: November alone counts
         #expect(p.averageText == euros(100))
-        #expect(p.periodText == "Oct 2026 – Dec 2026")
-        let onlyNow = analysis(.threeMonths, transactions: [bankTx(1, 1, "2026-12-02", -5)])
-            .presentation(side: .spending, locale: us)
-        #expect(onlyNow.averageText == nil && onlyNow.averageNote == "No complete month in this period yet.")
+        #expect(p.periodText == "Sep 2026 – Nov 2026")
+        // a month where the regular account is silent is a gap: nothing complete to average
+        let gap = analysis(
+            .threeMonths,
+            transactions: ["2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08"].enumerated()
+                .map { bankTx(100 + $0.offset, 1, "\($0.element)-02", -5) } + [bankTx(1, 2, "2026-11-02", -5)]
+        ).presentation(side: .spending, locale: us)
+        #expect(gap.averageText == nil && gap.averageNote == "No complete month in this period yet.")
         #expect(p.averageNote == "Average per month, complete months only")
     }
 
@@ -175,22 +189,23 @@ struct SpendingPresentationTests {
         let rows = transactions + [bankTx(20, 1, "2026-11-08", 900)]
         let p = analysis(.threeMonths, transactions: rows, book: sampleBook(pins: pins.merging([20: "home"]) { $1 }))
             .presentation(side: .spending, locale: us)
-        #expect(p.bars.map(\.id) == ["2026-10", "2026-11", "2026-12"])
-        #expect(p.bars.map(\.title) == ["Oct", "Nov", "Dec"])
+        #expect(p.bars.map(\.id) == ["2026-09", "2026-10", "2026-11"])
+        #expect(p.bars.map(\.title) == ["Sep", "Oct", "Nov"])
         #expect(p.bars[0].segments.isEmpty)
-        #expect(p.bars[1].segments.map(\.id) == [.category("food"), .category("home")])
-        #expect(p.bars[1].segments.map(\.start) == [0, 0])
-        #expect(p.bars[1].segments.map(\.end) == [100, -900])
-        let december = p.bars[2].segments
-        #expect(december.map(\.end).max() == 760)
+        #expect(p.bars[2].segments.map(\.id) == [.category("food"), .category("home")])
+        #expect(p.bars[2].segments.map(\.start) == [0, 0])
+        #expect(p.bars[2].segments.map(\.end) == [100, -900])
+        let now = analysis().presentation(side: .spending, locale: us).bars
+        let december = now[0].segments
+        #expect(now.count == 1 && december.map(\.end).max() == 760)
         #expect(zip(december, december.dropFirst()).allSatisfy { $0.end == $1.start })
-        #expect(p.bars[2].totalText == euros(760))
+        #expect(now[0].totalText == euros(760))
         // each month's figures in words: colour is never alone
-        #expect(p.bars[1].segments.map(\.title) == ["Food", "Home"])
-        #expect(p.bars[1].segments.map(\.amountText) == [euros(100), euros(-900)])
-        #expect(p.bars[1].summary == "\(euros(-800)): Food \(euros(100)), Home \(euros(-900))")
+        #expect(p.bars[2].segments.map(\.title) == ["Food", "Home"])
+        #expect(p.bars[2].segments.map(\.amountText) == [euros(100), euros(-900)])
+        #expect(p.bars[2].summary == "\(euros(-800)): Food \(euros(100)), Home \(euros(-900))")
         #expect(p.bars[0].summary == "Nothing")
-        #expect(p.bars[1].segments[0].colorSlot == p.rows.first { $0.title == "Food" }?.colorSlot)
+        #expect(p.bars[2].segments[0].colorSlot == p.rows.first { $0.title == "Food" }?.colorSlot)
     }
 
     @Test("the chart in one sentence for VoiceOver")
@@ -271,6 +286,60 @@ struct SpendingPresentationTests {
                 == "Transfers between the accounts counted here are left out.")
         #expect(
             SpendingAnalysis.currencyName("?") == "Unknown currency" && SpendingAnalysis.currencyName("EUR") == "EUR")
+    }
+}
+
+@Suite("Spending screen (#38, #37): accounts left out")
+struct SpendingLeftOutTests {
+    private let accounts = [account(1), account(2), account(3, name: "PEA"), account(4, currency: "USD")]
+    private let rows = [
+        bankTx(101, 1, "2026-12-01", -50),
+        // to the PEA, left out; to the other counted account; a purchase inside the PEA
+        bankTx(102, 1, "2026-12-02", -200), bankTx(103, 3, "2026-12-03", 200),
+        bankTx(104, 1, "2026-12-04", -30), bankTx(105, 2, "2026-12-04", 30),
+        bankTx(106, 3, "2026-12-05", -180),
+        // back from it, last month
+        bankTx(107, 3, "2026-11-05", -70), bankTx(108, 1, "2026-11-06", 70),
+    ]
+
+    @Test("money moved to an account left out stays spending (balance.transfer-window), and the screen says how much")
+    func moved() {
+        let a = analysis(transactions: rows, accounts: accounts, counted: [1, 2, 4])
+        let p = a.presentation(side: .spending, locale: us)
+        #expect(p.totalText == euros(250))
+        #expect(p.movedNote == "Includes \(euros(200)) moved to your accounts left out (1 transfer).")
+        #expect(p.transferNote.hasSuffix("One to an account left out or in another currency counts as spending."))
+        let day = a.detail(.uncategorised, side: .spending, locale: us)!.days.flatMap(\.rows)
+        #expect(day.map(\.movedText) == ["To PEA, left out", nil])
+        // nothing of it on the other side
+        #expect(a.presentation(side: .income, locale: us).movedNote == nil)
+    }
+
+    @Test("money that came back from one is income, said too; only the period's transfers are named")
+    func cameBack() {
+        let a = analysis(.previousMonth, transactions: rows, accounts: accounts, counted: [1, 2, 4])
+        let p = a.presentation(side: .income, locale: us)
+        #expect(p.totalText == euros(70))
+        #expect(p.movedNote == "Includes \(euros(70)) from your accounts left out (1 transfer).")
+        #expect(a.detail(.uncategorised, side: .income, locale: us)?.days[0].rows[0].movedText == "From PEA, left out")
+        #expect(a.presentation(side: .spending, locale: us).movedNote == nil)
+    }
+
+    @Test("every account counted: the transfer leaves the figures, and nothing more is said")
+    func allCounted() {
+        let p = analysis(transactions: rows, accounts: accounts, counted: [1, 2, 3, 4])
+            .presentation(side: .spending, locale: us)
+        #expect(p.totalText == euros(230))
+        #expect(p.movedNote == nil && !p.transferNote.contains("left out or"))
+        #expect(
+            analysis(transactions: rows, accounts: accounts).presentation(side: .spending, locale: us).totalText
+                == p.totalText)
+    }
+
+    @Test("the currencies are those of the accounts counted")
+    func currencies() {
+        #expect(analysis(transactions: rows, accounts: accounts, counted: [1, 2, 3]).currencies == ["EUR"])
+        #expect(analysis(transactions: rows, accounts: accounts, counted: []).currencies.isEmpty)
     }
 }
 

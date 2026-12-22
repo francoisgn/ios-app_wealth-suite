@@ -50,8 +50,7 @@ public struct CategoryDraft: Equatable, Sendable {
             }
         }
         let twin = book.categories.values.contains {
-            $0.kind == kind && $0.parent == parent
-                && $0.label.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            $0.kind == kind && $0.parent == parent && $0.isNamed(name)
         }
         return twin ? .duplicate : nil
     }

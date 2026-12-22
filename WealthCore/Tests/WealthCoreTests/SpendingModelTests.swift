@@ -382,6 +382,73 @@ struct SpendingModelTests {
     }
 }
 
+@Suite("Starter categories (#9)")
+struct StarterCategoriesTests {
+    @Test("the operator's twelve, no children, the same ids on every device, colours as distinct as they can be")
+    func list() {
+        let all = StarterCategories.all
+        #expect(
+            all.filter { $0.kind == .spending }.map(\.label) == [
+                "Housing", "Groceries", "Restaurants", "Transport", "Health", "Shopping", "Leisure", "Subscriptions",
+                "Taxes", "Other",
+            ])
+        #expect(all.filter { $0.kind == .income }.map(\.label) == ["Salary", "Other income"])
+        #expect(all.allSatisfy { $0.parent == nil } && Set(all.map(\.id)).count == 12)
+        let slots = all.filter { $0.kind == .spending }.map { CategoryColor.slot(of: $0.id) }
+        // seven colours for ten categories: all used, none more than twice
+        #expect(Set(slots).count == 7 && Dictionary(grouping: slots) { $0 }.values.allSatisfy { $0.count <= 2 })
+        #expect(Set(all.suffix(2).map { CategoryColor.slot(of: $0.id) }).count == 2)
+        // an id is stored by the backend: never change one
+        #expect(all.map(\.id).first == "starter-housing" && all.map(\.id).last == "starter-other-income")
+    }
+
+    @Test(
+        "a name already there, whatever its case, accents or level, and a starter category renamed are not added again")
+    func missing() {
+        var book = sampleBook()  // Food > Groceries, Restaurants; Home; Salary
+        let names = StarterCategories.missing(in: book).map(\.label)
+        #expect(names.count == 9 && !names.contains("Groceries") && !names.contains("Salary"))
+        book = CategoryBook(categories: [
+            UserCategory(id: "starter-housing", label: "Maison", kind: .spending),
+            UserCategory(id: "x", label: " HEALTH", kind: .spending),
+            UserCategory(id: "y", label: "Taxes", kind: .income),
+        ])
+        let left = StarterCategories.missing(in: book).map(\.label)
+        #expect(!left.contains("Housing") && !left.contains("Health") && left.contains("Taxes"))
+    }
+}
+
+@MainActor
+@Suite("Starter categories (#9): the button")
+struct StarterCategoriesButtonTests {
+    @Test("offered while none of them exists and the user data is known, never added on its own")
+    func offered() async throws {
+        let unknown = try await Setup(book: CategoryBook(), isLoaded: false)
+        #expect(!unknown.model.offersStarterCategories)
+        let own = CategoryBook(categories: [UserCategory(id: "x", label: "Bakery", kind: .spending)])
+        let some = try await Setup(book: own)
+        await some.model.refresh()
+        #expect(some.model.offersStarterCategories && some.userData.pending.isEmpty)
+        some.model.addStarterCategories()
+        #expect(some.userData.pending.count == 12 && Set(some.userData.pending.map(\.id)).count == 12)
+        #expect(!some.model.offersStarterCategories)
+        #expect(try await !Setup().model.offersStarterCategories)  // Groceries is there
+    }
+
+    @Test("some refused: said, with how many, and the others stay")
+    func partialRefusal() async throws {
+        let s = try await Setup(book: CategoryBook())
+        s.model.addStarterCategories()
+        let refused = s.userData.pending.prefix(2).map { ($0.id, "bad value") }
+        s.userData.settle(refusing: Dictionary(uniqueKeysWithValues: refused))
+        #expect(s.model.categoryBook.categories.count == 10)
+        #expect(
+            s.model.refusal
+                == "2 category changes were not saved: the backend refused them (bad value). The previous values are back."
+        )
+    }
+}
+
 @Suite("New category (#9): what the form refuses")
 struct CategoryDraftTests {
     private let book = sampleBook()

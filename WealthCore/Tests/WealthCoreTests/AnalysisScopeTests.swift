@@ -326,4 +326,52 @@ struct AnalysisScopeTests {
         // An explicit empty selection is not damage... but it is never stored (the sheet refuses it): all.
         #expect(try decoded(#"{"accounts":{"kind":"accounts","ids":[]}}"#) == fallback)
     }
+
+    // MARK: The default of the Spending screen, with exceptions (#37)
+
+    private func accountsOfTypes(_ rows: [(Int, String)]) -> [Account] {
+        rows.map { id, type in
+            // swift-format-ignore: NeverUseForceTry
+            try! JSONDecoder().decode(
+                Account.self, from: Data(#"{"id": \#(id), "type": "\#(type)", "disabled": false}"#.utf8))
+        }
+    }
+
+    @Test("investments are the envelopes of the Investments group, whatever the Powens type")
+    func investmentEnvelopes() {
+        for type in Envelope.powensTypes.keys {
+            #expect(
+                Envelope(powensType: type).isInvestment == (AccountGroup(powensType: type) == .investments), "\(type)")
+        }
+        #expect(!Envelope.toClassify.isInvestment)
+    }
+
+    @Test("without investments: the default, also for an account that appears later; each exception stays")
+    func withoutInvestments() {
+        var scope = AnalysisScope(accounts: .withoutInvestments())
+        let first = accountsOfTypes([(1, "checking"), (2, "livret_a"), (3, "pea"), (4, "strange")])
+        #expect(scope.accountIDs(among: first) == [1, 2, 4])
+        scope.setAccount(3, included: true, among: first)
+        scope.setAccount(2, included: false, among: first)
+        #expect(scope.accounts == .withoutInvestments(included: [3], excluded: [2]))
+        let later = first + accountsOfTypes([(5, "checking"), (6, "lifeinsurance")])
+        #expect(scope.accountIDs(among: later) == [1, 3, 4, 5])
+        // back to what the default says: no exception is kept
+        scope.setAccount(3, included: false, among: later)
+        scope.setAccount(2, included: true, among: later)
+        #expect(scope.accounts == .withoutInvestments())
+        // the user's own classification decides, not the Powens type
+        #expect(scope.accountIDs(among: first) { $0.id == 1 ? .pea : .current } == [2, 3, 4])
+        // only investments: nothing, never a fall back to all
+        #expect(scope.accountIDs(among: accountsOfTypes([(3, "pea")])).isEmpty && scope.problem == nil)
+    }
+
+    @Test("without investments: written and read back, a damaged list is empty")
+    func withoutInvestmentsStored() throws {
+        let scope = AnalysisScope(accounts: .withoutInvestments(included: [3], excluded: [2, 7]))
+        #expect(try JSONDecoder().decode(AnalysisScope.self, from: JSONEncoder().encode(scope)) == scope)
+        #expect(
+            try decoded(#"{"accounts":{"kind":"withoutInvestments","included":"3","excluded":[2]}}"#)
+                == AnalysisScope(accounts: .withoutInvestments(excluded: [2])))
+    }
 }

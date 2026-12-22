@@ -16,7 +16,9 @@ private struct Household {
         transport: UserDataTransport = UserDataTransport(), userData: any UserDataStore = InMemoryUserDataStore(),
         cache: (any SummaryCache)? = nil, withCategories: Bool = true, knowsAccounts: Bool = true,
         line: Line? = nil, transactions: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
-        queue: any EditQueueStore = InMemoryEditQueueStore()
+        queue: any EditQueueStore = InMemoryEditQueueStore(),
+        classification: any ClassificationStore = InMemoryClassificationStore(),
+        scope: any AnalysisScopeStore = InMemoryAnalysisScopeStore()
     ) async throws {
         self.transport = transport
         let setup = Setup()
@@ -24,8 +26,9 @@ private struct Household {
         session = WealthSession(
             client: line?.client() ?? transport.client(), orderStore: NoOrderStore(), cache: cache,
             transactionStore: transactions, userDataStore: userData, editQueueStore: queue,
-            classificationStore: InMemoryClassificationStore(),
-            historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US_POSIX"),
+            classificationStore: classification,
+            historyStore: InMemoryBalanceHistoryStore(), spendingScopeStore: scope,
+            locale: Locale(identifier: "en_US_POSIX"),
             now: { historyInstant("2026-12-09T12:00:00+00:00") }, isCurrent: { setup.isCurrent })
         if withCategories {
             for (id, label) in [("groceries", "Groceries"), ("home", "Home")] {
@@ -427,10 +430,159 @@ struct SpendingUserDataTests {
         let result = try await client.sendEdits([write("e6", id, parent)])
         #expect(result.first?.reason == reason)
     }
+
+    // MARK: Accounts counted (#37)
+
+    @Test("investment accounts are left out from the start; a switch applies at once and is there at the next launch")
+    func accountChoice() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scope-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transport = UserDataTransport()
+        let h = try await Household(transport: transport, scope: FileAnalysisScopeStore(directory: directory))
+        await h.model.refresh()
+        // the synthetic household: PEA 105, life insurance 106, employee savings 107
+        let choice = try #require(h.model.accountChoice)
+        #expect(choice.text == "5 of 8 accounts counted, 3 left out" && !choice.isChanged)
+        let rows = choice.banks.flatMap(\.rows)
+        #expect(Set(rows.filter { !$0.isCounted }.map(\.id)) == [105, 106, 107])
+        #expect(rows.first { $0.id == 105 }?.detail == "PEA")
+        #expect(choice.banks.map(\.title) == ["Banque Exemple", "Courtier Test", "Epargne Salariale Test"])
+        h.model.period = .previousMonth
+        await h.model.settled()
+        guard case .content(let before) = h.model.state else { return #expect(Bool(false), "no content") }
+        #expect(before.movedNote?.contains("200") == true)
+
+        #expect(h.model.setAccount(105, counted: true))
+        await h.model.settled()
+        guard case .content(let after) = h.model.state else { return #expect(Bool(false), "no content") }
+        #expect(after.movedNote == nil && after.totalText != before.totalText)
+        #expect(h.model.accountChoice?.text == "6 of 8 accounts counted, 2 left out")
+
+        let relaunched = try await Household(
+            transport: transport, withCategories: false, scope: FileAnalysisScopeStore(directory: directory))
+        #expect(relaunched.model.accountChoice?.isChanged == true)
+        #expect(relaunched.model.accountChoice?.text == "6 of 8 accounts counted, 2 left out")
+        relaunched.model.resetAccounts()
+        #expect(
+            relaunched.model.accountChoice?.text == choice.text && relaunched.model.accountChoice?.isChanged == false)
+        let again = try await Household(
+            transport: transport, withCategories: false, scope: FileAnalysisScopeStore(directory: directory))
+        #expect(again.model.accountChoice?.isChanged == false)
+    }
+
+    @Test("the last account counted cannot be switched off")
+    func lastAccount() async throws {
+        let h = try await Household()
+        await h.model.refresh()
+        for id in [102, 103, 104, 108] { #expect(h.model.setAccount(id, counted: false)) }
+        #expect(!h.model.setAccount(101, counted: false))
+        #expect(h.model.accountChoice?.text == "1 of 8 accounts counted, 7 left out")
+        #expect(h.model.accountChoice?.banks.flatMap(\.rows).first { $0.id == 101 }?.isLocked == true)
+    }
+
+    @Test("the envelope the user set in Investments decides, and a change there follows at once")
+    func ownClassification() async throws {
+        var overrides = ClassificationOverrides()
+        overrides.setEnvelope(.current, forAccount: 105)
+        let h = try await Household(classification: InMemoryClassificationStore(overrides))
+        await h.model.refresh()
+        #expect(h.model.accountChoice?.text == "6 of 8 accounts counted, 2 left out")
+        await h.session.investments.refresh()
+        let account = try #require(
+            h.session.investments.portfolio?.envelopes.flatMap(\.accounts).first { $0.accountID == 105 }
+                ?? h.session.investments.portfolio?.accounts.first { $0.accountID == 105 })
+        h.session.investments.setEnvelope(nil, for: account)
+        #expect(h.model.accountChoice?.text == "5 of 8 accounts counted, 3 left out")
+    }
+
+    @Test("a choice file that cannot be read yet is never written over; what is chosen meanwhile is added to it")
+    func lockedChoice() async throws {
+        let store = LockedScopeStore(AnalysisScope(accounts: .withoutInvestments(included: [106])))
+        let h = try await Household(scope: store)
+        #expect(h.model.setAccount(105, counted: true))
+        #expect(store.saves == 0 && h.model.accountsNotice != nil)
+        store.isReadable = true
+        await h.model.refresh()
+        #expect(store.stored?.accounts == .withoutInvestments(included: [105, 106]))
+        #expect(h.model.accountsNotice == nil)
+        store.isWritable = false
+        #expect(h.model.setAccount(107, counted: true))
+        #expect(
+            h.model.accountsNotice
+                == "Your choice of accounts could not be kept on this iPhone: it is lost when the app closes.")
+    }
+
+    @Test("a choice made after the setup changed is not written: the wipe stays a wipe")
+    func choiceOfAnOldSession() async throws {
+        let store = LockedScopeStore(nil)
+        store.isReadable = true
+        let h = try await Household(scope: store)
+        h.setup.isCurrent = false
+        #expect(!h.model.setAccount(105, counted: true))
+        h.model.resetAccounts()
+        #expect(store.saves == 0)
+    }
+
+    @Test("the file: damaged, it gives the default; the certificate takes it away, a new address does not")
+    func scopeFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scope-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileAnalysisScopeStore(directory: directory)
+        #expect(store.load() == .absent)
+        let scope = AnalysisScope(accounts: .withoutInvestments(included: [3]))
+        #expect(store.save(scope) && store.load() == .stored(scope))
+        OnDeviceBankData.wipeBackendData(in: directory)
+        #expect(store.load() == .stored(scope))
+        try Data("x".utf8).write(to: store.fileURL)
+        #expect(store.load() == .absent)
+        #expect(store.save(scope))
+        OnDeviceBankData.wipe(in: directory)
+        #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+
+    // MARK: Starter categories (#9)
+
+    @Test("the starter list: added on demand only, once, whatever the taps and the devices")
+    func starter() async throws {
+        let transport = UserDataTransport()
+        let h = try await Household(transport: transport, withCategories: false)
+        await h.model.refresh()
+        #expect(h.model.categoryBook.categories.isEmpty && h.model.offersStarterCategories)
+        // another device of the user, that has not synced since
+        let other = try await Household(transport: transport, withCategories: false)
+        await other.model.refresh()
+        h.model.addStarterCategories()
+        h.model.addStarterCategories()
+        #expect(h.model.categoryBook.categories.count == 12 && !h.model.offersStarterCategories)
+        await h.session.userData.finishSync()
+        #expect(h.model.refusal == nil)
+        other.model.addStarterCategories()
+        await other.session.userData.finishSync()
+        await other.model.refresh()
+        #expect(other.model.categoryBook.categories.count == 12 && other.model.refusal == nil)
+    }
 }
 
 private final class SpendingCache: SummaryCache, @unchecked Sendable {
     @Guarded private(set) var stored: CachedSummary?
     func load() -> CachedSummary? { stored }
     func save(_ value: CachedSummary) { stored = value }
+}
+
+private final class LockedScopeStore: AnalysisScopeStore, @unchecked Sendable {
+    @Guarded var stored: AnalysisScope?
+    @Guarded var isReadable = false
+    @Guarded var isWritable = true
+    @Guarded private(set) var saves = 0
+    init(_ stored: AnalysisScope?) { self.stored = stored }
+    func load() -> AnalysisScopeLoad {
+        guard isReadable else { return .unavailable }
+        return stored.map { .stored($0) } ?? .absent
+    }
+    func save(_ scope: AnalysisScope) -> Bool {
+        guard isWritable else { return false }
+        saves += 1
+        stored = scope
+        return true
+    }
 }

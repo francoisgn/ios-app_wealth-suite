@@ -120,7 +120,7 @@ struct RootView: View {
         let directory = URL.applicationSupportDirectory
         #if DEBUG
             // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate. The
-            // order and the classification live in their own folder, so a screenshot run never touches a real saved file.
+            // order, the classification and the accounts counted live in their own folder, so a screenshot run never touches a real saved file.
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
                 let client = FixtureTransport.client()
                 let fixtures = directory.appending(path: "fixtures")
@@ -128,7 +128,8 @@ struct RootView: View {
                     client: client, orderStore: FileAccountOrderStore(directory: fixtures),
                     editQueueStore: InMemoryEditQueueStore(FixtureTransport.editQueue()),
                     classificationStore: FileClassificationStore(directory: fixtures),
-                    historyStore: InMemoryBalanceHistoryStore())
+                    historyStore: InMemoryBalanceHistoryStore(),
+                    spendingScopeStore: FileAnalysisScopeStore(directory: fixtures))
             }
         #endif
         let cache = FileSummaryCache(directory: directory)
@@ -155,6 +156,7 @@ struct RootView: View {
             // The user's corrections: `OnDeviceBankData.wipe` leaves them (#32).
             classificationStore: FileClassificationStore(directory: directory),
             historyStore: FileBalanceHistoryStore(directory: directory),
+            spendingScopeStore: FileAnalysisScopeStore(directory: directory),
             isCurrent: { setup.revision == revision })
     }
 }

@@ -122,10 +122,13 @@ public enum MonthlyBalance {
     struct Ledger: Sendable {
         private let rows: [Row]
         private let transfers: Set<Int>
+        /// The account of the other leg of each paired transaction, by transaction id.
+        let otherAccounts: [Int: Int]
 
         init(transactions: [BankTransaction], accounts: Set<Int>) {
             rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
-            transfers = pairTransfers(rows)
+            otherAccounts = pairTransfers(rows)
+            transfers = Set(otherAccounts.keys)
         }
 
         /// `MonthlyBalance.counted`.
@@ -255,7 +258,8 @@ public enum MonthlyBalance {
     /// Pairs debits and credits of the same amount, on two different accounts, at most `transferWindowDays` apart,
     /// one to one: the closest in time first, then the earlier debit, then the lower ids. Greedy, so deterministic
     /// but not a maximum matching: in a chain of same-amount legs a few days apart, a leg can stay unpaired.
-    private static func pairTransfers(_ rows: [Row]) -> Set<Int> {
+    /// - Returns: for each paired transaction, the account of the other leg.
+    private static func pairTransfers(_ rows: [Row]) -> [Int: Int] {
         let debits = rows.filter { $0.value < 0 }
         let credits = rows.filter { $0.value > 0 }
         var creditsByKey: [AmountDay: [Row]] = [:]
@@ -278,11 +282,10 @@ public enum MonthlyBalance {
         candidates.sort {
             ($0.gap, $0.debit.day, $0.debit.id, $0.credit.id) < ($1.gap, $1.debit.day, $1.debit.id, $1.credit.id)
         }
-        var paired: Set<Int> = []
-        for candidate in candidates where !paired.contains(candidate.debit.id) && !paired.contains(candidate.credit.id)
-        {
-            paired.insert(candidate.debit.id)
-            paired.insert(candidate.credit.id)
+        var paired: [Int: Int] = [:]
+        for candidate in candidates where paired[candidate.debit.id] == nil && paired[candidate.credit.id] == nil {
+            paired[candidate.debit.id] = candidate.credit.account
+            paired[candidate.credit.id] = candidate.debit.account
         }
         return paired
     }

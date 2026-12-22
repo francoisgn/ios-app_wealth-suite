@@ -61,7 +61,8 @@ private final class Clock: @unchecked Sendable {
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
             orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
             classificationStore: InMemoryClassificationStore(),
-            historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
+            historyStore: InMemoryBalanceHistoryStore(), spendingScopeStore: InMemoryAnalysisScopeStore(),
+            locale: Locale(identifier: "en_US"), now: { clock.date })
     }
 
     private func ids(_ session: WealthSession) -> [Int] {
@@ -79,6 +80,7 @@ private final class Clock: @unchecked Sendable {
                 hasIdentity: { true }),
             orderStore: MemoryOrderStore(), transactionStore: store, editQueueStore: InMemoryEditQueueStore(),
             classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            spendingScopeStore: InMemoryAnalysisScopeStore(),
             locale: Locale(identifier: "en_US"))
         #expect(session.transactions.transactions(account: 3).map(\.id) == [9])
         #expect(InMemoryTransactionMirrorStore().load() == nil)
@@ -103,6 +105,7 @@ private final class Clock: @unchecked Sendable {
         let session = WealthSession(
             client: transport.client(), orderStore: MemoryOrderStore(), userDataStore: store, editQueueStore: queue,
             classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            spendingScopeStore: InMemoryAnalysisScopeStore(),
             locale: Locale(identifier: "en_US"))
         #expect(session.userData.pendingCount == 1)
         await session.summary.refresh()

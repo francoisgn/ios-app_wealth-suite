@@ -28,6 +28,7 @@ struct CategoryPickerView: View {
                     } label: {
                         Label("New category", systemImage: "plus")
                     }
+                    if model.offersStarterCategories { StarterCategoriesButton(model: model) }
                 }
                 .listRowBackground(Theme.surface)
                 ForEach(CategoryChoices(book: model.categoryBook, first: usualKind).sections) { section in

@@ -95,6 +95,11 @@ struct SpendingDetailView: View {
                 if let account = row.accountName {
                     Text(account).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
                 }
+                if let moved = row.movedText {
+                    Label(moved, systemImage: "arrow.left.arrow.right")
+                        .font(Theme.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                }
                 if row.isPending {
                     Text("Pending").font(Theme.secondary).foregroundStyle(Theme.warning)
                 }

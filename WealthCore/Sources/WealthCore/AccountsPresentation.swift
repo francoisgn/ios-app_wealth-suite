@@ -152,7 +152,7 @@ public struct AccountsPresentation: Equatable, Sendable {
         return order == .orderedSame ? a.id < b.id : order == .orderedAscending
     }
 
-    private static func name(_ account: Account) -> String {
+    static func name(_ account: Account) -> String {
         let text = account.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? "Account \(account.id)" : text
     }

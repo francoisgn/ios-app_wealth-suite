@@ -17,6 +17,10 @@ public final class SpendingModel {
     public var side = SpendingSide.spending
     /// The currency the user chose; nil, or one no account has any more, shows the main one (`SpendingAnalysis`).
     public var currency: String?
+    /// The accounts counted (#37): all but the investment accounts, with the user's exceptions.
+    private var scope = AnalysisScope(accounts: .withoutInvestments())
+    /// Whether the last choice of accounts is on disk.
+    private var scopeIsSaved = true
 
     private let transactions: TransactionsModel
     private let accounts: @MainActor () -> [Account]?
@@ -26,6 +30,12 @@ public final class SpendingModel {
     private let now: @Sendable () -> Date
     private let newID: () -> String
     private let isCurrent: @MainActor () -> Bool
+    private let envelope: @MainActor (Account) -> Envelope
+    private let scopeStore: any AnalysisScopeStore
+    /// False until the stored choice has been read: it is then never written over.
+    @ObservationIgnored private var scopeWasRead = false
+    /// The choices made meanwhile, made again on the stored one once it can be read.
+    @ObservationIgnored private var unsaved: [(inout AnalysisScope) -> Void] = []
     /// Whether a first load ended, whatever its result: before that, no data means "loading".
     private var hasTried = false
 
@@ -33,23 +43,30 @@ public final class SpendingModel {
     ///   - accounts: the last accounts the phone knows; nil when it never had them.
     ///   - isCurrent: false once the setup changed (certificate removed, other backend): figures that land later are
     ///     dropped.
+    ///   - envelope: the envelope of an account, the user's own classification included: it decides the default.
+    ///   - scopeStore: where the choice of accounts is kept.
     ///   - newID: gives a new id at each call, for edits and categories (1 to 64 of `A-Z a-z 0-9 _ -`).
     public convenience init(
         transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
         userData: any CategoryUserData, locale: Locale = .current, timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
+        envelope: @escaping @MainActor (Account) -> Envelope = { Envelope(powensType: $0.type) },
+        scopeStore: any AnalysisScopeStore = InMemoryAnalysisScopeStore(),
         newID: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.init(
             transactions: transactions, accounts: accounts, userData: userData, locale: locale, timeZone: timeZone,
-            now: now, isCurrent: isCurrent, newID: newID, compute: Self.analyse)
+            now: now, isCurrent: isCurrent, envelope: envelope, scopeStore: scopeStore, newID: newID,
+            compute: Self.analyse)
     }
 
     /// - Parameter compute: the computation, for tests that hold it.
     init(
         transactions: TransactionsModel, accounts: @escaping @MainActor () -> [Account]?,
         userData: any CategoryUserData, locale: Locale, timeZone: TimeZone, now: @escaping @Sendable () -> Date,
-        isCurrent: @escaping @MainActor () -> Bool = { true }, newID: @escaping () -> String,
+        isCurrent: @escaping @MainActor () -> Bool = { true },
+        envelope: @escaping @MainActor (Account) -> Envelope = { Envelope(powensType: $0.type) },
+        scopeStore: any AnalysisScopeStore = InMemoryAnalysisScopeStore(), newID: @escaping () -> String,
         compute: @escaping @Sendable (Inputs) async -> SpendingAnalysis
     ) {
         self.compute = compute
@@ -61,6 +78,9 @@ public final class SpendingModel {
         self.now = now
         self.newID = newID
         self.isCurrent = isCurrent
+        self.envelope = envelope
+        self.scopeStore = scopeStore
+        readScopeIfNeeded()
     }
 
     // MARK: What is shown
@@ -77,6 +97,9 @@ public final class SpendingModel {
         }
         guard accounts() != nil else {
             return .unavailable("Your accounts are not loaded yet. Refresh the Summary first.")
+        }
+        guard counted?.isEmpty != true else {
+            return .unavailable("No account is counted: choose at least one.")
         }
         // The first figures are on their way; later ones replace those on screen when they are ready.
         guard let analysis = computed?.analysis else { return .loading }
@@ -138,6 +161,7 @@ public final class SpendingModel {
     /// Pulls the transactions and the user data. The accounts are the Summary's: it refreshes them.
     public func refresh() async {
         // What the phone holds first: the answers may take as long as their timeout.
+        readScopeIfNeeded()
         follow()
         // Side by side: neither waits for the other.
         let feed = Task { await transactions.refresh() }
@@ -147,7 +171,86 @@ public final class SpendingModel {
         await settled()
     }
 
+    // MARK: Accounts counted (#37)
+
+    /// The ids of the accounts in the figures; nil while the accounts are not known.
+    private var counted: Set<Int>? {
+        accounts().map { scope.accountIDs(among: $0, category: envelope) }
+    }
+
+    /// The accounts and their switches; nil while they are not known.
+    public var accountChoice: SpendingAccounts? {
+        accounts().map { SpendingAccounts(accounts: $0, scope: scope, envelope: envelope) }
+    }
+
+    /// Counts an account or leaves it out: applied at once and kept on this phone.
+    /// - Returns: false when nothing changed: the last account counted stays, or the setup changed meanwhile.
+    @discardableResult
+    public func setAccount(_ id: Int, counted isCounted: Bool) -> Bool {
+        guard isCurrent(), let all = accounts() else { return false }
+        if !isCounted, counted == [id] { return false }
+        let envelopes = Dictionary(all.map { ($0.id, envelope($0)) }, uniquingKeysWith: { $1 })
+        change { scope in
+            scope.setAccount(id, included: isCounted, among: all) { envelopes[$0.id] ?? .toClassify }
+        }
+        return true
+    }
+
+    /// Back to every account but the investment accounts.
+    public func resetAccounts() {
+        guard isCurrent() else { return }
+        change { $0.accounts = .withoutInvestments() }
+    }
+
+    /// Said while the last choice of accounts is not on disk; nil otherwise.
+    public var accountsNotice: String? {
+        scopeIsSaved
+            ? nil : "Your choice of accounts could not be kept on this iPhone: it is lost when the app closes."
+    }
+
+    private func change(_ change: @escaping (inout AnalysisScope) -> Void) {
+        readScopeIfNeeded()
+        change(&scope)
+        if !scopeWasRead { unsaved.append(change) }
+        scopeIsSaved = scopeWasRead && scopeStore.save(scope)
+    }
+
+    /// The file may be locked at launch (complete Data Protection): read again until it answers, then the choices made
+    /// meanwhile are made on it.
+    private func readScopeIfNeeded() {
+        guard !scopeWasRead else {
+            if !scopeIsSaved, isCurrent() { scopeIsSaved = scopeStore.save(scope) }
+            return
+        }
+        var stored = AnalysisScope(accounts: .withoutInvestments())
+        switch scopeStore.load() {
+        case .unavailable: return
+        case .absent: break
+        // This screen never stores "all": it is what an unreadable part gives.
+        case .stored(let kept): if kept.accounts != .all { stored = kept }
+        }
+        scopeWasRead = true
+        for change in unsaved { change(&stored) }
+        scope = stored
+        if !unsaved.isEmpty, isCurrent() { scopeIsSaved = scopeStore.save(stored) }
+        unsaved = []
+    }
+
     // MARK: Categories
+
+    /// Whether to offer the starter categories: the user data is known and holds none of them.
+    public var offersStarterCategories: Bool {
+        userData.hasCategoryData
+            && StarterCategories.missing(in: userData.categoryBook).count == StarterCategories.all.count
+    }
+
+    /// Adds the starter categories that are not there, as edits like any other. Again: nothing.
+    public func addStarterCategories() {
+        let made = madeAt
+        let edits = StarterCategories.missing(in: userData.categoryBook)
+            .map { CategoryEdits.write($0, madeAt: made, newID: newID) }
+        if !edits.isEmpty { userData.enqueue(edits) }
+    }
 
     /// Puts a transaction in a category by hand; nil takes the choice away. Shown at once, sent when possible.
     public func recategorise(_ transaction: Int, to category: String?) {
@@ -225,6 +328,7 @@ public final class SpendingModel {
     struct Inputs: Equatable, Sendable {
         let mirror: TransactionMirror
         let accounts: [Account]
+        let counted: Set<Int>
         let period: SpendingPeriod
         let currency: String?
         let book: CategoryBook
@@ -246,7 +350,8 @@ public final class SpendingModel {
     nonisolated static func analyse(_ inputs: Inputs) async -> SpendingAnalysis {
         await Task.detached(priority: .userInitiated) {
             SpendingAnalysis(
-                transactions: inputs.mirror.transactions, accounts: inputs.accounts, period: inputs.period,
+                transactions: inputs.mirror.transactions, accounts: inputs.accounts, counted: inputs.counted,
+                period: inputs.period,
                 book: inputs.book, currency: inputs.currency, today: inputs.today)
         }.value
     }
@@ -258,7 +363,8 @@ public final class SpendingModel {
             return nil
         }
         return Inputs(
-            mirror: transactions.mirror, accounts: accounts, period: period, currency: currency,
+            mirror: transactions.mirror, accounts: accounts,
+            counted: scope.accountIDs(among: accounts, category: envelope), period: period, currency: currency,
             book: userData.categoryBook, today: LocalDay(now(), in: timeZone))
     }
 
