@@ -44,7 +44,8 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
   never in `UserDefaults`, files, logs or screenshots. No bank data in logs or analytics (there are no analytics).
 - **On-device data**: bounded cache only (`docs/DECISIONS.md` › app.cache: totals, accounts, 13 months of transactions),
   complete Data Protection, excluded from backups, wiped with the certificate (the user's investment classifications stay, #32); offline edits
-  queue (#18).
+  queue (#18); the accounts counted in the spending (`spending-scope.json`, account ids only, #37): same protection,
+  wiped with the certificate, kept on a new backend address.
   The user's own data (#111): a mirror of `/api/user-data`, wiped with the certificate and on a new backend address,
   and the queue of unsent edits, wiped with the certificate only: after an address change they are held, never sent
   until the user says so. An unsent edit leaves the queue without being saved only when the backend refuses it, or

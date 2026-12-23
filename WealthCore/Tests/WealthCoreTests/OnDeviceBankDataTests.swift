@@ -14,7 +14,7 @@ struct OnDeviceBankDataTests {
         let names = [
             "summary-cache.json", "balance-history.json", "account-order.json", "account-order.corrupt-1.json",
             "account-order.corrupt-2.json", "transaction-mirror.json", "user-data.json", "edit-queue.json",
-            "edit-queue.unreadable-1.json",
+            "edit-queue.unreadable-1.json", "spending-scope.json",
         ]
         for name in names { try Data("x".utf8).write(to: directory.appendingPathComponent(name)) }
         try Data("keep".utf8).write(to: directory.appendingPathComponent("unrelated.txt"))

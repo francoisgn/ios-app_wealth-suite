@@ -26,6 +26,9 @@ public final class UserDataModel {
     public private(set) var rejections: [Rejection] = []
     /// The last sync error (sending or reading), nil after a successful one. A cancelled sync leaves it as it was.
     public private(set) var error: APIError?
+    /// False once the backend answered that it does not have `/api/user-data` (a version from before it): the screens
+    /// that need it are hidden (#38). A later reading that succeeds brings them back.
+    public private(set) var isAvailable = true
     /// False while the last edits could not be written on this iPhone (disk full, file not readable yet): they are
     /// lost if the app closes before they are sent. Tried again at every sync.
     public private(set) var queueIsSaved = true
@@ -45,7 +48,7 @@ public final class UserDataModel {
     /// them a newer edit overtook.
     private var releasesHeld = false
     private var values: [UserDataKey: UserDataRow] = [:]
-    private var pendingKeys: Set<UserDataKey> = []
+    private(set) var pendingKeys: Set<UserDataKey> = []
     /// False until the mirror file has been read, or a full pull has replaced what it held: it is not written before.
     private var mirrorWasRead = false
     /// False until the queue file has been read: it is then never written over, and nothing is sent past the older
@@ -272,7 +275,9 @@ public final class UserDataModel {
                 readFailure = error
             }
             guard isCurrent() else { return }
+            if case .server(UserDataMirror.route, 404) = readFailure { isAvailable = false }
             if readFailure == nil {
+                isAvailable = true
                 state.syncedAt = now()
                 // Everything the backend holds: it may replace a file that could not be read.
                 mirrorWasRead = true

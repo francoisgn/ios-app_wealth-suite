@@ -3,9 +3,9 @@ import Foundation
 /// The user's own data of a `SyntheticBackend`: the edits it was sent, applied in order, and their current values
 /// (ios-app_wealth-suite_backend at 00feca0, `store.py` › `apply_edits`, `user_data`).
 ///
-/// Refuses what the backend refuses for the envelope, the kind and field, the item, `account.loan_type` and the
-/// category a `transaction.category` or a `budget.data` names. Not reproduced: the checks of the other values (an
-/// incoherent assignment, a malformed budget…), `category in use`, the rules, and `made_at`.
+/// Refuses what the backend refuses for the envelope, the kind and field, the item, `account.loan_type`, the category a
+/// `transaction.category` or a `budget.data` names, and the parent of a category. Not reproduced: the checks of the
+/// other values (an incoherent assignment, a malformed budget…), `category in use`, the rules, and `made_at`.
 final class SyntheticUserData: @unchecked Sendable {
     private struct Row: Encodable {
         let seq: Int
@@ -127,9 +127,28 @@ final class SyntheticUserData: @unchecked Sendable {
             return isCategory(value) ? nil : "unknown category"
         case ("budget", "data"):
             return isCategory(item) ? nil : "unknown category"
+        case ("category", "data"):
+            return value == .null ? "bad value" : misplaced(item, value)
         default:
             return value == .null ? "bad value" : nil
         }
+    }
+
+    /// `store.py` › `_category_error`: the parent exists and is a top-level category, two levels at most.
+    private func misplaced(_ item: EditJSONValue, _ value: EditJSONValue) -> String? {
+        guard let parent = parent(of: value) else { return nil }
+        if parent == item { return "parent is the category itself" }
+        guard isCategory(parent), let row = current[UserDataKey(kind: "category", item: parent, field: "data")] else {
+            return "unknown parent"
+        }
+        if self.parent(of: row.value) != nil { return "parent is itself a child" }
+        let hasChildren = current.values.contains { $0.kind == "category" && self.parent(of: $0.value) == item }
+        return hasChildren ? "more than two levels" : nil
+    }
+
+    private func parent(of category: EditJSONValue) -> EditJSONValue? {
+        guard case .object(let fields) = category else { return nil }
+        return fields["parent"]
     }
 
     private func isCategory(_ id: EditJSONValue) -> Bool {

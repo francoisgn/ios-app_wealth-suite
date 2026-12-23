@@ -70,6 +70,16 @@ public enum Envelope: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Whether it holds investments, as the "Investments" group of the accounts (`AccountGroup`): left out of the
+    /// spending figures by default (`docs/DECISIONS.md` › spending.accounts). Passbook savings are not, and an account
+    /// to classify is not either: nothing disappears without a known reason.
+    public var isInvestment: Bool {
+        switch self {
+        case .pea, .securitiesAccount, .lifeInsurance, .retirement, .realEstate, .crowdlending: true
+        case .current, .passbookSavings, .debts, .toClassify: false
+        }
+    }
+
     public var title: String {
         switch self {
         case .current: "Current accounts"

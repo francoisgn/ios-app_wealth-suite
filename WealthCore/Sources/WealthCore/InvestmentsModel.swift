@@ -56,6 +56,12 @@ public final class InvestmentsModel {
     /// the count of items to classify includes what the user had already classified.
     public var overridesUnreadable: Bool { !storeWasRead }
 
+    /// The envelope of an account: the user's own choice, else the default of its type. For the other screens that
+    /// depend on it (#37); it changes with the choice made here.
+    public func envelope(of account: Account) -> Envelope {
+        Classifier(overrides: overrides).envelope(of: account)
+    }
+
     /// Banner text: the stored classification that cannot be read, else the classification change that was not
     /// saved, else the last refresh error, else the stored classification that was set aside. It promises the last
     /// values only when some are on screen. Never a body, a token or a host.
@@ -74,14 +80,19 @@ public final class InvestmentsModel {
         return text + " Showing the last values."
     }
 
+    /// Reads the stored classification again if it could not be read yet, and saves on it the changes made meanwhile.
+    /// Nothing is asked to the backend: the Spending screen calls it too (#37).
+    public func readClassificationIfNeeded() {
+        guard readStoreAgain() else { return }
+        if !unsaved.isEmpty { save() }
+        unsaved = []
+        if portfolio != nil { rebuild() }
+    }
+
     /// Reads the accounts and the positions. The portfolio changes only when both arrived: never half of it.
     /// When two refreshes overlap, only the one started last changes the state.
     public func refresh() async {
-        if readStoreAgain() {
-            if !unsaved.isEmpty { save() }
-            unsaved = []
-            if portfolio != nil { rebuild() }
-        }
+        readClassificationIfNeeded()
         generation += 1
         let mine = generation
         isLoading = true

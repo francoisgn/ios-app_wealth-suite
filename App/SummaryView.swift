@@ -20,10 +20,13 @@ struct SummaryView: View {
     let investments: InvestmentsModel
     /// Pushed by the "Net worth history" entry (#16), hidden while `isOffered` is false.
     let history: NetWorthHistoryModel
+    /// Pushed by the "Spending" entry (#38), hidden while `isOffered` is false.
+    let spending: SpendingModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
         case banks
+        case spending
         case investments
         case history
     }
@@ -71,6 +74,7 @@ struct SummaryView: View {
                 switch destination {
                 case .accounts: AccountsView(model: accounts)
                 case .banks: BankConnectionsView(model: banks)
+                case .spending: SpendingView(model: spending, openSettings: openSettings)
                 case .investments: InvestmentsView(model: investments)
                 case .history: NetWorthHistoryView(model: history)
                 }
@@ -185,7 +189,7 @@ struct SummaryView: View {
                         + "Powens sync, usually within minutes of connecting a bank.")
             } else {
                 TotalsCard(presentation: presentation, model: model)
-                BrowseCard(showsHistory: history.isOffered)
+                BrowseCard(showsSpending: spending.isOffered, showsHistory: history.isOffered)
                 AttentionCard(presentation: presentation, pending: model.pending)
             }
         } else if model.isLoading {
@@ -444,6 +448,8 @@ private struct AttentionCard: View {
 
 /// The screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
 private struct BrowseCard: View {
+    /// False on a backend without the user data (#38).
+    let showsSpending: Bool
     /// False on a backend without the balance history endpoint (#16).
     let showsHistory: Bool
     /// One width for every icon, so the titles start at the same x; follows Dynamic Type like the text beside it.
@@ -455,6 +461,10 @@ private struct BrowseCard: View {
             Divider()
             link("Banks", systemImage: "building.columns", .banks)
             Divider()
+            if showsSpending {
+                link("Spending", systemImage: "creditcard", .spending)
+                Divider()
+            }
             link("Investments", systemImage: "chart.pie", .investments)
             if showsHistory {
                 Divider()

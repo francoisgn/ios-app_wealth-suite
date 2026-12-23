@@ -42,4 +42,11 @@ enum InvestmentsPalette {
         case .toClassify: toClassify
         }
     }
+
+    /// A user category (#38), from `CategoryColor.slot`; nil is "Uncategorised", neutral. Neighbours in a spending
+    /// chart come in any order, so they are always separated by a gap and named in the list below.
+    static func color(categorySlot slot: Int?) -> Color {
+        guard let slot, (1...CategoryColor.count).contains(slot) else { return neutral }
+        return series(slot)
+    }
 }
