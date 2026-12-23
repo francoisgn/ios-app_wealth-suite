@@ -93,3 +93,18 @@ extension UserDataModel {
         }
     }
 }
+
+/// Which worth tile the unknown-type line was tapped on: the two can hold different accounts, when only one of them
+/// could be refreshed.
+public enum UnknownCreditsSource: Hashable, Sendable {
+    case summary, accounts
+
+    /// The credits to list, live: one given a type leaves the list.
+    @MainActor
+    public func credits(summary: SummaryModel, accounts: AccountsModel) -> [AccountsPresentation.Row] {
+        switch self {
+        case .summary: summary.presentation?.unknownCredits ?? []
+        case .accounts: accounts.presentation?.unknownCredits ?? []
+        }
+    }
+}

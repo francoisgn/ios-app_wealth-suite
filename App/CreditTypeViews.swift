@@ -76,7 +76,9 @@ struct CreditTypeCard: View {
 }
 
 /// Where the unknown-type line of the worth tile leads (#143).
-struct UnknownCreditsDestination: Hashable {}
+struct UnknownCreditsDestination: Hashable {
+    let source: UnknownCreditsSource
+}
 
 /// The credits the line is about, each leading to its account screen and its picker. A credit given a type leaves the
 /// list, so coming back shows what is left.

@@ -85,7 +85,9 @@ struct AccountsView: View {
             // and the screen says "No account yet." instead of reaching here.
             if !presentation.worth.isEmpty {
                 Card {
-                    WorthTile(worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice)
+                    WorthTile(
+                        worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice,
+                        source: .accounts)
                 }
             }
             ForEach(presentation.groups) { group in

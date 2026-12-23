@@ -195,7 +195,7 @@ struct UserDataMirrorStoreTests {
                         ]),
                         source: "iphone"),
                 ], syncedAt: Date(timeIntervalSince1970: 1_800_000_000))
-            store.save(mirror)
+            #expect(store.save(mirror))
             #expect(store.load() == .loaded(mirror))
             store.clear()
             #expect(store.load() == .empty)
@@ -231,6 +231,9 @@ struct UserDataMirrorStoreTests {
             // a directory where the file should be: it exists, and reading it fails, like a protected file
             try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
             #expect(store.load() == .unavailable)
+            try FileManager.default.createDirectory(
+                at: store.fileURL.appendingPathComponent("child"), withIntermediateDirectories: true)
+            #expect(!store.save(UserDataMirror()), "a failed write is said")
         }
     }
 }
