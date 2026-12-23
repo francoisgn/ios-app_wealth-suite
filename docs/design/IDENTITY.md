@@ -152,3 +152,6 @@ title "Wealth Manager SH", "No client certificate yet."; home screen shows the i
 | ![Root screen, light](root-light.png) | ![Root screen, dark](root-dark.png) |
 
 These show the setup screen (`SetupView`), the first screen until a backend address and a certificate are set.
+
+The README copies in `docs/assets/` (`header.png`, `header-dark.png`, `social-preview.png`) are copies of the light
+header, dark header and app social preview above: copy them again after each render.

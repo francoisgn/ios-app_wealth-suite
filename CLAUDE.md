@@ -17,8 +17,8 @@ Skills: `/intent`, `/lot-start`, `/lot-finish`, `/local-check`, `/review-round`,
 
 ## The project
 iPhone app of the Personal wealth suite: a thin SwiftUI client of the self-hosted backend
-([ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend)). It reads `/api/*` over
-mTLS with a client certificate it imports itself (`.p12`), and opens the Powens webview the backend prepares. It
+([ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend)). It calls `/api/*` (reads,
+plus the sync and bank-connection actions) over mTLS with a client certificate it imports itself (`.p12`), and opens the Powens webview the backend prepares. It
 never holds a bank credential, the Powens `client_secret` or the Powens user token. Details: README.md.
 
 ## Build and tests

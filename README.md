@@ -1,23 +1,50 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/design/header-dark.png">
-  <img alt="Wealth Manager SH: what grows slowly lasts long" src="docs/design/header-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-dark.png">
+  <img src="docs/assets/header.png" width="100%" alt="Wealth Manager SH banner: what grows slowly lasts long, the Cerne mark of the Personal wealth suite iPhone app">
 </picture>
+<!-- readme:profile app -->
 
-# Personal wealth suite: iPhone app
+<h1 align="center">Personal wealth suite: iPhone app</h1>
 
-![Swift](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS_27-0D96F6?logo=swift&logoColor=white)
-![mTLS](https://img.shields.io/badge/auth-mTLS_client_cert-555555)
-[![CI](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml)
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue)](LICENSE.md)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_me_a_coffee-francoisgn-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/francoisgn)
+<p align="center">
+  <strong>The iPhone app of the Personal wealth suite: your net worth, accounts, transactions and investments, read from your own self-hosted backend. No cloud account, no bank password on the phone.</strong><br>
+  <sub>net worth · accounts · transactions · investments · mTLS client certificate · self-hosted</sub>
+</p>
 
-> The iPhone app of the **Personal wealth suite**: your net worth, accounts, transactions and investments, read
-> from your own self-hosted backend. No cloud account, no bank password on the phone.
+<p align="center">
+  <a href="https://buymeacoffee.com/francoisgn"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logo=buymeacoffee&amp;logoColor=black"></a>
+</p>
+
+<p align="center"><sub>English &nbsp;|&nbsp; license <a href="LICENSE.md">PolyForm Noncommercial 1.0.0</a></sub></p>
+
+<table align="center">
+  <tr>
+    <td align="right"><sub><b>BUILD &amp; SECURITY</b></sub></td>
+    <td>
+      <a href="https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml"><img src="https://github.com/francoisgn/ios-app_wealth-suite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+      <a href="https://github.com/francoisgn/belayline-agentic-harness"><img src="https://img.shields.io/badge/harness-Belayline-111111" alt="Belayline harness"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="right"><sub><b>STACK</b></sub></td>
+    <td>
+      <a href="WealthCore/Package.swift"><img src="https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&amp;logoColor=white" alt="Swift 6.2"></a>
+      <a href="App"><img src="https://img.shields.io/badge/SwiftUI-iOS_27-0D96F6?logo=swift&amp;logoColor=white" alt="SwiftUI, iOS 27"></a>
+      <a href="#how-it-works"><img src="https://img.shields.io/badge/auth-mTLS_client_cert-555555" alt="mTLS client certificate"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="right"><sub><b>PROJECT</b></sub></td>
+    <td>
+      <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue" alt="license PolyForm Noncommercial 1.0.0"></a>
+    </td>
+  </tr>
+</table>
 
 **TL;DR**: a thin SwiftUI client of [ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend).
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
-authenticates with a client certificate (`.p12`, imported into the Keychain) and reads `/api/*`. Status: early;
+authenticates with a client certificate (`.p12`, imported into the Keychain) and calls `/api/*` (reads, plus the
+sync and bank-connection actions). Status: early;
 the `WealthCore` package (backend contract, client certificate, API client, time-weighted return engine) and the app target are in place,
 the screens come next.
 
@@ -30,12 +57,22 @@ the screens come next.
 - 🤖 **Agent-ready**: issue-first workflow, TDD, adversarial review, via the
   [Belayline](https://github.com/francoisgn/belayline-agentic-harness) harness.
 
-## Architecture
+## How it works
 
 ![Personal wealth suite architecture: the iPhone app reaches the home router with a client certificate, Caddy checks it and forwards to the backend app on the home Docker host, which talks to Powens and stores state in SQLite](docs/diagrams/architecture.svg)
 
+The same in text:
+
+| Step | What happens |
+|---|---|
+| 1 | The iPhone app reaches the home router with a client certificate (`.p12`, imported into the Keychain) |
+| 2 | Caddy checks the certificate and forwards to the backend app on the home Docker host |
+| 3 | The backend talks to Powens and stores its state in SQLite; the app calls `/api/*` (reads, plus the sync and bank-connection actions) |
+
 <!-- Source: docs/diagrams/architecture.json → `python3 .harness/scripts/diagrams-render.py` → .excalidraw
      (open it on excalidraw.com), then export the SVG from Excalidraw and stamp it (`--stamp architecture`). -->
+
+Modules:
 
 | Path | Role |
 |---|---|
@@ -114,6 +151,25 @@ Screens without a backend (Debug builds only): launch with `-fixtures`, and opti
 history and positions (`SyntheticBackend`, deterministic), e.g.
 `xcrun simctl launch booted com.francoisgn.wealthmanager -fixtures -fixtureScenario allGood`.
 
+## Source map
+
+<!-- readme:begin sitemap -->
+```text
+App/                         — the SwiftUI app "Wealth Manager SH": screens, theme, debug fixtures; start at WealthManagerApp.swift
+WealthCore/                  — Swift package: backend contract, client certificate, API client, engines; tested with swift test
+Config/                      — Signing.xcconfig (the published app's team, for Xcode Cloud)
+Support/                     — Info.plist
+WealthManager.xcodeproj/     — the Xcode project (scheme WealthManager)
+docs/                        — DECISIONS.md, DELIVERY.md, diagrams/ (architecture) and design/ (Cerne identity, rendered assets)
+AGENTS.md                    — rules for every coding agent working here
+CLAUDE.md                    — entry point for Claude Code, points other agents to AGENTS.md
+CONTRIBUTING.md              — how to contribute (issue, claim, test first, draft PR)
+SECURITY.md                  — how to report a security problem
+LICENSE.md                   — PolyForm Noncommercial 1.0.0
+README.md                    — this page
+```
+<!-- readme:end sitemap -->
+
 ## Contributing
 
 Contributions are welcome, through issues first: describe the intent and the definition of done, claim it, write
@@ -129,6 +185,8 @@ line. Commercial use needs a separate license: open an issue to ask.
 
 ## Support
 
-If this project saves you an afternoon, you can [buy me a coffee](https://buymeacoffee.com/francoisgn) ☕
+If this project saves you an afternoon, you can buy me a coffee.
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_me_a_coffee-francoisgn-FFDD00?logo=buymeacoffee&logoColor=black&style=for-the-badge)](https://buymeacoffee.com/francoisgn)
+<p align="center">
+  <a href="https://buymeacoffee.com/francoisgn"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logo=buymeacoffee&amp;logoColor=black"></a>
+</p>
