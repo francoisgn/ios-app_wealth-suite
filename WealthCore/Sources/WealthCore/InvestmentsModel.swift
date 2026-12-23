@@ -84,7 +84,7 @@ public final class InvestmentsModel {
     /// When two refreshes overlap, only the one started last changes the state.
     public func refresh() async {
         if readStoreAgain() {
-            if !unsaved.isEmpty { saveFailed = !store.save(overrides) }
+            if !unsaved.isEmpty { save() }
             unsaved = []
             if portfolio != nil { rebuild() }
         }
@@ -128,13 +128,18 @@ public final class InvestmentsModel {
         if readStoreAgain() { unsaved = [] }
         change(&overrides)
         if storeWasRead {
-            saveFailed = !store.save(overrides)
-            if !saveFailed { storeWasSetAside = false }
+            save()
         } else {
             unsaved.append(change)
             saveFailed = true
         }
         if portfolio != nil { rebuild() }
+    }
+
+    /// Once a change is saved, the file that was set aside is no longer worth a banner.
+    private func save() {
+        saveFailed = !store.save(overrides)
+        if !saveFailed { storeWasSetAside = false }
     }
 
     /// While the stored overrides could not be read, tries again. Readable: the stored choices first, then this
