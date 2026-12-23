@@ -83,6 +83,8 @@ jobs:
               codeql=true; weekly=true ;;
           esac
           # No file list (call failed, first push, schedule): build anyway (.harness/docs/LESSONS.md L49).
+          # Same for a list GitHub may have cut: the API stops at 3000 files.
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 3000 ]; then files=""; fi
           if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE "$code_re"; then code=false; fi
           {
             echo "verify=$verify"; echo "code=$code"; echo "codeql=$codeql"; echo "weekly=$weekly"
