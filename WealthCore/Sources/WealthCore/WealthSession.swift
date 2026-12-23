@@ -61,6 +61,7 @@ public final class WealthSession {
         spending = SpendingModel(
             transactions: transactions, accounts: { [weak summary] in summary?.knownAccounts }, userData: userData,
             locale: locale, now: now, isCurrent: isCurrent, envelope: { investments.envelope(of: $0) },
+            readEnvelopes: { investments.readClassificationIfNeeded() },
             scopeStore: spendingScopeStore)
         // The credit types the user sets move the worth tile of both screens at once (#143).
         let follow = { @MainActor [weak summary, weak accounts, weak userData] in

@@ -27,8 +27,15 @@ public struct FileAnalysisScopeStore: AnalysisScopeStore {
     }
 
     public func load() -> AnalysisScopeLoad {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .absent }
-        guard let data = try? Data(contentsOf: fileURL) else { return .unavailable }
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .absent
+        } catch {
+            // Not proof that there is none: a locked phone, a folder that cannot be read.
+            return .unavailable
+        }
         return (try? JSONDecoder().decode(AnalysisScope.self, from: data)).map { .stored($0) } ?? .absent
     }
 

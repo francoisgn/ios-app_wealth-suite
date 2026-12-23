@@ -70,7 +70,8 @@ public struct SpendingPresentation: Equatable, Sendable {
         public let title: String
         public let amountText: String
         /// Its part of the positive rows it is listed with, as the donut draws them: of the side, or of the parent for
-        /// a sub-category. "Refund" when it is a net refund, which is no part of them.
+        /// a sub-category. "Refund" when it is a net refund, which is no part of them; nil for a zero with nothing to
+        /// be a part of.
         public let shareText: String?
         public let count: Int
         /// "3 transactions".
@@ -120,7 +121,7 @@ public struct SpendingPresentation: Equatable, Sendable {
     public let averageText: String?
     /// What the average is, or why there is none; nil on a one-month period.
     public let averageNote: String?
-    /// Largest first, "Uncategorised" included.
+    /// Largest first; "Uncategorised" always there, at zero when everything has a category.
     public let rows: [Row]
     /// Rows with a positive amount: a net refund is listed, a donut cannot show it.
     public let slices: [Slice]
@@ -272,6 +273,9 @@ public struct SpendingAnalysis: Sendable {
     public func presentation(side: SpendingSide, locale: Locale) -> SpendingPresentation {
         let figures = figures(side)
         let rows = figures.lines.map { row($0, path: Path($0), side: side, locale: locale) }
+        // Always listed, last and at zero when everything has a category; never drawn.
+        let hasNone = !figures.isEmpty && !figures.lines.contains { $0.category == nil }
+        let nothing = hasNone ? [emptyUncategorised(in: figures, locale: locale)] : []
         let isLong = report.months.count > 1
         let total = SummaryPresentation.format(figures.total, currency, locale)
         let period = periodText(locale)
@@ -283,7 +287,7 @@ public struct SpendingAnalysis: Sendable {
                 ? nil
                 : figures.averagePerMonth == nil
                     ? "No complete month in this period yet." : "Average per month, complete months only",
-            rows: rows,
+            rows: rows + nothing,
             slices: zip(rows, figures.lines).compactMap { row, line in
                 guard line.amount > 0, let share = line.share else { return nil }
                 return .init(id: row.id, fraction: Self.double(share / 100))
@@ -294,7 +298,7 @@ public struct SpendingAnalysis: Sendable {
             movedNote: movedNote(side, figures, locale: locale),
             chartSummary: "\(side.title), \(period), \(total): "
                 + zip(rows, figures.lines).map { row, line in
-                    line.share == nil
+                    line.amount < 0
                         ? "\(row.title) \(Self.refund(side).lowercased()) \(row.amountText)"
                         : "\(row.title) \(row.shareText ?? row.amountText)"
                 }.joined(separator: ", "))
@@ -372,9 +376,19 @@ public struct SpendingAnalysis: Sendable {
         return SpendingPresentation.Row(
             id: path.id, title: title, amountText: SummaryPresentation.format(line.amount, currency, locale),
             shareText: line.share.map { PortfolioFormat(locale: locale).share(Self.double($0 / 100)) }
-                ?? Self.refund(side),
+                ?? (line.amount < 0 ? Self.refund(side) : nil),
             count: line.count, countText: line.count == 1 ? "1 transaction" : "\(line.count) transactions",
             colorSlot: path.top.map(CategoryColor.slot))
+    }
+
+    private func emptyUncategorised(
+        in side: CategorySpendingReport.Side, locale: Locale
+    ) -> SpendingPresentation.Row {
+        let hasParts = side.lines.contains { $0.amount > 0 }
+        return SpendingPresentation.Row(
+            id: .uncategorised, title: Self.uncategorised, amountText: SummaryPresentation.format(0, currency, locale),
+            shareText: hasParts ? PortfolioFormat(locale: locale).share(0) : nil, count: 0,
+            countText: "0 transactions", colorSlot: nil)
     }
 
     /// What a row is when more came back than went out, or the reverse for an income.
@@ -469,9 +483,18 @@ public struct SpendingAnalysis: Sendable {
         _ month: MonthKey, _ width: Date.FormatStyle.Symbol.Month, year: Bool, _ locale: Locale
     ) -> String {
         guard let day = LocalDay(year: month.year, month: month.month, day: 15) else { return month.description }
-        var style = Date.FormatStyle(locale: locale, timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt).month(width)
-        if year { style = style.year() }
-        return Date(timeIntervalSince1970: Double(day.daysSince1970) * 86_400 + 43_200).formatted(style)
+        return Date(timeIntervalSince1970: Double(day.daysSince1970) * 86_400 + 43_200)
+            .formatted(monthStyle(width, year: year, locale))
+    }
+
+    static func monthStyle(
+        _ width: Date.FormatStyle.Symbol.Month, year: Bool, _ locale: Locale
+    ) -> Date.FormatStyle {
+        // The months are Gregorian ones, as the bank's dates are, on a phone set to another calendar too.
+        let style = Date.FormatStyle(
+            locale: locale, calendar: Calendar(identifier: .gregorian), timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        ).month(width)
+        return year ? style.year() : style
     }
 
     private static func double(_ value: Decimal) -> Double { NSDecimalNumber(decimal: value).doubleValue }

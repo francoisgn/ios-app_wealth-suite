@@ -6,6 +6,7 @@
     /// after the options below, or it is read as their value). Nothing is sent or written; edits stay in memory.
     /// `-spendingScenario <name>`: `categories` (default), `noCategory` (a new user), `empty` (no transaction),
     /// `unreachable`, `certificate` (refused, with "Open Settings"), `refused` (the backend refused an edit),
+    /// `emptyNoCategory` (a new user without any transaction), `allCategorised` (nothing left uncategorised),
     /// `refund` (a category with a net refund), `currencies` (an account in dollars, one without a currency). `-spendingPeriod <SpendingPeriod>`,
     /// `-spendingSide income`, `-spendingChart bars`, `-spendingOpen <category id>|uncategorised` (its transactions),
     /// and with `-spendingOpen`, `-spendingSheet picker|new` (a simulator screenshot cannot tap).
@@ -48,7 +49,9 @@
             let client = SpendingFixtureTransport.client()
             let accounts = (try? await client.accounts()) ?? []
             let household = (try? await client.transactionFeed(after: 0, limit: 5000).rows) ?? []
-            let book = Self.option("spendingScenario") == "noCategory" ? CategoryBook() : Self.book(household)
+            let book =
+                ["noCategory", "emptyNoCategory"].contains(Self.option("spendingScenario"))
+                ? CategoryBook() : Self.book(household)
             let userData = InMemoryCategoryUserData(book: book)
             let model = SpendingModel(
                 transactions: TransactionsModel(client: client, store: InMemoryTransactionMirrorStore()),
@@ -93,7 +96,9 @@
             if option("spendingScenario") == "refund" { wordings["PARTENAIRE"] = "insurance" }
             var pins: [Int: String] = [:]
             for row in rows {
-                pins[row.id] = wordings.first { row.wording?.contains($0.key) == true }?.value
+                pins[row.id] =
+                    wordings.first { row.wording?.contains($0.key) == true }?.value
+                    ?? (option("spendingScenario") == "allCategorised" ? "groceries" : nil)
             }
             return CategoryBook(categories: categories, transactionCategories: pins)
         }
@@ -126,7 +131,7 @@
             let isFeed = request.url.path == "/api/transactions/feed"
             if isFeed && scenario == "unreachable" { throw .unreachable }
             if isFeed && scenario == "certificate" { throw .certificateRefused }
-            if isFeed && scenario == "empty" {
+            if isFeed && (scenario == "empty" || scenario == "emptyNoCategory") {
                 return HTTPReply(status: 200, body: Data(#"{"rows": [], "next": 0, "more": false, "latest": 0}"#.utf8))
             }
             let reply = try await FixtureTransport().send(request)

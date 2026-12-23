@@ -66,6 +66,7 @@ struct SpendingView: View {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
         case .unavailable(let text):
             SpendingEmptyState(title: "No data yet", text: text)
+            if model.showsFirstCategoryHint { hint }
         case .content(let spending):
             SpendingCard {
                 SpendingHeader(spending: spending, model: model)
@@ -75,8 +76,10 @@ struct SpendingView: View {
             }
             if let empty = spending.emptyText {
                 SpendingEmptyState(title: empty, text: "Choose another period, or pull down to refresh.")
-            } else {
-                if model.showsFirstCategoryHint { hint }
+            }
+            // Also without a transaction: the categories can be set up before the first one.
+            if model.showsFirstCategoryHint { hint }
+            if spending.emptyText == nil {
                 SpendingCard {
                     Text("Categories")
                         .font(Theme.cardTitle)
@@ -252,7 +255,7 @@ private struct SpendingChart: View {
             switch style {
             case .donut:
                 if spending.slices.isEmpty {
-                    note("Refunds exceed what was spent: there is nothing to split.")
+                    note("Nothing to split: what came back covers what went out.")
                 } else {
                     donut
                     selection

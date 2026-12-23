@@ -209,6 +209,36 @@ struct SpendingPresentationTests {
         #expect(p.bars[2].segments[0].colorSlot == p.rows.first { $0.title == "Food" }?.colorSlot)
     }
 
+    @Test("Uncategorised stays listed when everything has a category: at zero, not drawn; an empty side has no row")
+    func uncategorisedAtZero() {
+        let rows = [bankTx(1, 1, "2026-12-01", -60), bankTx(2, 1, "2026-12-02", -40)]
+        let a = analysis(transactions: rows, book: sampleBook(pins: [1: "groceries", 2: "home"]))
+        let p = a.presentation(side: .spending, locale: us)
+        #expect(p.rows.map(\.title) == ["Food", "Home", "Uncategorised"])
+        #expect(p.rows.last?.id == .uncategorised)
+        #expect(p.rows.last?.amountText == euros(0))
+        #expect(p.rows.last?.countText == "0 transactions" && p.rows.last?.shareText == "0%")
+        #expect(p.slices.map(\.id) == [.category("food"), .category("home")])
+        #expect(p.bars[0].segments.count == 2 && !p.chartSummary.contains("Uncategorised"))
+        #expect(a.presentation(side: .income, locale: us).rows.isEmpty)
+    }
+
+    @Test("what nets to zero is neither a refund nor a share")
+    func zeroNet() {
+        let rows = [bankTx(1, 1, "2026-12-01", -10), bankTx(2, 1, "2026-12-05", 10)]
+        let a = analysis(transactions: rows, book: sampleBook(pins: [1: "home", 2: "home"]))
+        let p = a.presentation(side: .spending, locale: us)
+        #expect(p.rows.first?.title == "Home" && p.rows.first?.shareText == nil)
+        #expect(p.chartSummary.hasSuffix("Home \(euros(0))"))
+        #expect(a.detail(.category("home"), side: .spending, locale: us)?.shareText == nil)
+    }
+
+    @Test("months are named in the calendar they are counted in, whatever the device's")
+    func gregorianMonths() {
+        let style = SpendingAnalysis.monthStyle(.wide, year: true, us)
+        #expect(style.calendar == Calendar(identifier: .gregorian))
+    }
+
     @Test("the chart in one sentence for VoiceOver")
     func summary() {
         let text = analysis().presentation(side: .spending, locale: us).chartSummary
@@ -367,7 +397,8 @@ struct SpendingDetailTests {
     func everyRow() {
         let a = analysis(.year)
         for side in [SpendingSide.spending, .income] {
-            for row in a.presentation(side: side, locale: us).rows {
+            // "Uncategorised" at zero has nothing to open
+            for row in a.presentation(side: side, locale: us).rows where row.count > 0 {
                 let detail = a.detail(row.id, side: side, locale: us)!
                 #expect(detail.days.flatMap(\.rows).count == row.count)
                 for child in detail.children {
@@ -392,7 +423,7 @@ struct SpendingDetailTests {
         let a = analysis(
             transactions: [bankTx(1, 1, "2026-12-01", -10), bankTx(2, 1, "2026-12-02", -3)], book: book)
         let rows = a.presentation(side: .spending, locale: us).rows
-        #expect(rows.map(\.id) == [.category("top"), .category("middle")])
+        #expect(rows.map(\.id) == [.category("top"), .category("middle"), .uncategorised])
         let child = a.detail(.category("top"), side: .spending, locale: us)!.children[0]
         #expect(child.id == .child("middle", of: "top"))
         #expect(a.detail(child.id, side: .spending, locale: us)?.amountText == euros(10))

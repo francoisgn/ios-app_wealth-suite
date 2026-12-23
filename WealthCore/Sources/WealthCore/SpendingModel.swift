@@ -13,6 +13,16 @@ public final class SpendingModel {
         case content(SpendingPresentation)
     }
 
+    /// What the screen of one category shows.
+    public enum DetailState: Equatable {
+        case loading
+        /// Nothing can be computed; what to do about it.
+        case unavailable(String)
+        /// Nothing is left behind the row in this period.
+        case gone
+        case content(SpendingDetail)
+    }
+
     public var period = SpendingPeriod.currentMonth
     public var side = SpendingSide.spending
     /// The currency the user chose; nil, or one no account has any more, shows the main one (`SpendingAnalysis`).
@@ -32,6 +42,7 @@ public final class SpendingModel {
     private let isCurrent: @MainActor () -> Bool
     private let envelope: @MainActor (Account) -> Envelope
     private let scopeStore: any AnalysisScopeStore
+    private let readEnvelopes: @MainActor () -> Void
     /// False until the stored choice has been read: it is then never written over.
     @ObservationIgnored private var scopeWasRead = false
     /// The choices made meanwhile, made again on the stored one once it can be read.
@@ -44,6 +55,7 @@ public final class SpendingModel {
     ///   - isCurrent: false once the setup changed (certificate removed, other backend): figures that land later are
     ///     dropped.
     ///   - envelope: the envelope of an account, the user's own classification included: it decides the default.
+    ///   - readEnvelopes: reads the user's classification again if it could not be read yet; called by `refresh`.
     ///   - scopeStore: where the choice of accounts is kept.
     ///   - newID: gives a new id at each call, for edits and categories (1 to 64 of `A-Z a-z 0-9 _ -`).
     public convenience init(
@@ -51,12 +63,14 @@ public final class SpendingModel {
         userData: any CategoryUserData, locale: Locale = .current, timeZone: TimeZone = .current,
         now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
         envelope: @escaping @MainActor (Account) -> Envelope = { Envelope(powensType: $0.type) },
+        readEnvelopes: @escaping @MainActor () -> Void = {},
         scopeStore: any AnalysisScopeStore = InMemoryAnalysisScopeStore(),
         newID: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.init(
             transactions: transactions, accounts: accounts, userData: userData, locale: locale, timeZone: timeZone,
-            now: now, isCurrent: isCurrent, envelope: envelope, scopeStore: scopeStore, newID: newID,
+            now: now, isCurrent: isCurrent, envelope: envelope, readEnvelopes: readEnvelopes,
+            scopeStore: scopeStore, newID: newID,
             compute: Self.analyse)
     }
 
@@ -66,6 +80,7 @@ public final class SpendingModel {
         userData: any CategoryUserData, locale: Locale, timeZone: TimeZone, now: @escaping @Sendable () -> Date,
         isCurrent: @escaping @MainActor () -> Bool = { true },
         envelope: @escaping @MainActor (Account) -> Envelope = { Envelope(powensType: $0.type) },
+        readEnvelopes: @escaping @MainActor () -> Void = {},
         scopeStore: any AnalysisScopeStore = InMemoryAnalysisScopeStore(), newID: @escaping () -> String,
         compute: @escaping @Sendable (Inputs) async -> SpendingAnalysis
     ) {
@@ -79,6 +94,7 @@ public final class SpendingModel {
         self.newID = newID
         self.isCurrent = isCurrent
         self.envelope = envelope
+        self.readEnvelopes = readEnvelopes
         self.scopeStore = scopeStore
         readScopeIfNeeded()
     }
@@ -121,10 +137,23 @@ public final class SpendingModel {
         return detail
     }
 
+    /// What the screen of one category shows: the reason nothing can be computed comes before "nothing left".
+    public func detailState(_ row: SpendingRowID, side: SpendingSide) -> DetailState {
+        switch state {
+        case .loading: .loading
+        case .unavailable(let text): .unavailable(text)
+        case .content: detail(row, side: side).map { .content($0) } ?? .gone
+        }
+    }
+
     /// Why the transactions may be old and, if changes wait, that they are kept; else why the categories may be old or
     /// why changes still wait. Nil after a successful refresh.
     public var banner: String? {
         guard let old = transactions.banner else { return userData.banner }
+        // The certificate is what to act on: another error of the transactions does not hide it.
+        if !Self.isCertificate(transactions.error), Self.isCertificate(userData.error), let own = userData.banner {
+            return "\(old) \(own)"
+        }
         guard let error = userData.error, userData.hasPendingCategoryEdits, userData.queueIsSaved else { return old }
         switch error {
         case .certificateRequired, .certificateRefused:
@@ -142,7 +171,11 @@ public final class SpendingModel {
 
     /// The backend answered that the certificate is missing or refused: the fix is in the settings (#38).
     public var needsCertificate: Bool {
-        switch transactions.error ?? userData.error {
+        Self.isCertificate(transactions.error) || Self.isCertificate(userData.error)
+    }
+
+    private static func isCertificate(_ error: APIError?) -> Bool {
+        switch error {
         case .certificateRequired?, .certificateRefused?: true
         default: false
         }
@@ -161,6 +194,7 @@ public final class SpendingModel {
     /// Pulls the transactions and the user data. The accounts are the Summary's: it refreshes them.
     public func refresh() async {
         // What the phone holds first: the answers may take as long as their timeout.
+        readEnvelopes()
         readScopeIfNeeded()
         follow()
         // Side by side: neither waits for the other.
@@ -230,10 +264,27 @@ public final class SpendingModel {
         case .stored(let kept): if kept.accounts != .all { stored = kept }
         }
         scopeWasRead = true
-        for change in unsaved { change(&stored) }
-        scope = stored
-        if !unsaved.isEmpty, isCurrent() { scopeIsSaved = scopeStore.save(stored) }
+        scope = replayed(on: stored)
+        if !unsaved.isEmpty, isCurrent() { scopeIsSaved = scopeStore.save(scope) }
         unsaved = []
+    }
+
+    /// The choices made while the file was locked, made on what it holds. They were checked against other accounts: if
+    /// together they leave none counted, those that would take the last one are skipped.
+    private func replayed(on stored: AnalysisScope) -> AnalysisScope {
+        func isEmpty(_ scope: AnalysisScope) -> Bool {
+            accounts().map { scope.accountIDs(among: $0, category: envelope).isEmpty } ?? false
+        }
+        var all = stored
+        for change in unsaved { change(&all) }
+        guard isEmpty(all), !isEmpty(stored) else { return all }
+        var kept = stored
+        for change in unsaved {
+            var next = kept
+            change(&next)
+            if !isEmpty(next) { kept = next }
+        }
+        return kept
     }
 
     // MARK: Categories

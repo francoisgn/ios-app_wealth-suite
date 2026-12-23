@@ -80,14 +80,19 @@ public final class InvestmentsModel {
         return text + " Showing the last values."
     }
 
+    /// Reads the stored classification again if it could not be read yet, and saves on it the changes made meanwhile.
+    /// Nothing is asked to the backend: the Spending screen calls it too (#37).
+    public func readClassificationIfNeeded() {
+        guard readStoreAgain() else { return }
+        if !unsaved.isEmpty { save() }
+        unsaved = []
+        if portfolio != nil { rebuild() }
+    }
+
     /// Reads the accounts and the positions. The portfolio changes only when both arrived: never half of it.
     /// When two refreshes overlap, only the one started last changes the state.
     public func refresh() async {
-        if readStoreAgain() {
-            if !unsaved.isEmpty { save() }
-            unsaved = []
-            if portfolio != nil { rebuild() }
-        }
+        readClassificationIfNeeded()
         generation += 1
         let mine = generation
         isLoading = true

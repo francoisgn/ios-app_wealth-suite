@@ -18,13 +18,13 @@ private struct Household {
         line: Line? = nil, transactions: any TransactionMirrorStore = InMemoryTransactionMirrorStore(),
         queue: any EditQueueStore = InMemoryEditQueueStore(),
         classification: any ClassificationStore = InMemoryClassificationStore(),
-        scope: any AnalysisScopeStore = InMemoryAnalysisScopeStore()
+        scope: any AnalysisScopeStore = InMemoryAnalysisScopeStore(), client: APIClient? = nil
     ) async throws {
         self.transport = transport
         let setup = Setup()
         self.setup = setup
         session = WealthSession(
-            client: line?.client() ?? transport.client(), orderStore: NoOrderStore(), cache: cache,
+            client: client ?? line?.client() ?? transport.client(), orderStore: NoOrderStore(), cache: cache,
             transactionStore: transactions, userDataStore: userData, editQueueStore: queue,
             classificationStore: classification,
             historyStore: InMemoryBalanceHistoryStore(), spendingScopeStore: scope,
@@ -513,6 +513,87 @@ struct SpendingUserDataTests {
                 == "Your choice of accounts could not be kept on this iPhone: it is lost when the app closes.")
     }
 
+    @Test("choices replayed on a file that was locked never leave zero account")
+    func lockedChoiceKeepsOne() async throws {
+        let only = AnalysisScope(accounts: .accounts([101]))
+        let store = LockedScopeStore(only)
+        let h = try await Household(scope: store)
+        // allowed on the default shown meanwhile, where four others are counted
+        #expect(h.model.setAccount(101, counted: false))
+        store.isReadable = true
+        await h.model.refresh()
+        #expect(h.model.accountChoice?.text == "1 of 8 accounts counted, 7 left out")
+        #expect(store.stored == only)
+
+        // with another one switched on, the removal is the user's and stands
+        let second = LockedScopeStore(only)
+        let other = try await Household(scope: second)
+        #expect(other.model.setAccount(101, counted: false))
+        #expect(other.model.setAccount(102, counted: false) && other.model.setAccount(102, counted: true))
+        second.isReadable = true
+        await other.model.refresh()
+        #expect(second.stored?.accounts == .accounts([102]))
+    }
+
+    @Test("a classification file locked at launch is read again by a refresh of this screen, without the positions")
+    func lockedClassification() async throws {
+        var overrides = ClassificationOverrides()
+        overrides.setEnvelope(.current, forAccount: 105)
+        let store = LockedClassificationStore(overrides)
+        let h = try await Household(classification: store)
+        await h.model.refresh()
+        #expect(h.model.accountChoice?.text == "5 of 8 accounts counted, 3 left out")
+        store.isReadable = true
+        await h.model.refresh()
+        #expect(h.model.accountChoice?.text == "6 of 8 accounts counted, 2 left out")
+        #expect(!h.transport.log.contains { $0.contains("/api/investments") })
+    }
+
+    @Test("the certificate refused for the user data is not hidden by another error of the transactions")
+    func certificateBehindAnotherError() async throws {
+        let transport = UserDataTransport()
+        let line = FeedDown(transport)
+        let h = try await Household(transport: transport, client: line.client())
+        await h.model.refresh()
+        #expect(!h.model.needsCertificate && h.model.banner != nil)
+        transport.readError = .certificateRefused
+        await h.model.refresh()
+        #expect(h.session.transactions.error == .unreachable)
+        #expect(h.model.needsCertificate)
+        // the button comes with the words that explain it
+        let words = try #require(h.session.userData.banner)
+        #expect(h.model.banner?.hasSuffix(words) == true)
+    }
+
+    @Test("a category opened while nothing can be computed says why, not that it is empty")
+    func detailWithoutAccounts() async throws {
+        let h = try await Household(knowsAccounts: false)
+        #expect(h.model.detailState(.uncategorised, side: .spending) == .loading)
+        await h.model.refresh()
+        #expect(
+            h.model.detailState(.uncategorised, side: .spending)
+                == .unavailable("Your accounts are not loaded yet. Refresh the Summary first."))
+        await h.session.summary.refresh()
+        await h.model.refresh()
+        guard case .content(let detail) = h.model.detailState(.uncategorised, side: .spending) else {
+            return #expect(Bool(false), "no content")
+        }
+        #expect(detail.title == "Uncategorised")
+        #expect(h.model.detailState(.category("home"), side: .spending) == .gone)
+    }
+
+    @Test("a file that cannot be reached is not a missing one: nothing is written over it")
+    func scopeFileOutOfReach() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("scope-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: place) }
+        #expect(FileAnalysisScopeStore(directory: place).load() == .absent)
+        // a file where the folder should be: the path fails for another reason than "no such file"
+        try Data("x".utf8).write(to: place)
+        let store = FileAnalysisScopeStore(directory: place)
+        #expect(store.load() == .unavailable)
+        #expect(!store.save(AnalysisScope()))
+    }
+
     @Test("a choice made after the setup changed is not written: the wipe stays a wipe")
     func choiceOfAnOldSession() async throws {
         let store = LockedScopeStore(nil)
@@ -585,5 +666,32 @@ private final class LockedScopeStore: AnalysisScopeStore, @unchecked Sendable {
         saves += 1
         stored = scope
         return true
+    }
+}
+
+private final class LockedClassificationStore: ClassificationStore, @unchecked Sendable {
+    @Guarded var stored: ClassificationOverrides
+    @Guarded var isReadable = false
+    init(_ stored: ClassificationOverrides) { self.stored = stored }
+    func load() -> ClassificationOverrides? { isReadable ? stored : nil }
+    func save(_ overrides: ClassificationOverrides) -> Bool {
+        stored = overrides
+        return true
+    }
+}
+
+/// The transactions feed cannot be reached, the rest can.
+private struct FeedDown: Transport {
+    let backend: UserDataTransport
+    init(_ backend: UserDataTransport) { self.backend = backend }
+
+    func client() -> APIClient {
+        // swift-format-ignore: NeverUseForceTry
+        APIClient(baseURL: try! BackendURL("https://wealth.example.com"), transport: self, hasIdentity: { true })
+    }
+
+    func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
+        if request.url.path == "/api/transactions/feed" { throw .unreachable }
+        return try await backend.send(request)
     }
 }

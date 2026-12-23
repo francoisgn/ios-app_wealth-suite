@@ -11,11 +11,12 @@ struct SpendingDetailView: View {
     @State private var edited: SpendingDetail.TransactionRow?
 
     var body: some View {
-        let detail = model.detail(destination.row, side: destination.side)
+        let state = model.detailState(destination.row, side: destination.side)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 SpendingNotices(model: model, openSettings: openSettings)
-                if let detail {
+                switch state {
+                case .content(let detail):
                     header(detail)
                     if !detail.children.isEmpty {
                         SpendingCard {
@@ -32,9 +33,11 @@ struct SpendingDetailView: View {
                             }
                         }
                     }
-                } else if model.state == .loading {
+                case .loading:
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-                } else {
+                case .unavailable(let text):
+                    SpendingEmptyState(title: "No data yet", text: text)
+                case .gone:
                     SpendingEmptyState(
                         title: "No transaction here", text: "This category has none left in this period.")
                 }
@@ -43,7 +46,7 @@ struct SpendingDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.background)
-        .navigationTitle(detail?.title ?? "Category")
+        .navigationTitle(title(state))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
         // Replaced with the session (settings opened from here): the screen under this one does not load meanwhile.
@@ -51,6 +54,10 @@ struct SpendingDetailView: View {
         .sheet(item: $edited) { row in
             CategoryPickerView(model: model, transaction: row)
         }
+    }
+
+    private func title(_ state: SpendingModel.DetailState) -> String {
+        if case .content(let detail) = state { detail.title } else { "Category" }
     }
 
     private func sectionTitle(_ text: String) -> some View {
