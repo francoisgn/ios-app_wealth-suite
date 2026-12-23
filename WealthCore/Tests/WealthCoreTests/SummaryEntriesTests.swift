@@ -227,6 +227,20 @@ struct SummaryEntriesTests {
         #expect(session.history.isOffered)
     }
 
+    @Test("an error after an earlier success is cleared by the next summary refresh, without opening the screen")
+    func summaryRefreshRetriesAfterALateError() async throws {
+        let backend = EntriesBackend()
+        let session = try session(backend)
+        await session.history.refresh()
+        backend.historyStatus = 500
+        await session.history.refresh()
+        try #require(session.history.hasSynced && session.history.error != nil)
+        backend.historyStatus = 200
+        await session.summary.refresh()
+        await settle { session.history.error == nil }
+        #expect(session.history.error == nil)
+    }
+
     @Test("while the summary polls, a backend without the endpoint is asked once; the user's next refresh asks again")
     func pollingDoesNotAskAgain() async throws {
         let backend = EntriesBackend()
@@ -298,5 +312,47 @@ struct SummaryEntriesTests {
         #expect(investments.banner == nil)
         let aside = directory.appendingPathComponent("classification-overrides.unreadable-1.json")
         #expect(try Data(contentsOf: aside) == Data("not json {".utf8))
+    }
+
+    @Test("changes made while the file was locked, saved once it proves undecodable, clear the set-aside banner")
+    func queuedChangesClearTheSetAside() async throws {
+        let store = LockedThenSetAside()
+        let investments = try session(EntriesBackend(), classification: store).investments
+        await investments.refresh()
+        let account = try #require(investments.portfolio?.envelopes.flatMap(\.accounts).first)
+        investments.setEnvelope(.crowdlending, for: account)
+        try #require(investments.overridesUnreadable)
+        store.isLocked = false
+        store.failsToSave = true
+        await investments.refresh()
+        #expect(
+            investments.banner == "Your change could not be saved on this iPhone. It will be lost when the app closes.")
+        investments.setEnvelope(.crowdlending, for: account)
+        store.failsToSave = false
+        investments.setEnvelope(.crowdlending, for: account)
+        #expect(investments.banner == nil)
+
+        let working = LockedThenSetAside()
+        let other = try session(EntriesBackend(), classification: working).investments
+        await other.refresh()
+        other.setEnvelope(.crowdlending, for: account)
+        working.isLocked = false
+        await other.refresh()
+        #expect(working.saved != nil)
+        #expect(other.banner == nil, "the change is saved and applied: nothing is left to say")
+    }
+}
+
+/// A classification file the phone cannot read at first (locked), then finds undecodable.
+private final class LockedThenSetAside: ClassificationStore, @unchecked Sendable {
+    var isLocked = true
+    var failsToSave = false
+    var saved: ClassificationOverrides?
+    func load() -> ClassificationOverrides? { isLocked ? nil : ClassificationOverrides() }
+    func read() -> ClassificationRead { isLocked ? .unreadable : .setAside }
+    func save(_ overrides: ClassificationOverrides) -> Bool {
+        guard !failsToSave else { return false }
+        saved = overrides
+        return true
     }
 }
