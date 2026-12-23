@@ -33,7 +33,12 @@ struct RootView: View {
                             isReordering: ProcessInfo.processInfo.arguments.contains("-accountsReorder")
                         )
                         .navigationDestination(for: AccountTransactionsDestination.self) { destination in
-                            AccountTransactionsView(destination: destination, transactions: Self.fixtureTransactions)
+                            AccountTransactionsView(
+                                destination: destination, transactions: Self.fixtureTransactions,
+                                userData: Self.fixtureUserData)
+                        }
+                        .navigationDestination(for: UnknownCreditsDestination.self) { _ in
+                            UnknownCreditsView(credits: accountsModel.presentation?.unknownCredits ?? [])
                         }
                     }
                 } else {
@@ -56,7 +61,8 @@ struct RootView: View {
             if let session {
                 SummaryView(
                     model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts,
-                    transactions: session.transactions)
+                    transactions: session.transactions, userData: session.userData,
+                    investments: session.investments, history: session.history, spending: session.spending)
             }
         case .welcome:
             WelcomeView(onAddBackend: { router.choose(.addBackend) })
@@ -99,6 +105,11 @@ struct RootView: View {
         private static let fixtureTransactions = TransactionsModel(
             client: FixtureTransport.client(), store: InMemoryTransactionMirrorStore())
 
+        /// The fixtures' own data, kept in memory only (#111). Alone here: the worth tile of this screen does not
+        /// follow it, the one of the whole app (`-fixtures` without `-accounts`) does.
+        private static let fixtureUserData = UserDataModel(
+            client: FixtureTransport.client(), store: InMemoryUserDataStore(), queueStore: InMemoryEditQueueStore())
+
         private static var fixtureAccountsTab: AccountsPresentation.Tab {
             UserDefaults.standard.string(forKey: "accountsTab").flatMap(AccountGroup.init(rawValue:)).map { .group($0) }
                 ?? .all
@@ -109,11 +120,16 @@ struct RootView: View {
         let directory = URL.applicationSupportDirectory
         #if DEBUG
             // `-fixtures` launch argument: synthetic data for simulator screenshots, no backend, no certificate. The
-            // order lives in its own folder, so a screenshot run never touches a real saved order.
+            // order, the classification and the accounts counted live in their own folder, so a screenshot run never touches a real saved file.
             if ProcessInfo.processInfo.arguments.contains("-fixtures") {
                 let client = FixtureTransport.client()
+                let fixtures = directory.appending(path: "fixtures")
                 return WealthSession(
-                    client: client, orderStore: FileAccountOrderStore(directory: directory.appending(path: "fixtures")))
+                    client: client, orderStore: FileAccountOrderStore(directory: fixtures),
+                    editQueueStore: InMemoryEditQueueStore(FixtureTransport.editQueue()),
+                    classificationStore: FileClassificationStore(directory: fixtures),
+                    historyStore: InMemoryBalanceHistoryStore(),
+                    spendingScopeStore: FileAnalysisScopeStore(directory: fixtures))
             }
         #endif
         let cache = FileSummaryCache(directory: directory)
@@ -135,6 +151,12 @@ struct RootView: View {
         return WealthSession(
             client: client, orderStore: FileAccountOrderStore(directory: directory), cache: cache,
             transactionStore: FileTransactionMirrorStore(directory: directory),
+            userDataStore: FileUserDataStore(directory: directory),
+            editQueueStore: FileEditQueueStore(directory: directory),
+            // The user's corrections: `OnDeviceBankData.wipe` leaves them (#32).
+            classificationStore: FileClassificationStore(directory: directory),
+            historyStore: FileBalanceHistoryStore(directory: directory),
+            spendingScopeStore: FileAnalysisScopeStore(directory: directory),
             isCurrent: { setup.revision == revision })
     }
 }

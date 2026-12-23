@@ -52,7 +52,7 @@ public struct AccountTransactionsPresentation: Equatable, Sendable {
         emptyText = mine.isEmpty ? Self.emptyMessage(window) : nil
     }
 
-    private static func rows(_ transactions: [BankTransaction], _ currency: String, _ locale: Locale) -> [Row] {
+    static func rows(_ transactions: [BankTransaction], _ currency: String, _ locale: Locale) -> [Row] {
         transactions.sorted { $0.id > $1.id }.map { transaction in
             let wording = transaction.wording?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return Row(
@@ -66,7 +66,7 @@ public struct AccountTransactionsPresentation: Equatable, Sendable {
     }
 
     /// The day in words ("Dec 3, 2026" in English), drawn at noon UTC so no time zone moves it to another day.
-    private static func title(_ day: LocalDay, _ locale: Locale) -> String {
+    static func title(_ day: LocalDay, _ locale: Locale) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let noon = Date(timeIntervalSince1970: Double(day.daysSince1970) * 86_400 + 43_200)
@@ -98,7 +98,8 @@ public final class TransactionsModel {
     public var lastSyncedAt: Date? { mirror.syncedAt }
     public let window: CacheWindow
 
-    private var mirror: TransactionMirror
+    /// The copy itself, for the screens that look at every account at once (`SpendingModel`).
+    private(set) var mirror: TransactionMirror
     private let client: APIClient
     private let store: any TransactionMirrorStore
     private let timeZone: TimeZone

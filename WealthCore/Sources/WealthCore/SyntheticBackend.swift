@@ -5,7 +5,9 @@ import Foundation
 ///
 /// Deterministic: the same `today`, `months` and `seed` give the same bytes. Answers the `GET` routes the backend
 /// serves (`/api/summary`, `/api/accounts`, `/api/transactions`, `/api/investments`, `/api/balances/history`) with
-/// the backend's defaults, limits and 400 messages (ios-app_wealth-suite_backend `server.py`, `store.py`).
+/// the backend's defaults, limits and 400 messages (ios-app_wealth-suite_backend `server.py`, `store.py`), and the
+/// user's own data (`GET /api/user-data`, `POST /api/edits`: `SyntheticUserData`), empty at first. The edits applied
+/// are kept as long as the value lives and shared by its copies; everything else never changes.
 public struct SyntheticBackend: Sendable {
     public struct Reply: Equatable, Sendable {
         public let status: Int
@@ -22,18 +24,27 @@ public struct SyntheticBackend: Sendable {
     private let history: [HistoryRow]
     private let investments: [InvestmentRow]
     private let summary: SummaryBody
+    private let userData: SyntheticUserData
 
     /// - Parameters:
     ///   - today: the last day of data; the generated period starts on the first day of the month `months` earlier.
     ///   - connectionNeedingAttention: the broker connection reports `SCARequired`.
-    public init(today: LocalDay, months: Int = 24, seed: UInt64 = 1, connectionNeedingAttention: Bool = false) {
-        var generator = Generator(today: today, months: months, seed: seed)
+    ///   - untypedCredits: two more credits whose type the bank does not give (#143).
+    public init(
+        today: LocalDay, months: Int = 24, seed: UInt64 = 1, connectionNeedingAttention: Bool = false,
+        untypedCredits: Bool = false
+    ) {
+        let household = Household.accounts + (untypedCredits ? Household.untypedCredits : [])
+        var generator = Generator(household: household, today: today, months: months, seed: seed)
         generator.run()
         transactions = generator.transactions.sorted { ($0.date!, $0.id) > ($1.date!, $1.id) }
         internalTransferIDs = generator.transferIDs
-        accountIDs = Household.accounts.map(\.id)
+        accountIDs = household.map(\.id)
+        userData = SyntheticUserData(
+            accountTypes: Dictionary(uniqueKeysWithValues: household.map { ($0.id, $0.type) }),
+            transactions: Set(transactions.map(\.id)))
         let stamp = "\(today) 00:00:00"
-        accounts = Household.accounts.map { spec in
+        accounts = household.map { spec in
             AccountRow(
                 id: spec.id, idConnection: spec.connection, name: spec.name, type: spec.type,
                 balance: Self.money(generator.balance[spec.id]!), currency: "EUR", iban: spec.iban, disabled: false,
@@ -52,6 +63,20 @@ public struct SyntheticBackend: Sendable {
             })
     }
 
+    /// The backend's answer to a request of `APIClient`: `POST /api/edits`, and the `GET` routes.
+    public func reply(to request: URLRequestSpec) -> HTTPReply {
+        let path = request.url.path
+        let reply: Reply
+        if path == "/api/edits" {
+            reply = request.method == "POST" ? userData.apply(request.body ?? Data()) : Reply(status: 405, body: Data())
+        } else {
+            let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
+            reply = self.reply(path: path, query: query)
+        }
+        return HTTPReply(status: reply.status, body: reply.body)
+    }
+
     /// The backend's answer to `GET path?query`; 404 for a route it does not serve.
     public func reply(path: String, query: [String: String]) -> Reply {
         switch path {
@@ -61,6 +86,7 @@ public struct SyntheticBackend: Sendable {
         case "/api/transactions": return transactionsReply(query)
         case "/api/balances/history": return historyReply(query)
         case "/api/transactions/feed": return feedReply(query)
+        case "/api/user-data": return userDataReply(query)
         default: return Reply(status: 404, body: Data())
         }
     }
@@ -116,17 +142,26 @@ public struct SyntheticBackend: Sendable {
         return Self.ok(FeedBody(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: all.count))
     }
 
+    private func userDataReply(_ query: [String: String]) -> Reply {
+        let afterText = query["after"] ?? "0"
+        let limitText = query["limit"] ?? "1000"
+        guard Self.digits(afterText, 1...18), Self.digits(limitText, 1...4), let after = Int(afterText),
+            let limit = Int(limitText), (1...5000).contains(limit)
+        else { return Self.error("after must be 0 or more, limit 1 to 5000") }
+        return userData.page(after: after, limit: limit)
+    }
+
     // MARK: - JSON
 
-    private static func ok(_ value: some Encodable) -> Reply {
+    static func ok(_ value: some Encodable) -> Reply {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         // swift-format-ignore: NeverUseForceTry (plain value types, always encodable)
         return Reply(status: 200, body: try! encoder.encode(value))
     }
 
-    private static func error(_ message: String) -> Reply {
-        Reply(status: 400, body: ok(["error": message]).body)
+    static func error(_ message: String, status: Int = 400) -> Reply {
+        Reply(status: status, body: ok(["error": message]).body)
     }
 
     /// Python's `int()` on a query value: surrounding whitespace allowed, a sign, ASCII digits, any size (clamped to
@@ -241,6 +276,13 @@ private enum Household {
             loanType: "mortgage"),
     ]
 
+    /// No loan type, and the generic one: a deducted credit that could be a mortgage.
+    static let untypedCredits = [
+        Spec(id: 109, connection: 1, name: "Pret travaux", type: "loan", iban: nil, startCents: -1_200_000),
+        Spec(
+            id: 110, connection: 1, name: "Pret auto", type: "loan", iban: nil, startCents: -850_000, loanType: "loan"),
+    ]
+
     /// Codes are invented (`XX` prefix): they match no real product.
     static let positions: [(Int, [Line])] = [
         (
@@ -287,6 +329,7 @@ private struct SplitMix64 {
 }
 
 private struct Generator {
+    let household: [Household.Spec]
     let today: LocalDay
     let start: LocalDay
     var random: SplitMix64
@@ -297,12 +340,13 @@ private struct Generator {
     private var nextID = 1
     private var lastRecorded: [Int: Int] = [:]
 
-    init(today: LocalDay, months: Int, seed: UInt64) {
+    init(household: [Household.Spec], today: LocalDay, months: Int, seed: UInt64) {
+        self.household = household
         self.today = today
         let back = today.adding(months: -max(months, 0))
         start = LocalDay(year: back.year, month: back.month, day: 1)!
         random = SplitMix64(state: seed)
-        for spec in Household.accounts { balance[spec.id] = spec.startCents }
+        for spec in household { balance[spec.id] = spec.startCents }
     }
 
     mutating func run() {
@@ -402,7 +446,7 @@ private struct Generator {
     /// One history row per account whose balance changed today (and every account on the first day).
     private mutating func record(_ day: LocalDay) {
         flushPending(upTo: day)
-        for spec in Household.accounts {
+        for spec in household {
             let now = balance[spec.id]!
             guard lastRecorded[spec.id] != now else { continue }
             lastRecorded[spec.id] = now

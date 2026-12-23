@@ -12,6 +12,8 @@ name: CI
 #   nothing (Xcode Cloud archives and ships).
 # - Weekly: CodeQL and the history secret scan (new rules or advisories without a commit).
 # A job that does not run reports "skipped", which a required check counts as a success: docs-only PRs stay mergeable.
+# Exception: a skipped call of a reusable workflow reports `app`, never the required `app / build`. So `app` is called
+# on every ready PR, and its `build` input skips the job inside (#131).
 on:
   pull_request:
     branches: [develop, beta, master]
@@ -81,6 +83,8 @@ jobs:
               codeql=true; weekly=true ;;
           esac
           # No file list (call failed, first push, schedule): build anyway (.harness/docs/LESSONS.md L49).
+          # Same for a list GitHub may have cut: the API stops at 3000 files.
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 3000 ]; then files=""; fi
           if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE "$code_re"; then code=false; fi
           {
             echo "verify=$verify"; echo "code=$code"; echo "codeql=$codeql"; echo "weekly=$weekly"
@@ -211,11 +215,14 @@ jobs:
           category: /language:swift
 
   app:
-    # Unsigned macOS build of the app, same conditions as codeql-swift but on PRs only.
+    # Unsigned macOS build of the app, on PRs only. Called without a change of the app or WealthCore too, with
+    # `build: false`: the required check `app / build` then reports "skipped" instead of never appearing (#131).
     needs: [scope, pre-commit, wealthcore]
     if: >-
-      !cancelled() && needs.scope.outputs.verify == 'true' && needs.scope.outputs.code == 'true' &&
-      needs.pre-commit.result == 'success' && needs.wealthcore.result == 'success'
+      !cancelled() && needs.scope.outputs.verify == 'true' && needs.pre-commit.result == 'success' &&
+      (needs.scope.outputs.code == 'false' || needs.wealthcore.result == 'success')
     permissions:
       contents: read
     uses: ./.github/workflows/app-build.yml  # zizmor: ignore[self-repository] (local reusable workflow, same commit)
+    with:
+      build: ${{ needs.scope.outputs.code != 'false' }}

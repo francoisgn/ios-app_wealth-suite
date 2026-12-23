@@ -35,7 +35,7 @@ struct BankAccountsView: View {
                     if let emptyText = screen.emptyText {
                         HStack(spacing: 12) {
                             Text(emptyText)
-                                .font(.callout)
+                                .font(Theme.body)
                                 .foregroundStyle(Theme.textSecondary)
                             if connection?.syncStatus != nil {
                                 ProgressView().accessibilityHidden(true)
@@ -51,7 +51,7 @@ struct BankAccountsView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else if accounts.error == nil {
                     Text("Pull down to load the accounts of this bank.")
-                        .font(.callout)
+                        .font(Theme.body)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }

@@ -100,6 +100,9 @@ public struct TransactionMirror: Equatable, Sendable {
         byID = Dictionary(transactions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     }
 
+    /// Without sorting anything.
+    var isEmpty: Bool { byID.isEmpty }
+
     /// Latest first (date, then id, descending), as `GET /api/transactions`.
     public var transactions: [BankTransaction] {
         byID.values.sorted { ($0.date ?? "", $0.id) > ($1.date ?? "", $1.id) }

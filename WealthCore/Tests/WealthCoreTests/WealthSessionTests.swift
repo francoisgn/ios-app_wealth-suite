@@ -5,15 +5,15 @@ import Testing
 
 /// A backend whose accounts (and reachability) change between two answers.
 private final class ChangingBackend: Transport, @unchecked Sendable {
-    var accounts: [Int] = [1, 2, 3]
-    var down = false
-    var summaryDown = false
-    var accountsDown = false
-    var accountsCalls = 0
-    var feedCalls = 0
+    @Guarded var accounts: [Int] = [1, 2, 3]
+    @Guarded var down = false
+    @Guarded var summaryDown = false
+    @Guarded var accountsDown = false
+    @Guarded var accountsCalls = 0
+    @Guarded var feedCalls = 0
     /// When set, the next `/api/accounts` answer (computed now) is delivered only after `release()`.
-    var holdNext = false
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var holdNext = false
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
     func release() {
         held?.resume()
@@ -59,7 +59,10 @@ private final class Clock: @unchecked Sendable {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
+            orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(),
+            historyStore: InMemoryBalanceHistoryStore(), spendingScopeStore: InMemoryAnalysisScopeStore(),
+            locale: Locale(identifier: "en_US"), now: { clock.date })
     }
 
     private func ids(_ session: WealthSession) -> [Int] {
@@ -75,7 +78,10 @@ private final class Clock: @unchecked Sendable {
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: ChangingBackend(),
                 hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), transactionStore: store, locale: Locale(identifier: "en_US"))
+            orderStore: MemoryOrderStore(), transactionStore: store, editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            spendingScopeStore: InMemoryAnalysisScopeStore(),
+            locale: Locale(identifier: "en_US"))
         #expect(session.transactions.transactions(account: 3).map(\.id) == [9])
         #expect(InMemoryTransactionMirrorStore().load() == nil)
     }
@@ -88,6 +94,24 @@ private final class Clock: @unchecked Sendable {
         for _ in 0..<200 where backend.feedCalls == 0 { await Task.yield() }
         #expect(backend.feedCalls == 1)
         #expect(session.transactions.hasSynced || session.transactions.isLoading)
+    }
+
+    /// #111: the user's own data comes from the stores the session was given, and every successful summary refresh
+    /// sends the queued edits, then reads it again.
+    @Test func summaryRefreshAlsoSyncsTheUserData() async throws {
+        let transport = UserDataTransport()
+        let queue = ScriptedEditQueueStore(EditQueue(pending: [loanTypeEdit("e1", "other")]))
+        let store = ScriptedUserDataStore()
+        let session = WealthSession(
+            client: transport.client(), orderStore: MemoryOrderStore(), userDataStore: store, editQueueStore: queue,
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            spendingScopeStore: InMemoryAnalysisScopeStore(),
+            locale: Locale(identifier: "en_US"))
+        #expect(session.userData.pendingCount == 1)
+        await session.summary.refresh()
+        #expect(await eventually { session.userData.lastSyncedAt != nil })
+        #expect(session.userData.pendingCount == 0 && queue.stored?.pending.isEmpty == true)
+        #expect(store.stored?.rows.count == 1)
     }
 
     /// #117: the summary refresh is the only thing the operator did; Accounts must follow.
@@ -151,6 +175,23 @@ private final class Clock: @unchecked Sendable {
         await slow.value
         #expect(ids(session) == [7])
         #expect(!session.accounts.isLoading)
+    }
+
+    /// Review of #156: the accounts of a refresh that a newer one replaced are not kept for the next redraw either.
+    @Test func aReplacedRefreshLeavesNoAccountsBehind() async throws {
+        let backend = ChangingBackend()
+        let session = try session(backend)
+        backend.holdNext = true
+        let slow = Task { await session.summary.refresh() }
+        while !backend.isHolding { await Task.yield() }
+        backend.accounts = [7]
+        await session.summary.refresh()
+        #expect(session.summary.presentation?.accounts == 1)
+        backend.release()
+        await slow.value
+        session.userData.setCreditType(.other, account: 7)  // redraws the tile with the accounts held
+        #expect(session.summary.presentation?.accounts == 1)
+        await session.userData.finishSync()
     }
 
     /// Review of #118, round 2, finding 5: the summary's failed accounts call must not cancel a reload in flight.

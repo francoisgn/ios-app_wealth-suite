@@ -62,6 +62,10 @@ public struct AccountsPresentation: Equatable, Sendable {
         /// Shown greyed: a disabled account (deleted at the bank, only in a bank's list) or one the user hid in the
         /// Powens webview (`display` false). Decision `accounts.display`.
         public let isGreyed: Bool
+        /// A credit (`loan`, `consumercredit`, `revolvingcredit`): its screen has the type picker (#143).
+        public let isCredit: Bool
+        /// The type the bank gives a credit, whatever the user set; nil when unknown or not a credit.
+        public let bankCreditType: CreditType?
     }
 
     public struct Group: Equatable, Sendable, Identifiable {
@@ -85,6 +89,8 @@ public struct AccountsPresentation: Equatable, Sendable {
     public let worth: [SummaryPresentation.WorthPair]
     /// The summary's unknown-credit line, under the pair; nil otherwise.
     public let unknownCreditNotice: String?
+    /// The credits that line is about, by name: the list it opens (#143).
+    public let unknownCredits: [Row]
 
     /// "All", then one tab per non-empty group, in the user's order.
     public var tabs: [Tab] { [.all] + groups.map { .group($0.group) } }
@@ -99,7 +105,11 @@ public struct AccountsPresentation: Equatable, Sendable {
 
     /// - Parameter connection: only the accounts of this bank connection (`id_connection`), in the same groups and
     ///   order as the accounts screen; disabled ones are listed (greyed) but never counted. nil: every account.
-    public init(accounts: [Account], order: AccountOrder, locale: Locale, connection: Int? = nil) {
+    /// - Parameter creditTypes: the types the user set (`UserDataModel.creditTypes`), over the bank's.
+    public init(
+        accounts: [Account], order: AccountOrder, locale: Locale, connection: Int? = nil,
+        creditTypes: [Int: CreditType] = [:]
+    ) {
         let scoped = connection.map { id in accounts.filter { $0.idConnection == id } } ?? accounts
         let enabled = scoped.filter { !$0.disabled }
         let listed = connection == nil ? enabled : scoped
@@ -115,9 +125,10 @@ public struct AccountsPresentation: Equatable, Sendable {
                     totals: Self.totals(of: sorted.filter { !$0.disabled }, locale))
             }
         totals = Self.totals(of: enabled, locale)
-        let split = AccountTotals(enabled)
+        let split = AccountTotals(enabled, creditTypes: creditTypes)
         worth = SummaryPresentation.worth(split, locale)
         unknownCreditNotice = SummaryPresentation.unknownCreditNotice(split)
+        unknownCredits = Self.unknownCredits(split, locale)
     }
 
     // MARK: ordering
@@ -141,16 +152,21 @@ public struct AccountsPresentation: Equatable, Sendable {
         return order == .orderedSame ? a.id < b.id : order == .orderedAscending
     }
 
-    private static func name(_ account: Account) -> String {
+    static func name(_ account: Account) -> String {
         let text = account.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? "Account \(account.id)" : text
     }
 
     // MARK: figures
 
-    private static func currency(_ account: Account) -> String {
+    static func currency(_ account: Account) -> String {
         let code = account.currency?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return code.isEmpty ? SummaryPresentation.Total.unknownCurrency : code
+    }
+
+    /// The rows of the unknown-type credits, shared by the summary and the All tab.
+    static func unknownCredits(_ split: AccountTotals, _ locale: Locale) -> [Row] {
+        split.creditsOfUnknownType.sorted(by: byNameThenId).map { row($0, locale) }
     }
 
     private static func row(_ account: Account, _ locale: Locale) -> Row {
@@ -158,7 +174,8 @@ public struct AccountsPresentation: Equatable, Sendable {
         return Row(
             id: account.id, name: name(account), bank: account.connector,
             amountText: account.balance.map { SummaryPresentation.format($0, code, locale) }, currency: code,
-            isNegative: (account.balance ?? 0) < 0, isGreyed: account.disabled || account.display == false)
+            isNegative: (account.balance ?? 0) < 0, isGreyed: account.disabled || account.display == false,
+            isCredit: account.isCredit, bankCreditType: account.bankCreditType)
     }
 
     private static func totals(of accounts: [Account], _ locale: Locale) -> [SummaryPresentation.Total] {

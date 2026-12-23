@@ -118,13 +118,29 @@ public struct Classifier: Sendable {
     }
 }
 
+/// What reading the stored overrides gave.
+public enum ClassificationRead: Equatable, Sendable {
+    /// The stored overrides; none stored yet gives empty ones.
+    case stored(ClassificationOverrides)
+    /// What was stored cannot be decoded and was renamed: the store is free again, the earlier choices are not applied.
+    case setAside
+    /// Something is stored and could not be read: the caller must not save over it.
+    case unreadable
+}
+
 public protocol ClassificationStore: Sendable {
     /// The stored overrides; none stored yet gives empty overrides.
     /// - Returns: nil when something is stored and could not be read (I/O error, protected data not available yet):
     ///   the caller must not save over it.
     func load() -> ClassificationOverrides?
+    /// `load`, telling a file that was set aside from no file at all.
+    func read() -> ClassificationRead
     /// - Returns: false when the overrides could not be written.
     func save(_ overrides: ClassificationOverrides) -> Bool
+}
+
+extension ClassificationStore {
+    public func read() -> ClassificationRead { load().map { .stored($0) } ?? .unreadable }
 }
 
 /// One JSON file. Unlike a cache it holds the user's own input: it is part of the backups, and a file that cannot
@@ -141,12 +157,20 @@ public struct FileClassificationStore: ClassificationStore {
     }
 
     public func load() -> ClassificationOverrides? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return ClassificationOverrides() }
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        guard let overrides = try? JSONDecoder().decode(ClassificationOverrides.self, from: data) else {
-            return keepUnreadableFileAside() ? ClassificationOverrides() : nil
+        switch read() {
+        case .stored(let overrides): overrides
+        case .setAside: ClassificationOverrides()
+        case .unreadable: nil
         }
-        return overrides
+    }
+
+    public func read() -> ClassificationRead {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .stored(ClassificationOverrides()) }
+        guard let data = try? Data(contentsOf: fileURL) else { return .unreadable }
+        guard let overrides = try? JSONDecoder().decode(ClassificationOverrides.self, from: data) else {
+            return keepUnreadableFileAside() ? .setAside : .unreadable
+        }
+        return .stored(overrides)
     }
 
     /// Same rule as `FileAccountOrderStore.keepCorruptFileAside`: the first free numbered name, and false when the
@@ -179,5 +203,22 @@ public struct FileClassificationStore: ClassificationStore {
         } catch {
             return false
         }
+    }
+}
+
+/// A store that lives as long as the process: tests, previews and the synthetic data of Debug builds.
+public final class InMemoryClassificationStore: ClassificationStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: ClassificationOverrides
+
+    public init(_ value: ClassificationOverrides = ClassificationOverrides()) {
+        self.value = value
+    }
+
+    public func load() -> ClassificationOverrides? { lock.withLock { value } }
+
+    public func save(_ overrides: ClassificationOverrides) -> Bool {
+        lock.withLock { value = overrides }
+        return true
     }
 }

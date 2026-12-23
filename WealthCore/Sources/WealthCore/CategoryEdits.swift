@@ -52,6 +52,13 @@ public enum CategoryEdits {
         }
     }
 
+    /// Creates a category, or writes it again whole (rename, move): the id stays.
+    public static func write(_ category: UserCategory, madeAt: String, newID: () -> String) -> Edit {
+        Edit(
+            id: newID(), kind: "category", item: .string(category.id), field: "data", op: .set,
+            value: category.editValue, madeAt: madeAt)
+    }
+
     /// The edits that delete a category still in use (`docs/DECISIONS.md` › category.model): the backend refuses
     /// the deletion while a transaction, a child or a budget uses it, so its children are moved first, then its
     /// transactions, then its budget is removed, then it is deleted. `CategoryBook.usage` gives what to show first.

@@ -43,7 +43,13 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - **Secrets**: the `.p12` and its password go to the iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`);
   never in `UserDefaults`, files, logs or screenshots. No bank data in logs or analytics (there are no analytics).
 - **On-device data**: bounded cache only (`docs/DECISIONS.md` › app.cache: totals, accounts, 13 months of transactions),
-  complete Data Protection, excluded from backups, wiped with the certificate; offline edits queue (#18).
+  complete Data Protection, excluded from backups, wiped with the certificate (the user's investment classifications stay, #32); offline edits
+  queue (#18); the accounts counted in the spending (`spending-scope.json`, account ids only, #37): same protection,
+  wiped with the certificate, kept on a new backend address.
+  The user's own data (#111): a mirror of `/api/user-data`, wiped with the certificate and on a new backend address,
+  and the queue of unsent edits, wiped with the certificate only: after an address change they are held, never sent
+  until the user says so. An unsent edit leaves the queue without being saved only when the backend refuses it, or
+  refuses its request while it accepts other edits; a backend that refuses everything empties no queue.
 - **Public repository**: no backend hostname, IP or certificate in git; the backend URL is entered at first launch or
   in a git-ignored `*.local.xcconfig`
   (the published app's team `6CG7VUW5Q9` is in `Config/Signing.xcconfig` for Xcode Cloud, overridable in the git-ignored
@@ -83,14 +89,15 @@ promotion is never re-tested.
 | Event | What runs |
 |---|---|
 | push to a work branch, draft PR | nothing (`scope` only, seconds); `ci: full` label on a draft = treated as ready |
-| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed: `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
+| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed (otherwise reported as skipped): `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
 | `converted_to_draft` | cancels the run in progress |
 | PR `develop` → `beta`, `beta` → `master` | `branch-flow.yml` only ("Allowed source branch") |
 | push to `develop` | CodeQL only (baseline of code scanning; Swift only if Swift code changed) |
 | push to `beta`, `master` | nothing on GitHub (Xcode Cloud) |
 | weekly | CodeQL + `secrets` (`ci.yml`), `scorecard.yml`, `pre-commit-autoupdate.yml`, Dependabot (`github-actions`, grouped) |
 
-A skipped job counts as green for a required check: a docs-only PR stays mergeable; `scope` failing blocks the merge.
+A skipped job counts as green for a required check: a docs-only PR stays mergeable (`app` is called anyway and skips
+`build` inside, otherwise `app / build` would never report, #131); `scope` failing blocks the merge.
 CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
 `coderabbit-trigger.yml` posts `@coderabbitai review` once, when the PR becomes ready (opened ready, ready for review,
 reopened; not on pushes), with the owner's secret `CODERABBIT_TRIGGER_TOKEN` (CodeRabbit ignores github-actions[bot];
