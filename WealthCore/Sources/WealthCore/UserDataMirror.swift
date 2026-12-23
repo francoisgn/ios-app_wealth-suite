@@ -143,7 +143,8 @@ public enum UserDataLoad: Equatable, Sendable {
 /// Where the user-data mirror lives between launches.
 public protocol UserDataStore: Sendable {
     func load() -> UserDataLoad
-    func save(_ mirror: UserDataMirror)
+    /// False when it could not be written (disk full, phone locked): the caller keeps what the file lacks.
+    func save(_ mirror: UserDataMirror) -> Bool
     func clear()
 }
 
@@ -156,7 +157,10 @@ public final class InMemoryUserDataStore: UserDataStore, @unchecked Sendable {
     public init(_ mirror: UserDataMirror? = nil) { self.mirror = mirror }
 
     public func load() -> UserDataLoad { lock.withLock { mirror.map { .loaded($0) } ?? .empty } }
-    public func save(_ mirror: UserDataMirror) { lock.withLock { self.mirror = mirror } }
+    public func save(_ mirror: UserDataMirror) -> Bool {
+        lock.withLock { self.mirror = mirror }
+        return true
+    }
     public func clear() { lock.withLock { mirror = nil } }
 }
 
@@ -206,24 +210,26 @@ public struct FileUserDataStore: UserDataStore {
                 syncedAt: snapshot.syncedAt.flatMap { try? Date($0, strategy: .iso8601) }))
     }
 
-    public func save(_ mirror: UserDataMirror) {
+    public func save(_ mirror: UserDataMirror) -> Bool {
         let snapshot = Snapshot(
             version: Snapshot.currentVersion, cursor: mirror.cursor, rows: mirror.rows,
             syncedAt: mirror.syncedAt?.ISO8601Format())
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(snapshot) else { return }
+        guard let data = try? encoder.encode(snapshot) else { return false }
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
-            // disk full or locked: no copy kept, the next pull brings it back
-            guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])) != nil else { return }
+            guard (try? data.write(to: fileURL, options: [.atomic, .completeFileProtection])) != nil else {
+                return false
+            }
             var url = fileURL
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? url.setResourceValues(values)
+            return true
         #else
-            try? data.write(to: fileURL, options: .atomic)
+            return (try? data.write(to: fileURL, options: .atomic)) != nil
         #endif
     }
 

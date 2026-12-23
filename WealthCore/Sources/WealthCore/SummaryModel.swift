@@ -159,6 +159,8 @@ public final class SummaryModel {
             var fetchResult: Result<[Account], APIError> = .failure(.unreachable)
             do {
                 let rows = try await client.accounts()
+                // Before anything is kept: `apply(creditTypes:)` redraws from what this model holds.
+                guard isCurrent(), mine == generation else { return }
                 accounts = rows
                 fetched = true
                 fetchResult = .success(rows)

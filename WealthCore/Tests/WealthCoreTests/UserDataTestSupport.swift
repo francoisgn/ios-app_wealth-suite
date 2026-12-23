@@ -38,15 +38,14 @@ final class UserDataTransport: Transport, @unchecked Sendable {
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         let path = request.url.path
         let isEdits = path == "/api/edits"
+        var refusal: Int?
         if isEdits {
             struct Batch: Decodable { let edits: [Edit] }
             let ids = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits.map(\.id)) ?? []
             log.append("POST /api/edits \(ids)")
             if let editsError { throw editsError }
             if let editsStatus { return HTTPReply(status: editsStatus, body: Data()) }
-            if let status = ids.compactMap({ refusedBatches[$0] }).first {
-                return HTTPReply(status: status, body: Data(#"{"error": "refused"}"#.utf8))
-            }
+            refusal = ids.compactMap { refusedBatches[$0] }.first
         } else {
             log.append("\(request.method) \(path)")
             if path == "/api/user-data" {
@@ -54,13 +53,15 @@ final class UserDataTransport: Transport, @unchecked Sendable {
                 if let readStatus { return HTTPReply(status: readStatus, body: Data()) }
             }
         }
-        let reply = backend.reply(to: request)
+        let reply =
+            refusal.map { HTTPReply(status: $0, body: Data(#"{"error": "refused"}"#.utf8)) }
+            ?? backend.reply(to: request)
         if holdPath == path {
             holdPath = nil
             await withCheckedContinuation { held = $0 }
         }
         if isEdits, losesEditsReply { throw .timedOut }
-        if isEdits, let rewriteEditsReply {
+        if isEdits, refusal == nil, let rewriteEditsReply {
             let text = rewriteEditsReply(String(decoding: reply.body, as: UTF8.self))
             return HTTPReply(status: reply.status, body: Data(text.utf8))
         }
@@ -120,6 +121,7 @@ func loanTypeEdit(
 final class ScriptedUserDataStore: UserDataStore, @unchecked Sendable {
     @Guarded var stored: UserDataMirror?
     @Guarded var isReadable = true
+    @Guarded var isWritable = true
     @Guarded private(set) var saves = 0
 
     init(_ stored: UserDataMirror? = nil) { self.stored = stored }
@@ -128,9 +130,11 @@ final class ScriptedUserDataStore: UserDataStore, @unchecked Sendable {
         guard isReadable else { return .unavailable }
         return stored.map { .loaded($0) } ?? .empty
     }
-    func save(_ mirror: UserDataMirror) {
+    func save(_ mirror: UserDataMirror) -> Bool {
+        guard isWritable else { return false }
         saves += 1
         stored = mirror
+        return true
     }
     func clear() { stored = nil }
 }

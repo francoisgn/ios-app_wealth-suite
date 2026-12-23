@@ -201,7 +201,8 @@ struct UserDataModelTests {
     @Test("a lost reply: the edit is resent with the same id, and the backend's newer value wins")
     func lostReply() async throws {
         let transport = UserDataTransport()
-        let m = model(transport)
+        let queue = ScriptedEditQueueStore()
+        let m = model(transport, queue: queue)
         transport.losesEditsReply = true
         m.set(.string("other"), for: loan)
         await m.finishSync()
@@ -217,6 +218,7 @@ struct UserDataModelTests {
         await m.sync()
         #expect(m.pendingCount == 0)
         #expect(m.value(for: loan) == .string("consumercredit"), "a duplicate changes nothing on the backend")
+        #expect(queue.stored?.unconfirmed.isEmpty == true, "not shown again at the next launch")
     }
 
     @Test("applied, then the reading fails: the value stays the edited one, also after a relaunch")
@@ -295,6 +297,25 @@ struct UserDataModelTests {
         m.set(.string("mortgage"), for: loan)
         await m.finishSync()
         #expect(queue.stored == nil && transport.sentBatches.count == 1)
+    }
+
+    /// The rest of the queue belongs to the new session: it holds or sends it (#156 review).
+    @Test(
+        "the session is replaced during a flush: no other batch, no retry goes to the old backend",
+        arguments: [200, 400])
+    func noPostAfterReplacement(status: Int) async throws {
+        let transport = UserDataTransport()
+        if status != 200 { transport.refusedBatches = ["e0": status] }
+        let current = Guarded(wrappedValue: true)
+        let m = model(transport, isCurrent: { current.wrappedValue })
+        transport.holdPath = "/api/edits"
+        // two batches when all goes well; retries one by one after a 400
+        m.enqueue((0..<600).map { loanTypeEdit("e\($0)", "other") })
+        #expect(await eventually { transport.isHolding })
+        current.wrappedValue = false
+        transport.release()
+        await m.finishSync()
+        #expect(transport.sentBatches.count == 1, "\(transport.sentBatches.count) requests")
     }
 
     @Test("a reading that lands after the session was replaced is dropped")
@@ -712,6 +733,42 @@ struct UserDataModelTests {
         await next.sync()
         #expect(next.value(for: loan) == .string("other"))
         #expect(model(transport, store: store, queue: queue).value(for: loan) == .string("other"))
+    }
+
+    @Test(
+        "applied, but the mirror cannot be written: kept with the queue, for the next launch", arguments: [true, false])
+    func mirrorNotWritten(readFails: Bool) async throws {
+        let transport = UserDataTransport()
+        let store = ScriptedUserDataStore()
+        let queue = ScriptedEditQueueStore()
+        store.isWritable = false
+        if readFails { transport.readError = .unreachable }
+        let m = model(transport, store: store, queue: queue)
+        m.set(.string("mortgage"), for: loan)
+        await m.finishSync()
+        #expect(m.pendingCount == 0 && m.value(for: loan) == .string("mortgage") && store.stored == nil)
+        transport.readError = .unreachable
+        #expect(model(transport, store: store, queue: queue).value(for: loan) == .string("mortgage"), "relaunched")
+        // the disk has room again: written at the next sync, even without the backend, and the copy is let go
+        store.isWritable = true
+        await m.sync()
+        #expect(store.stored?[loan]?.value == .string("mortgage") && queue.stored?.unconfirmed.isEmpty == true)
+    }
+
+    @Test("the copy kept because the mirror cannot be written never hides a newer value of the backend")
+    func keptCopyDoesNotHide() async throws {
+        let transport = UserDataTransport()
+        let store = ScriptedUserDataStore()
+        store.isWritable = false
+        let m = model(transport, store: store)
+        m.set(.string("mortgage"), for: loan)
+        await m.finishSync()
+        try await transport.otherDevice([loanTypeEdit("o1", "other")])
+        await m.sync()
+        #expect(m.value(for: loan) == .string("other"))
+        m.set(.string("consumercredit"), for: loan)
+        await m.finishSync()
+        #expect(m.value(for: loan) == .string("consumercredit"))
     }
 
     @Test("a mirror file that stays locked is replaced by a full pull only")

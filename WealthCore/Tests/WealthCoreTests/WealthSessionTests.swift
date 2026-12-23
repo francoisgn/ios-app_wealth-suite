@@ -177,6 +177,23 @@ private final class Clock: @unchecked Sendable {
         #expect(!session.accounts.isLoading)
     }
 
+    /// Review of #156: the accounts of a refresh that a newer one replaced are not kept for the next redraw either.
+    @Test func aReplacedRefreshLeavesNoAccountsBehind() async throws {
+        let backend = ChangingBackend()
+        let session = try session(backend)
+        backend.holdNext = true
+        let slow = Task { await session.summary.refresh() }
+        while !backend.isHolding { await Task.yield() }
+        backend.accounts = [7]
+        await session.summary.refresh()
+        #expect(session.summary.presentation?.accounts == 1)
+        backend.release()
+        await slow.value
+        session.userData.setCreditType(.other, account: 7)  // redraws the tile with the accounts held
+        #expect(session.summary.presentation?.accounts == 1)
+        await session.userData.finishSync()
+    }
+
     /// Review of #118, round 2, finding 5: the summary's failed accounts call must not cancel a reload in flight.
     @Test func aFailureHandedOverDoesNotDropAReloadInFlight() async throws {
         let backend = ChangingBackend()

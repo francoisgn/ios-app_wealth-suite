@@ -41,6 +41,9 @@ public final class UserDataModel {
 
     private var mirror: UserDataMirror
     private var queue = EditQueue()
+    /// Ids of the edits of `queue.unconfirmed` whose value, or a newer one, is in `mirror`, not yet in its file: kept
+    /// for the next launch, not shown over the mirror.
+    private var unsaved: Set<String> = []
     /// The user chose to send the held edits while a sync runs: done when its round ends, once it is known which of
     /// them a newer edit overtook.
     private var releasesHeld = false
@@ -251,7 +254,7 @@ public final class UserDataModel {
         var failure: APIError?
         if queueWasRead, !queue.pending.isEmpty {
             let sent = queue.pending
-            let report = await Self.flush(client, queue)
+            let report = await Self.flush(client, queue, while: isCurrent)
             guard isCurrent() else { return }
             settle(sent, report)
             failure = report.error
@@ -279,14 +282,11 @@ public final class UserDataModel {
                 // Everything the backend holds: it may replace a file that could not be read.
                 mirrorWasRead = true
             }
-            if state != mirror {
+            // Read to the end, the mirror tells about every edit applied so far.
+            if readFailure == nil { unsaved.formUnion(queue.unconfirmed.map(\.id)) }
+            if state != mirror || !unsaved.isEmpty {
                 mirror = state
                 saveMirror()
-            }
-            if readFailure == nil, !queue.unconfirmed.isEmpty {
-                // What the backend holds is now in the copy just saved.
-                queue.unconfirmed = []
-                saveQueue()
             }
             rebuild()
             failure = failure ?? readFailure
@@ -306,11 +306,12 @@ public final class UserDataModel {
                 queue.markOvertaken(by: edit)
                 queue.unconfirmed.removeAll { UserDataKey($0) == key }
                 // A duplicate was applied before, so the value may have changed since: shown until the next reading
-                // tells. So is any edit while the mirror file has not been read, as that file cannot take it.
-                if report.duplicates.contains(edit.id) || !mirrorWasRead {
-                    queue.unconfirmed.append(edit)
-                } else {
+                // tells. So is any edit while the mirror file has not been read, as that file cannot take it. The
+                // others are in the mirror, and kept here until it is saved.
+                queue.unconfirmed.append(edit)
+                if !report.duplicates.contains(edit.id), mirrorWasRead {
                     mirror.apply(edit)
+                    unsaved.insert(edit.id)
                 }
             } else if let reason = refused[edit.id] {
                 rejections.removeAll { $0.key == key }
@@ -327,9 +328,16 @@ public final class UserDataModel {
         rebuild()
     }
 
-    private nonisolated static func flush(_ client: APIClient, _ queue: EditQueue) async -> EditFlushReport {
+    /// - Parameter isCurrent: asked before each request: once the session is replaced, the edits not sent yet are the
+    ///   new session's to hold or send, never the old backend's.
+    private nonisolated static func flush(
+        _ client: APIClient, _ queue: EditQueue, while isCurrent: @MainActor () -> Bool
+    ) async -> EditFlushReport {
         var copy = queue
-        return await copy.flush { edits throws(APIError) in try await client.sendEdits(edits) }
+        return await copy.flush { edits throws(APIError) in
+            guard await isCurrent() else { throw .cancelled }
+            return try await client.sendEdits(edits)
+        }
     }
 
     private nonisolated static func pull(_ client: APIClient, into mirror: inout UserDataMirror)
@@ -352,8 +360,13 @@ public final class UserDataModel {
         mirrorWasRead = true
     }
 
+    /// Once written, the mirror file holds the values of `unsaved`: the queue lets those edits go.
     private func saveMirror() {
-        if mirrorWasRead { store.save(mirror) }
+        guard mirrorWasRead, store.save(mirror) else { return }
+        let kept = queue.unconfirmed.count
+        queue.unconfirmed.removeAll { unsaved.contains($0.id) }
+        unsaved = []
+        if queue.unconfirmed.count != kept { saveQueue() }
     }
 
     /// The queue file may be locked at launch (complete Data Protection): read again until it answers, then the
@@ -383,7 +396,7 @@ public final class UserDataModel {
         let kept = mirror.rows
         var next = Dictionary(
             kept.compactMap { row in UserDataKey(row).map { ($0, row) } }, uniquingKeysWith: { _, last in last })
-        let local = queue.unconfirmed + queue.pending
+        let local = queue.unconfirmed.filter { !unsaved.contains($0.id) } + queue.pending
         for edit in local {
             let row = UserDataRow(edit)
             next[UserDataKey(edit)] = row.value == nil ? nil : row

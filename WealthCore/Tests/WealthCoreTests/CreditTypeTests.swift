@@ -215,6 +215,22 @@ struct CreditTypeSessionTests {
         #expect(session.userData.creditTypeState(account: 101).refusal == nil)
     }
 
+    /// Review of #156: the two tiles can hold different accounts, when only one of them could be refreshed.
+    @Test("the line opens the credits of the tile it is on")
+    func listOfItsOwnTile() async throws {
+        let transport = transport()
+        let session = session(transport)
+        await session.summary.refresh()
+        // Accounts alone gets a newer list, where the bank types every credit.
+        session.accounts.apply(.success([]), summary: try await transport.client().summary())
+        func ids(_ source: UnknownCreditsSource) -> [Int] {
+            source.credits(summary: session.summary, accounts: session.accounts).map(\.id)
+        }
+        #expect(session.summary.presentation?.unknownCreditNotice != nil)
+        #expect(ids(.summary) == [110, 109] && ids(.accounts).isEmpty)
+        await session.userData.finishSync()
+    }
+
     @Test("choosing what is already chosen sends nothing")
     func noChange() async throws {
         let transport = transport()
