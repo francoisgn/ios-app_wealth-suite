@@ -96,7 +96,8 @@ promotion is never re-tested.
 | push to `beta`, `master` | nothing on GitHub (Xcode Cloud) |
 | weekly | CodeQL + `secrets` (`ci.yml`), `scorecard.yml`, `pre-commit-autoupdate.yml`, Dependabot (`github-actions`, grouped) |
 
-A skipped job counts as green for a required check: a docs-only PR stays mergeable; `scope` failing blocks the merge.
+A skipped job counts as green for a required check: a docs-only PR stays mergeable (`app` is called anyway and skips
+`build` inside, otherwise `app / build` would never report, #131); `scope` failing blocks the merge.
 CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
 `coderabbit-trigger.yml` posts `@coderabbitai review` once, when the PR becomes ready (opened ready, ready for review,
 reopened; not on pushes), with the owner's secret `CODERABBIT_TRIGGER_TOKEN` (CodeRabbit ignores github-actions[bot];
