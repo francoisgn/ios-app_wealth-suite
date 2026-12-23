@@ -59,7 +59,8 @@ private final class Clock: @unchecked Sendable {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
+            orderStore: MemoryOrderStore(), classificationStore: InMemoryClassificationStore(),
+            historyStore: InMemoryBalanceHistoryStore(), locale: Locale(identifier: "en_US"), now: { clock.date })
     }
 
     private func ids(_ session: WealthSession) -> [Int] {
@@ -75,7 +76,9 @@ private final class Clock: @unchecked Sendable {
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: ChangingBackend(),
                 hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), transactionStore: store, locale: Locale(identifier: "en_US"))
+            orderStore: MemoryOrderStore(), transactionStore: store,
+            classificationStore: InMemoryClassificationStore(), historyStore: InMemoryBalanceHistoryStore(),
+            locale: Locale(identifier: "en_US"))
         #expect(session.transactions.transactions(account: 3).map(\.id) == [9])
         #expect(InMemoryTransactionMirrorStore().load() == nil)
     }

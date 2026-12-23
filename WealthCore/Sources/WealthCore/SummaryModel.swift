@@ -28,7 +28,7 @@ public final class SummaryModel {
     private let now: @Sendable () -> Date
     private let isCurrent: @MainActor () -> Bool
     private let onMismatch: @MainActor (String) -> Void
-    private let didRefresh: @MainActor (Result<[Account], APIError>, Summary) -> Void
+    private let didRefresh: @MainActor (Result<[Account], APIError>, Summary, _ isPolling: Bool) -> Void
     private let pollInterval: Duration
     private let maxPolls: Int
     private let pause: @Sendable (Duration) async -> Void
@@ -54,12 +54,15 @@ public final class SummaryModel {
     ///   phone differ from `/api/summary`. Nothing is shown to the user (#19).
     /// - Parameter didRefresh: called after every successful refresh with the accounts it fetched (or the error) and
     ///   the summary: the other models that show the same accounts take them from here, so every screen shows the set
-    ///   the totals use (`WealthSession`, #117).
+    ///   the totals use (`WealthSession`, #117). `isPolling` is true for a poll tick, false when the screen appeared or
+    ///   the user asked.
     public init(
         client: APIClient, cache: (any SummaryCache)? = nil, locale: Locale = .current,
         now: @escaping @Sendable () -> Date = Date.init, isCurrent: @escaping @MainActor () -> Bool = { true },
         onMismatch: @escaping @MainActor (String) -> Void = { SummaryModel.log($0) },
-        didRefresh: @escaping @MainActor (Result<[Account], APIError>, Summary) -> Void = { _, _ in },
+        didRefresh: @escaping @MainActor (Result<[Account], APIError>, Summary, _ isPolling: Bool) -> Void = {
+            _, _, _ in
+        },
         pollInterval: Duration = .seconds(5), maxPolls: Int = 36,
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         pending: PendingBankAdd = PendingBankAdd()
@@ -169,7 +172,7 @@ public final class SummaryModel {
                     summary: summary, fetchedAt: stamp, accounts: accounts, accountsFetchedAt: accountsFetchedAt))
             error = nil
             if clearingMessage { syncMessage = nil }
-            didRefresh(fetchResult, summary)
+            didRefresh(fetchResult, summary, !clearingMessage)
         } catch .cancelled {
             return
         } catch {

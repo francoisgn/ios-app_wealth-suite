@@ -4,7 +4,7 @@ import WealthCore
 
 /// Savings and investments (#25): what is left to classify, the allocation by asset class or by envelope, and the
 /// positions per envelope. Always one column: on an iPhone Duo open the app is list + detail (#35) and this screen
-/// gets the detail width.
+/// gets the detail width. The caller owns the `NavigationStack` (the summary pushes this screen, #32).
 struct InvestmentsView: View {
     let model: InvestmentsModel
     /// Screenshot state (set by the fixtures only): open scrolled to the positions.
@@ -25,29 +25,28 @@ struct InvestmentsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            content
-                .background(Theme.background)
-                .navigationTitle("Investments")
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            editor = .everything
-                        } label: {
-                            Label("Classify", systemImage: "tag")
-                        }
-                        .disabled(model.portfolio == nil)
+        content
+            .background(Theme.background)
+            .navigationTitle("Investments")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        editor = .everything
+                    } label: {
+                        Label("Classify", systemImage: "tag")
                     }
+                    .disabled(model.portfolio == nil)
                 }
-                .task { if model.portfolio == nil { await model.refresh() } }
-                .onChange(of: model.banner) { _, text in
-                    if let text { AccessibilityNotification.Announcement(text).post() }
-                }
-                .sheet(item: $editor) { scope in
-                    InvestmentsClassifyView(model: model, onlyToClassify: scope == .toClassify)
-                }
-        }
-        .tint(.accentColor)
+            }
+            // Every time the screen opens, like Accounts; the positions already loaded stay meanwhile. Folding or
+            // unfolding an iPhone Duo keeps the screen, so it does not load again.
+            .task { await model.refresh() }
+            .onChange(of: model.banner) { _, text in
+                if let text { AccessibilityNotification.Announcement(text).post() }
+            }
+            .sheet(item: $editor) { scope in
+                InvestmentsClassifyView(model: model, onlyToClassify: scope == .toClassify)
+            }
     }
 
     @ViewBuilder private var content: some View {

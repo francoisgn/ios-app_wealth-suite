@@ -42,7 +42,10 @@ struct SetupForm: View {
         ) {
             Button("Delete certificate and cached bank data", role: .destructive) { model.removeCertificate() }
         } message: {
-            Text("The app can no longer reach your backend until you import a certificate again.")
+            // The classification is the user's input, not bank data: `OnDeviceBankData.wipe` leaves it (#32).
+            Text(
+                "The app can no longer reach your backend until you import a certificate again. "
+                    + "Your investment classifications stay on this iPhone.")
         }
         #if DEBUG
             .task { await DebugImport.runIfRequested(model: model, password: $password) }

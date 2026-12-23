@@ -10,42 +10,34 @@
     /// classification editor up (a simulator screenshot cannot scroll or tap).
     struct InvestmentsFixtureRoot: View {
         @State private var model = InvestmentsModel(
-            client: InvestmentsFixtureTransport.client(), store: MemoryClassificationStore())
+            client: InvestmentsFixtureTransport.client(), store: InvestmentsFixtureTransport.store())
 
         static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains("-investmentsFixtures") }
 
         var body: some View {
             let arguments = ProcessInfo.processInfo.arguments
-            InvestmentsView(
-                model: model, startsAtPositions: arguments.contains("-investmentsPositions"),
-                startsInEditor: arguments.contains("-investmentsEditor"))
+            NavigationStack {
+                InvestmentsView(
+                    model: model, startsAtPositions: arguments.contains("-investmentsPositions"),
+                    startsInEditor: arguments.contains("-investmentsEditor"))
+            }
         }
     }
 
-    private final class MemoryClassificationStore: ClassificationStore, @unchecked Sendable {
-        private let lock = NSLock()
-        private var overrides = ClassificationOverrides()
+    private struct InvestmentsFixtureTransport: Transport {
+        static var scenario: String { UserDefaults.standard.string(forKey: "investmentsScenario") ?? "full" }
 
-        init() {
-            if InvestmentsFixtureTransport.scenario == "classified" {
+        static func store() -> InMemoryClassificationStore {
+            var overrides = ClassificationOverrides()
+            if scenario == "classified" {
                 overrides.setEnvelope(.crowdlending, forAccount: 7)
                 overrides.setAssetClass(.bonds, forAccount: 7)
                 overrides.setAssetClass(.equities, forAccount: 6)
                 overrides.setAssetClass(.equities, forInvestment: 32)
                 overrides.setAssetClass(.equities, forInvestment: 52)
             }
+            return InMemoryClassificationStore(overrides)
         }
-
-        func load() -> ClassificationOverrides? { lock.withLock { overrides } }
-
-        func save(_ overrides: ClassificationOverrides) -> Bool {
-            lock.withLock { self.overrides = overrides }
-            return true
-        }
-    }
-
-    private struct InvestmentsFixtureTransport: Transport {
-        static var scenario: String { UserDefaults.standard.string(forKey: "investmentsScenario") ?? "full" }
 
         static func client() -> APIClient {
             // swift-format-ignore: NeverUseForceTry
