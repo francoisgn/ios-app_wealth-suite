@@ -89,14 +89,15 @@ promotion is never re-tested.
 | Event | What runs |
 |---|---|
 | push to a work branch, draft PR | nothing (`scope` only, seconds); `ci: full` label on a draft = treated as ready |
-| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed: `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
+| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed (otherwise reported as skipped): `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
 | `converted_to_draft` | cancels the run in progress |
 | PR `develop` → `beta`, `beta` → `master` | `branch-flow.yml` only ("Allowed source branch") |
 | push to `develop` | CodeQL only (baseline of code scanning; Swift only if Swift code changed) |
 | push to `beta`, `master` | nothing on GitHub (Xcode Cloud) |
 | weekly | CodeQL + `secrets` (`ci.yml`), `scorecard.yml`, `pre-commit-autoupdate.yml`, Dependabot (`github-actions`, grouped) |
 
-A skipped job counts as green for a required check: a docs-only PR stays mergeable; `scope` failing blocks the merge.
+A skipped job counts as green for a required check: a docs-only PR stays mergeable (`app` is called anyway and skips
+`build` inside, otherwise `app / build` would never report, #131); `scope` failing blocks the merge.
 CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
 `coderabbit-trigger.yml` posts `@coderabbitai review` once, when the PR becomes ready (opened ready, ready for review,
 reopened; not on pushes), with the owner's secret `CODERABBIT_TRIGGER_TOKEN` (CodeRabbit ignores github-actions[bot];

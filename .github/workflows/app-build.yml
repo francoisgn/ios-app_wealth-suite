@@ -1,18 +1,24 @@
 name: App build
 
 # The macOS build of the app, unsigned. Called by ci.yml (ready PRs to develop and hotfix/* PRs, or drafts with the
-# `ci: full` label, when its `scope` job saw a change under the app or WealthCore) and by ci-label.yml (the label set
-# on a draft). Promotions develop → beta → master never build here: the code was verified on its PR to develop. It
-# measures the change against the PR base once more and skips the build when neither the app nor WealthCore changed;
-# when the change detection itself fails, it builds anyway (.harness/docs/LESSONS.md L49). The signed TestFlight and
-# App Store builds are Xcode Cloud's, not this workflow's (docs/DELIVERY.md).
+# `ci: full` label; `build: false` when its `scope` job saw no change under the app or WealthCore) and by ci-label.yml
+# (the label set on a draft). Promotions develop → beta → master never build here: the code was verified on its PR to
+# develop. It measures the change against the PR base once more and skips the build when neither the app nor
+# WealthCore changed; when the change detection itself fails, it builds anyway (.harness/docs/LESSONS.md L49). The
+# signed TestFlight and App Store builds are Xcode Cloud's, not this workflow's (docs/DELIVERY.md).
 on:
   workflow_call:
+    inputs:
+      build:
+        description: "false: the job is skipped and no Mac starts, but the check `app / build` is still reported (#131)"
+        type: boolean
+        default: true
 
 permissions: {}
 
 jobs:
   build:
+    if: ${{ inputs.build }}
     # Xcode 27 image (macOS 27, Apple Silicon): the app targets iOS 27 (docs/DECISIONS.md › app.ios-target).
     # https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available/
     runs-on: xcode-27
