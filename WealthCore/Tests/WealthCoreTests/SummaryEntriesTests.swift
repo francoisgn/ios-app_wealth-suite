@@ -5,16 +5,16 @@ import Testing
 
 /// The routes the investments and history screens read, with a history route that can be missing, fail or be held.
 private final class EntriesBackend: Transport, @unchecked Sendable {
-    var historyStatus = 200
-    var historyCalls = 0
-    var summaryCalls = 0
+    @Guarded var historyStatus = 200
+    @Guarded var historyCalls = 0
+    @Guarded var summaryCalls = 0
     /// How many summary answers still report a connection as syncing (the summary polls meanwhile).
-    var syncingAnswers = 0
+    @Guarded var syncingAnswers = 0
     /// When set, the next answer of this route is delivered only after `release()`.
-    var hold: String?
+    @Guarded var hold: String?
     /// The held call then fails instead of answering.
-    var failsOnceReleased = false
-    private var held: CheckedContinuation<Void, Never>?
+    @Guarded var failsOnceReleased = false
+    @Guarded private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
     func release() {
         held?.resume()
@@ -78,7 +78,8 @@ struct SummaryEntriesTests {
         WealthSession(
             client: APIClient(
                 baseURL: try BackendURL("https://wealth.example.com"), transport: backend, hasIdentity: { true }),
-            orderStore: MemoryOrderStore(), classificationStore: classification, historyStore: history,
+            orderStore: MemoryOrderStore(), editQueueStore: InMemoryEditQueueStore(),
+            classificationStore: classification, historyStore: history,
             locale: Locale(identifier: "en_US"), now: { historyInstant("2026-12-08T12:00:00+00:00") },
             isCurrent: { setup.isCurrent },
             // Long enough for what a poll started to be answered before the next one.

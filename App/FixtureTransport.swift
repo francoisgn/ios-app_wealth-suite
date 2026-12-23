@@ -8,9 +8,21 @@
     /// summary while `/api/accounts` answers 503), `unreachable`. `attention` and `allGood` serve a 24-month synthetic
     /// household on every `GET` route (`SyntheticBackend`, #53). `twoBanks` (#123): two banks with accounts, one of
     /// them needing a repair, and a third in its first sync with no account yet, for the per-bank accounts screen.
+    /// `credits` (#143): the household with two credits of unknown type; `creditsOffline` where the edits do not reach
+    /// the backend, `creditsRefused` where it refuses them, `creditsMoved` with one unsent edit made for another
+    /// address.
     /// `noEndpoint` (#16): `allGood` from a backend without the balance history route, so the summary has no history entry.
     struct FixtureTransport: Transport {
         let scenario = UserDefaults.standard.string(forKey: "fixtureScenario") ?? "attention"
+
+        /// The edits already on the phone at launch.
+        static func editQueue() -> EditQueue {
+            guard FixtureTransport().scenario == "creditsMoved" else { return EditQueue() }
+            let edit = Edit(
+                id: "fixture-held", kind: "account", item: .number(109), field: "loan_type", op: .set,
+                value: .string("mortgage"), madeAt: "2026-12-09T10:00:00Z")
+            return EditQueue(pending: [edit], backend: "https://before.invalid")
+        }
 
         static func client() -> APIClient {
             // swift-format-ignore: NeverUseForceTry (constant, valid https URL)
@@ -23,14 +35,18 @@
             if scenario == "unreachable" { throw .unreachable }
             let path = request.url.path
             if path == "/api/sync" { return HTTPReply(status: 202, body: Data(#"{"syncing": [1, 2, 3]}"#.utf8)) }
+            if scenario.hasPrefix("credits") {
+                if path == "/api/edits", scenario == "creditsOffline" { throw .unreachable }
+                if path == "/api/edits", scenario == "creditsRefused" { return Self.refused(request) }
+                return Self.creditsHousehold.reply(to: request)
+            }
             if scenario == "attention" || scenario == "allGood"
                 || (scenario == "noEndpoint" && path != "/api/balances/history")
             {
-                let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-                let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
-                let reply = Self.household(attention: scenario == "attention").reply(path: path, query: query)
-                return HTTPReply(status: reply.status, body: reply.body)
+                return Self.household(attention: scenario == "attention").reply(to: request)
             }
+            // The user's own data works in every scenario (#111), empty at first.
+            if path == "/api/user-data" || path == "/api/edits" { return Self.allGoodHousehold.reply(to: request) }
             switch path {
             case "/api/summary": return HTTPReply(status: 200, body: Data(summary.utf8))
             case "/api/accounts":
@@ -47,6 +63,17 @@
         private static let attentionHousehold = SyntheticBackend(
             today: LocalDay(.now, in: .current), connectionNeedingAttention: true)
         private static let allGoodHousehold = SyntheticBackend(today: LocalDay(.now, in: .current))
+
+        private static let creditsHousehold = SyntheticBackend(
+            today: LocalDay(.now, in: .current), untypedCredits: true)
+
+        /// Every edit of the batch refused, as the backend refuses a credit type on an account it does not take for one.
+        private static func refused(_ request: URLRequestSpec) -> HTTPReply {
+            struct Batch: Decodable { let edits: [Edit] }
+            let edits = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits) ?? []
+            let results = edits.map { EditResult(id: $0.id, status: "rejected", reason: "not a credit") }
+            return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
+        }
 
         private static func household(attention: Bool) -> SyntheticBackend {
             attention ? attentionHousehold : allGoodHousehold

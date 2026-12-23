@@ -4,15 +4,15 @@ import Foundation
 
 /// Answers each request with the next reply of a script and records the requests.
 final class HistoryTransport: Transport, @unchecked Sendable {
-    private(set) var requests: [URLRequestSpec] = []
-    private var replies: [Result<HTTPReply, APIError>]
+    @Guarded private(set) var requests: [URLRequestSpec] = []
+    @Guarded private var replies: [Result<HTTPReply, APIError>]
 
     init(_ replies: [Result<HTTPReply, APIError>]) { self.replies = replies }
 
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         requests.append(request)
-        guard !replies.isEmpty else { throw .protocolFailure }
-        return try replies.removeFirst().get()
+        guard let reply = $replies.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) else { throw .protocolFailure }
+        return try reply.get()
     }
 
     var queries: [String] { requests.map { $0.url.query ?? "" } }

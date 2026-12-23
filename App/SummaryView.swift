@@ -14,6 +14,8 @@ struct SummaryView: View {
     let accounts: AccountsModel
     /// The phone's copy of the transactions, for the account screens (#134).
     let transactions: TransactionsModel
+    /// The user's own data: credit types and the edits not saved yet (#111, #143).
+    let userData: UserDataModel
     /// Pushed by the "Investments" entry (#32).
     let investments: InvestmentsModel
     /// Pushed by the "Net worth history" entry (#16), hidden while `isOffered` is false.
@@ -79,7 +81,11 @@ struct SummaryView: View {
             }
             // A tap on an account, in Accounts or in a bank's accounts (#134).
             .navigationDestination(for: AccountTransactionsDestination.self) { destination in
-                AccountTransactionsView(destination: destination, transactions: transactions)
+                AccountTransactionsView(destination: destination, transactions: transactions, userData: userData)
+            }
+            // The unknown-type line of the worth tile, here and on the All tab (#143).
+            .navigationDestination(for: UnknownCreditsDestination.self) { destination in
+                UnknownCreditsView(credits: destination.source.credits(summary: model, accounts: accounts))
             }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
             // The transactions come with it: the session pulls them after every summary refresh (#134).
@@ -138,6 +144,16 @@ struct SummaryView: View {
                 text: text, systemImage: "exclamationmark.triangle", color: Theme.warning,
                 action: bannerAction)
         }
+        HeldEditsBanner(userData: userData)
+        if let text = userData.refusalNotice {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning) {
+                userData.dismissRejections()
+            }
+        }
+        // The summary's own banner already says it when nothing can be reached.
+        if model.banner == nil, let text = userData.banner {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning)
+        }
         if let notice = setup.notice, notice.kind != .error {
             // "Certificate installed: …" stays visible after the first-launch screen gave way to the summary.
             Banner(
@@ -188,7 +204,8 @@ private struct TotalsCard: View {
     var body: some View {
         Card {
             if presentation.canSwapWorth {
-                WorthTile(worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice)
+                WorthTile(
+                    worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice, source: .summary)
             } else {
                 // Summary only (accounts unavailable): the backend's total, nothing to swap.
                 Text("Net worth")
@@ -233,6 +250,8 @@ private struct TotalsCard: View {
 struct WorthTile: View {
     let worth: [SummaryPresentation.WorthPair]
     let unknownCreditNotice: String?
+    /// The screen the tile is on: the line opens the credits of its accounts.
+    let source: UnknownCreditsSource
     @AppStorage(WorthTilePreference.key) private var netFirst = false
 
     private static let grossLabel = "Gross worth"
@@ -249,9 +268,22 @@ struct WorthTile: View {
         .buttonStyle(.plain)
         .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
         if let notice = unknownCreditNotice {
-            Label(notice, systemImage: "questionmark.circle")
-                .font(Theme.secondary)
+            // Its own target, outside the button that swaps: it opens the list of those credits (#143).
+            NavigationLink(value: UnknownCreditsDestination(source: source)) {
+                HStack(spacing: 8) {
+                    Label(notice, systemImage: "questionmark.circle")
+                        .font(Theme.secondary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(Theme.secondaryEmphasis)
+                        .accessibilityHidden(true)
+                }
                 .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Lists these credits, to set their type")
         }
     }
 

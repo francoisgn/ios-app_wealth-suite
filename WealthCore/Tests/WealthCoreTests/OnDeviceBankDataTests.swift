@@ -13,7 +13,8 @@ struct OnDeviceBankDataTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let names = [
             "summary-cache.json", "balance-history.json", "account-order.json", "account-order.corrupt-1.json",
-            "account-order.corrupt-2.json",
+            "account-order.corrupt-2.json", "transaction-mirror.json", "user-data.json", "edit-queue.json",
+            "edit-queue.unreadable-1.json",
         ]
         for name in names { try Data("x".utf8).write(to: directory.appendingPathComponent(name)) }
         try Data("keep".utf8).write(to: directory.appendingPathComponent("unrelated.txt"))
@@ -35,7 +36,7 @@ struct OnDeviceBankDataTests {
         if case .absent = store.load() {} else { Issue.record("the order should be gone") }
     }
 
-    @Test("wipeBackendData (new address) removes the summary cache and the balance history, keeps the account order")
+    @Test("wipeBackendData (new address) removes what the backend gave, keeps the account order and the edits to hold")
     func wipeBackendData() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "agent-setup5-\(UUID().uuidString)")
@@ -43,11 +44,38 @@ struct OnDeviceBankDataTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let names = [
             "summary-cache.json", "balance-history.json", "account-order.json", "account-order.corrupt-1.json",
+            "user-data.json", "edit-queue.json",
         ]
         for name in names { try Data("x".utf8).write(to: directory.appendingPathComponent(name)) }
         OnDeviceBankData.wipeBackendData(in: directory)
         let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
-        #expect(left == ["account-order.corrupt-1.json", "account-order.json"])
+        #expect(left == ["account-order.corrupt-1.json", "account-order.json", "edit-queue.json"])
+    }
+
+    /// The unsent edits stay on the phone after an address change, held for the address they were made for.
+    @MainActor
+    @Test("after a new address, the unsent edits are on the phone and never reach the new backend on their own")
+    func editsAfterANewAddress() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("address-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func model(_ transport: UserDataTransport, _ address: String) -> UserDataModel {
+            UserDataModel(
+                client: transport.client(address), store: FileUserDataStore(directory: directory),
+                queueStore: FileEditQueueStore(directory: directory))
+        }
+        let first = UserDataTransport()
+        first.editsError = .unreachable
+        let old = model(first, "https://a.example.com")
+        old.enqueue([loanTypeEdit("e1", "mortgage")])
+        await old.finishSync()
+        OnDeviceBankData.wipeBackendData(in: directory)
+        let second = UserDataTransport()
+        let new = model(second, "https://b.example.com")
+        await new.sync()
+        #expect(second.sentBatches.isEmpty && new.heldCount == 1 && new.rows.isEmpty)
+        // and they go with the certificate
+        OnDeviceBankData.wipe(in: directory)
+        #expect(model(second, "https://b.example.com").heldCount == 0)
     }
 
     /// #32, criterion 5: the corrections are the user's input, not bank data.

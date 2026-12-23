@@ -45,6 +45,10 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - **On-device data**: bounded cache only (`docs/DECISIONS.md` › app.cache: totals, accounts, 13 months of transactions),
   complete Data Protection, excluded from backups, wiped with the certificate (the user's investment classifications stay, #32); offline edits
   queue (#18).
+  The user's own data (#111): a mirror of `/api/user-data`, wiped with the certificate and on a new backend address,
+  and the queue of unsent edits, wiped with the certificate only: after an address change they are held, never sent
+  until the user says so. An unsent edit leaves the queue without being saved only when the backend refuses it, or
+  refuses its request while it accepts other edits; a backend that refuses everything empties no queue.
 - **Public repository**: no backend hostname, IP or certificate in git; the backend URL is entered at first launch or
   in a git-ignored `*.local.xcconfig`
   (the published app's team `6CG7VUW5Q9` is in `Config/Signing.xcconfig` for Xcode Cloud, overridable in the git-ignored

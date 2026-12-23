@@ -30,6 +30,8 @@ public final class AccountsModel {
     private var generation = 0
     private var inFlight = 0
     private var accounts: [Account] = []
+    /// The types the user set on credits (#143).
+    private var creditTypes: [Int: CreditType] = [:]
     private var order = AccountOrder()
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
     /// store is read again before any write, and never written over while it stays unreadable.
@@ -71,7 +73,9 @@ public final class AccountsModel {
     /// The accounts of one bank connection, from the list held now; nil while nothing was loaded (#123).
     func presentation(forConnection id: Int) -> AccountsPresentation? {
         presentation == nil
-            ? nil : AccountsPresentation(accounts: accounts, order: order, locale: locale, connection: id)
+            ? nil
+            : AccountsPresentation(
+                accounts: accounts, order: order, locale: locale, connection: id, creditTypes: creditTypes)
     }
 
     /// A line when the last reload failed and the list on screen is older: says how old it is. nil when the list is
@@ -97,6 +101,13 @@ public final class AccountsModel {
             error = failure
         }
         connectionsNeedingAttention = summary.connections.filter(\.needsAttention)
+    }
+
+    /// Takes the types the user set on credits: the worth tile follows at once (#143).
+    func apply(creditTypes types: [Int: CreditType]) {
+        guard types != creditTypes else { return }
+        creditTypes = types
+        if presentation != nil { rebuild() }
     }
 
     /// The banner for the last error, worded for what is stale: the list (with its age) or only the connections.
@@ -179,6 +190,7 @@ public final class AccountsModel {
     }
 
     private func rebuild() {
-        presentation = AccountsPresentation(accounts: accounts, order: order, locale: locale)
+        presentation = AccountsPresentation(
+            accounts: accounts, order: order, locale: locale, creditTypes: creditTypes)
     }
 }
