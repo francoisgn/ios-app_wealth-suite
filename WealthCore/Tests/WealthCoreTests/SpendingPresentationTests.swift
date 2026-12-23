@@ -122,7 +122,8 @@ struct SpendingPresentationTests {
         // home = 700 − 900: listed, not drawn
         #expect(p.rows.last?.id == .category("home"))
         #expect(p.slices.map(\.id) == [.category("food"), .uncategorised])
-        #expect(abs(p.slices.map(\.fraction).reduce(0, +) - 1) < 0.000_001)
+        let drawn: Double = p.slices.map(\.fraction).reduce(0, +)
+        #expect(abs(drawn - 1) < 0.000_001)
         // the total is negative and stays the true one; the shares are the donut's
         #expect(p.totalText == euros(-140))
         #expect(p.rows.map(\.shareText) == ["75%", "25%", "Refund"])

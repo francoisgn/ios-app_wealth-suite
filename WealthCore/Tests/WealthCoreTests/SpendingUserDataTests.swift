@@ -488,9 +488,10 @@ struct SpendingUserDataTests {
         await h.model.refresh()
         #expect(h.model.accountChoice?.text == "6 of 8 accounts counted, 2 left out")
         await h.session.investments.refresh()
-        let account = try #require(
-            h.session.investments.portfolio?.envelopes.flatMap(\.accounts).first { $0.accountID == 105 }
-                ?? h.session.investments.portfolio?.accounts.first { $0.accountID == 105 })
+        let portfolio = try #require(h.session.investments.portfolio)
+        let inEnvelopes: [AccountHoldings] = portfolio.envelopes.flatMap(\.accounts)
+        let holdings: [AccountHoldings] = inEnvelopes + portfolio.accounts
+        let account = try #require(holdings.first { $0.accountID == 105 })
         h.session.investments.setEnvelope(nil, for: account)
         #expect(h.model.accountChoice?.text == "5 of 8 accounts counted, 3 left out")
     }
