@@ -89,7 +89,7 @@ promotion is never re-tested.
 | Event | What runs |
 |---|---|
 | push to a work branch, draft PR | nothing (`scope` only, seconds); `ci: full` label on a draft = treated as ready |
-| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed: `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
+| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed (otherwise reported as skipped): `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
 | `converted_to_draft` | cancels the run in progress |
 | PR `develop` → `beta`, `beta` → `master` | `branch-flow.yml` only ("Allowed source branch") |
 | push to `develop` | CodeQL only (baseline of code scanning; Swift only if Swift code changed) |
