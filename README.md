@@ -59,18 +59,40 @@ the screens come next.
 
 ## How it works
 
-![Personal wealth suite architecture: the iPhone app reaches the home router with a client certificate, Caddy checks it and forwards to the backend app on the home Docker host, which talks to Powens and stores state in SQLite](docs/diagrams/architecture.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/functional-dark.svg">
+  <img src="docs/diagrams/functional.svg" width="100%" alt="Functional diagram: on the iPhone, set up the backend address and client certificate, add or repair a bank on the Powens page, refresh and keep a copy, see net worth, accounts, transactions, spending, investments and history, correct categories and credit types; your own backend stores the bank data and your corrections">
+</picture>
 
-The same in text:
+What you do, and what happens outside the app:
 
-| Step | What happens |
-|---|---|
-| 1 | The iPhone app reaches the home router with a client certificate (`.p12`, imported into the Keychain) |
-| 2 | Caddy checks the certificate and forwards to the backend app on the home Docker host |
-| 3 | The backend talks to Powens and stores its state in SQLite; the app calls `/api/*` (reads, plus the sync and bank-connection actions) |
+| Step | On your iPhone | Outside the app |
+|---|---|---|
+| 1 | Set up: enter the backend address and import the client certificate (`.p12`) | — |
+| 2 | Add or repair a bank | The bank sign-in is on the Powens page the app opens; Powens then sends the bank data to your backend |
+| 3 | Refresh, and keep a copy on the phone | Your backend answers with the bank data it stores |
+| 4 | See net worth, accounts, transactions, spending, investments and net worth history | — |
+| 5 | Correct categories and credit types; a correction made offline waits on the phone | Your backend stores your corrections |
 
-<!-- Source: docs/diagrams/architecture.json → `python3 .harness/scripts/diagrams-render.py` → .excalidraw
-     (open it on excalidraw.com), then export the SVG from Excalidraw and stamp it (`--stamp architecture`). -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
+  <img src="docs/diagrams/architecture.svg" width="100%" alt="Architecture diagram: the SwiftUI screens use WealthCore, which reads the client certificate from the Keychain, keeps a cache and unsent edits in files, and calls the backend over HTTPS; Caddy checks the certificate and forwards to the backend app, which stores its state in SQLite and talks to Powens; the app opens the Powens sign-in page">
+</picture>
+
+What it is made of, and what each part talks to:
+
+| Part | Where | Talks to |
+|---|---|---|
+| `App/`: SwiftUI screens | iPhone | `WealthCore/`; opens the Powens sign-in page in a web authentication session |
+| `WealthCore/`: API client, calculations | iPhone | the backend, over HTTPS with the client certificate (mTLS): `/api/*`, reads, plus the sync, bank-connection and edit actions |
+| Keychain: client certificate | iPhone | read by `WealthCore/` for each connection |
+| Files: cache, unsent edits | iPhone | read and written by `WealthCore/`; protected by iOS, excluded from backups |
+| Caddy | your backend | checks the client certificate on `/api/*` and forwards to the backend app; the Powens webhooks also come in here |
+| Backend app | your backend | Powens (refresh, sign-in link) and SQLite, where it stores its state; checks the signature of the webhooks |
+| Powens: bank connection service | cloud | sends the bank data to your backend by signed webhook |
+
+<!-- Source: docs/diagrams/gen.py → .excalidraw scenes (open them on excalidraw.com) → docs/diagrams/render.py → .svg,
+     then `python3 .harness/scripts/diagrams-render.py --stamp NAME` for each. Edit gen.py, never the generated files. -->
 
 Modules:
 
@@ -79,7 +101,7 @@ Modules:
 | `WealthCore/` | Swift package: backend contract (`Summary`, …), client certificate (`CertificateInfo`, `ClientCertificateManager`, iOS `SecPKCS12Import` + Keychain), API client (`APIClient`, typed `APIError`, iOS `URLSessionTransport` over mTLS), time-weighted return engine (`TimeWeightedReturn`, `ReturnReport`: 1M, 3M, year to date, 1Y, since origin; global, per asset class, per line), monthly balance (`MonthlyBalance`: income, spending, savings capacity, internal transfers and the monthly debit of a deferred card left out), net worth per currency computed from the accounts (`AccountTotals`, checkable against `/api/summary`), retirement projection (`RetirementProjection`: today's euros, monthly steps, expected, weaker and stronger paths, age the savings last to), transaction cache window (`CacheWindow`: 3, 6, 13, 24 months or all, with the projected disk size of each choice), manual assets and liabilities (`ManualItem`: the backend's `manual.data` contract, its validation, the mortgage amortisation estimate), synthetic household for screens and tests (`SyntheticBackend`), accounts by group with the user's order (`AccountsPresentation`, `AccountOrder`, `AccountsModel`), transaction mirror pulled from the backend feed (`TransactionMirror`), kept on disk between launches (`FileTransactionMirrorStore`), offline edit queue (`EditQueue`, `FileEditQueueStore`), the user's own data with the queued edits on top, for every kind of `/api/user-data` (`UserDataModel`, `UserDataMirror`, `FileUserDataStore`), credit type set by hand (`CreditType`), categories and budgets (`CategoryBook`: the user's categories, hand-made transaction categories and budgets from `/api/user-data`; `CategorySpending`: spending and income per category and month; `BudgetPlan`, `BudgetMonth`: budget per month with rollover; `CategoryEdits`: recategorise and delete-a-category edits for the queue) |
 | `App/` | SwiftUI app target "Wealth Manager SH", "Wealth SH" on the home screen (`WealthManager.xcodeproj`, iOS 27, Cerne identity: [`docs/design/IDENTITY.md`](docs/design/IDENTITY.md)), built on the Mac |
 | `Config/` | `Signing.xcconfig` (the published app's team, for Xcode Cloud); another developer's team goes in the git-ignored `Signing.local.xcconfig` |
-| `docs/diagrams/` | architecture, Excalidraw source and export |
+| `docs/diagrams/` | functional and architecture diagrams: layout as code (`gen.py`), Excalidraw scenes, SVG exports |
 
 ## Features
 
@@ -160,7 +182,7 @@ WealthCore/                  — Swift package: backend contract, client certifi
 Config/                      — Signing.xcconfig (the published app's team, for Xcode Cloud)
 Support/                     — Info.plist
 WealthManager.xcodeproj/     — the Xcode project (scheme WealthManager)
-docs/                        — DECISIONS.md, DELIVERY.md, diagrams/ (architecture) and design/ (Cerne identity, rendered assets)
+docs/                        — DECISIONS.md, DELIVERY.md, diagrams/ (functional, architecture and their sources) and design/ (Cerne identity, rendered assets)
 AGENTS.md                    — rules for every coding agent working here
 CLAUDE.md                    — entry point for Claude Code, points other agents to AGENTS.md
 CONTRIBUTING.md              — how to contribute (issue, claim, test first, draft PR)
