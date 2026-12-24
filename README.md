@@ -88,7 +88,7 @@ What it is made of, and what each part talks to:
 | Keychain: client certificate | iPhone | read by `WealthCore/` for each connection |
 | Files: cache, unsent edits | iPhone | read and written by `WealthCore/`; protected by iOS, excluded from backups |
 | Caddy | your backend | checks the client certificate on `/api/*` and forwards to the backend app; the Powens webhooks also come in here |
-| Backend app | your backend | Powens (refresh, sign-in link) and SQLite, where it stores its state; checks the signature of the webhooks |
+| Backend app | your backend | Powens (refresh, sign-in link, investments after a sync) and SQLite, where it stores its state; checks the signature of the webhooks |
 | Powens: bank connection service | cloud | sends the bank data to your backend by signed webhook |
 
 <!-- Source: docs/diagrams/gen.py → .excalidraw scenes (open them on excalidraw.com) → docs/diagrams/render.py → .svg,

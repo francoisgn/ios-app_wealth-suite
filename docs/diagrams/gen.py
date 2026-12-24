@@ -220,7 +220,7 @@ def architecture(dark):
     s.arrow([(460, 650), (460, 710)], start=caddy, end=server)
     s.arrow([(565, 755), (610, 755)], both=True, start=server, end=db)
     s.arrow([(460, 800), (460, 900)], start=server, end=powens)
-    s.note(476, 848, "refresh, sign-in link", size=20)
+    s.note(476, 834, "refresh, sign-in link,\ninvestments", size=20)
     s.arrow([(160, 900), (160, 605), (355, 605)], start=powens, end=caddy)
     s.note(176, 660, "bank data by\nsigned webhook", size=20)
     s.arrow([(85, 230), (85, 900)], start=app, end=powens)

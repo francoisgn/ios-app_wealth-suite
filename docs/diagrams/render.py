@@ -5,9 +5,15 @@ Usage: EXCALIDRAW_TOOLS=DIR python3 docs/diagrams/render.py docs/diagrams name [
 Then stamp each SVG for the harness check: python3 .harness/scripts/diagrams-render.py --stamp <name>
 (the export keeps Excalidraw's `<!-- svg-source:excalidraw -->` marker, which the stamp requires).
 
-DIR holds what is not committed (see README.md): excalidraw.bundle.js
-(@excalidraw/excalidraw 0.18 `exportToSvg` bundled with esbuild) and
-fonts/Excalifont/*.woff2. Headless Chrome ($CHROME) runs the export; the PNG
+DIR holds what is not committed: excalidraw.bundle.js and fonts/Excalifont/*.woff2. Build it once, in an empty
+folder (Node.js and npm), DIR being an absolute path:
+  npm init -y && npm install --save-exact @excalidraw/excalidraw@0.18.0 react@18.3.1 react-dom@18.3.1 esbuild@0.25.12
+  echo 'export { exportToSvg } from "@excalidraw/excalidraw";' > entry.js
+  npx esbuild entry.js --bundle --minify --format=iife --global-name=ExcalidrawLib \\
+    --define:process.env.NODE_ENV='"production"' --define:import.meta.env='{}' \\
+    --define:import.meta.url='"http://localhost/"' --loader:.css=empty --outfile="$DIR/excalidraw.bundle.js"
+  mkdir -p "$DIR/fonts" && cp -R node_modules/@excalidraw/excalidraw/dist/prod/fonts/Excalifont "$DIR/fonts/"
+Headless Chrome ($CHROME) runs the export; the PNG
 is a screenshot of the SVG loaded through <img>, as GitHub displays it.
 """
 
@@ -156,7 +162,7 @@ def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     if not os.path.isfile(os.path.join(TOOLS, "excalidraw.bundle.js")):
-        sys.exit(f"excalidraw.bundle.js not found in {TOOLS}: set EXCALIDRAW_TOOLS (see README.md)")
+        sys.exit(f"excalidraw.bundle.js not found in {TOOLS}: set EXCALIDRAW_TOOLS (setup at the top of this file)")
     OUT = os.path.abspath(sys.argv[1])
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=TOOLS))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
