@@ -45,12 +45,13 @@
 The backend aggregates your banks through [Powens](https://docs.powens.com/) and keeps every secret at home; the app
 authenticates with a client certificate (`.p12`, imported into the Keychain) and calls `/api/*` (reads, plus the
 sync and bank-connection actions). Status: early;
-the `WealthCore` package (backend contract, client certificate, API client, time-weighted return engine) and the app target are in place,
-the screens come next.
+the `WealthCore` package (backend contract, client certificate, API client, time-weighted return engine) and the
+app's main screens are in place.
 
 - 🔐 **Nothing to steal on the phone**: no bank credential, no Powens secret or token; a client certificate you can
   revoke by rotating your CA.
-- 🏠 **Self-hosted end to end** (the "SH" of Wealth Manager SH): the app only talks to your backend.
+- 🏠 **Self-hosted end to end** (the "SH" of Wealth Manager SH): the app's only API calls go to your backend;
+  the bank sign-in opens on the Powens page.
 - 🧾 **Free Powens sandbox**: the backend runs on a free Powens sandbox domain (testing, single user), and your real
   banks connect through it; Powens offers Production through its sales team only ([decision](docs/DECISIONS.md)).
 - 🧪 **Logic tested on Linux**: everything that is not a view lives in `WealthCore`, tested with `swift test`.
@@ -79,7 +80,8 @@ What you do, and what happens outside the app:
   <img src="docs/diagrams/architecture.svg" width="100%" alt="Architecture diagram: the SwiftUI screens use WealthCore, which reads the client certificate from the Keychain, keeps a cache and unsent edits in files, and calls the backend over HTTPS; Caddy checks the certificate and forwards to the backend app, which stores its state in SQLite and talks to Powens; the app opens the Powens sign-in page">
 </picture>
 
-What it is made of, and what each part talks to:
+What it is made of, and what each part talks to (how the backend is deployed:
+[its own diagram](https://github.com/francoisgn/ios-app_wealth-suite_backend/blob/master/docs/diagrams/architecture.svg)):
 
 | Part | Where | Talks to |
 |---|---|---|
