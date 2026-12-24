@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/header-dark.png">
-  <img src="docs/assets/header.png" width="100%" alt="Wealth Manager SH banner: what grows slowly lasts long, the Cerne mark of the Personal wealth suite iPhone app">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+  <img src="docs/assets/banner.png" width="100%" alt="Wealth Manager SH banner: what grows slowly lasts long, the Cerne mark of the Personal wealth suite iPhone app">
 </picture>
 <!-- readme:profile app -->
 
