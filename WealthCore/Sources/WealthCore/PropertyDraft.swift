@@ -41,9 +41,9 @@ enum DecimalInput {
         return text
     }
 
-    /// What `parse` reads back as `value`.
+    /// What `parse` reads back as `value`: every decimal a `Decimal` can hold, none rounded.
     static func text(_ value: Decimal, locale: Locale) -> String {
-        value.formatted(.number.grouping(.never).precision(.fractionLength(0...6)).locale(locale))
+        value.formatted(.number.grouping(.never).precision(.fractionLength(0...38)).locale(locale))
     }
 }
 

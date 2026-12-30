@@ -152,7 +152,8 @@ public struct PropertyFigures: Equatable, Sendable {
         /// The absolute balance (networth.liabilities: the sign is not trusted). Nil when the bank gave none or the
         /// credit is in another currency than the property. A closed credit (disabled) counts for 0, as in every total.
         public let outstanding: Decimal?
-        /// The amount borrowed (`loan.total_amount`); nil when the bank does not give it, or the credit is closed.
+        /// The amount borrowed (`loan.total_amount`); nil when the bank does not give it, the credit
+        /// is closed, or a part is not released yet: that part would read as repaid.
         public let borrowed: Decimal?
         /// Borrowed minus outstanding; nil without both, or when more is owed than was borrowed.
         public var repaid: Decimal? {
@@ -175,7 +176,8 @@ public struct PropertyFigures: Equatable, Sendable {
         credits = ids.compactMap { byID[$0] }.map { account in
             if account.disabled { return Credit(account: account, outstanding: 0, borrowed: nil) }
             let isSame = account.currency == property.currency
-            let borrowed = account.loanTotalAmount.map { abs($0) }.flatMap { $0 > 0 ? $0 : nil }
+            let isReleased = (account.loanAvailableAmount ?? 0) == 0
+            let borrowed = isReleased ? account.loanTotalAmount.map { abs($0) }.flatMap { $0 > 0 ? $0 : nil } : nil
             return Credit(
                 account: account, outstanding: isSame ? account.balance.map { abs($0) } : nil,
                 borrowed: isSame ? borrowed : nil)

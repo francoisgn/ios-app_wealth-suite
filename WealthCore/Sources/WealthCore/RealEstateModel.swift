@@ -166,6 +166,12 @@ public final class RealEstateModel {
         try await changes.pull { cursor throws(APIError) in try await client.userDataHistory(after: cursor) }
     }
 
+    /// Pull to refresh: sends the changes that wait, then reads the past.
+    public func refresh() async {
+        await userData.sync()
+        await refreshHistory()
+    }
+
     /// Reads the changes and the balances the phone does not have yet. Called while a reading runs, it waits for it and
     /// for one more: an edit applied meanwhile is in the second.
     public func refreshHistory() async {
@@ -198,7 +204,11 @@ public final class RealEstateModel {
         guard isCurrent() else { return }
         changes = state
         switch failure {
-        case nil: historyNotice = nil
+        case nil where !balances.isAvailable:
+            historyNotice = "Your backend does not serve the past balances: it may need an update."
+        case nil:
+            // The equity curve needs both readings.
+            historyNotice = balances.error.map { "The past balances could not be loaded: \($0.userMessage)" }
         case .cancelled: break
         case .server(PropertyChanges.route, 404):
             historyNotice = "Your backend does not serve the past values: it may need an update."

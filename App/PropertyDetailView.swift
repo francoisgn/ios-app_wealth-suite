@@ -29,7 +29,7 @@ struct PropertyDetailView: View {
             }
         }
         .sheet(isPresented: $isEditing) { PropertyFormView(model: model, id: id) }
-        .refreshable { await model.refreshHistory() }
+        .refreshable { await model.refresh() }
         // Again once an edit has reached the backend: its history has one more value.
         .task(id: model.isWaiting(id)) { await model.refreshHistory() }
         // Deleted, or refused by the backend: the list says which.

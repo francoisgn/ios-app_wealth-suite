@@ -127,6 +127,7 @@ public struct RealEstatePresentation: Equatable, Sendable {
         public var id: String { currency }
     }
 
+    /// Empty when a property cannot be read: a total without it would look complete.
     public let worth: [Worth]
     /// By name.
     public let cards: [PropertyCard]
@@ -138,7 +139,7 @@ public struct RealEstatePresentation: Equatable, Sendable {
     public init(_ book: PropertyBook, accounts: [Account]?, creditTypes: [Int: CreditType], locale: Locale) {
         cards = book.properties.map { PropertyCard($0, accounts: accounts, locale: locale) }
         let byCurrency = Dictionary(grouping: book.properties, by: \.currency)
-        worth = byCurrency.keys.sorted().map { code in
+        worth = (book.hasUnreadable ? [] : byCurrency.keys.sorted()).map { code in
             let figures = (byCurrency[code] ?? []).map { PropertyFigures($0, accounts: accounts ?? []) }
             let equities = figures.compactMap(\.equity)
             return Worth(

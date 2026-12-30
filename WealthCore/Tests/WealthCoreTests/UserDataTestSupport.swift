@@ -22,6 +22,8 @@ final class UserDataTransport: Transport, @unchecked Sendable {
     @Guarded var readError: APIError?
     /// Thrown for `GET /api/user-data/history`.
     @Guarded var historyError: APIError?
+    /// Thrown for `GET /api/balances/history`.
+    @Guarded var balancesError: APIError?
     @Guarded var readStatus: Int?
     /// The next reply to this path is held until `release()`; the backend has already handled the request.
     @Guarded var holdPath: String?
@@ -42,6 +44,7 @@ final class UserDataTransport: Transport, @unchecked Sendable {
     func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
         let path = request.url.path
         let isEdits = path == "/api/edits"
+        if path == "/api/balances/history", let balancesError { throw balancesError }
         var refusal: Int?
         if isEdits {
             struct Batch: Decodable { let edits: [Edit] }

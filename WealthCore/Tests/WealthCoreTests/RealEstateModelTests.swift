@@ -231,4 +231,32 @@ struct RealEstateModelTests {
         let id = try #require(model.presentation.cards.first).id
         #expect(model.history(of: id) != nil)
     }
+
+    @Test("past balances not reachable: said too, the equity curve would be out of date")
+    func balancesFail() async throws {
+        let transport = transport()
+        let session = await loaded(transport)
+        let model = session.realEstate
+        transport.balancesError = .unreachable
+        await model.refreshHistory()
+        #expect(model.historyNotice == "The past balances could not be loaded: Backend unreachable.")
+        transport.balancesError = nil
+        await model.refreshHistory()
+        #expect(model.historyNotice == nil)
+    }
+
+    @Test("pull to refresh on a property sends the change that waits, then reads its past")
+    func pullToRefresh() async throws {
+        let transport = transport()
+        let session = await loaded(transport)
+        let model = session.realEstate
+        transport.editsError = .unreachable
+        #expect(model.save(home(model)))
+        await session.userData.finishSync()
+        let id = try #require(model.presentation.cards.first).id
+        #expect(model.isWaiting(id))
+        transport.editsError = nil
+        await model.refresh()
+        #expect(!model.isWaiting(id) && model.history(of: id)?.marketValues.map(\.amount) == [360_000])
+    }
 }

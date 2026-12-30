@@ -20,6 +20,7 @@ public struct AccountTotals: Equatable, Sendable {
     /// Worth including real estate per currency (#168, networth.with-real-estate): `gross` plus the value of every
     /// property, and that minus the absolute balance of every liability, mortgages included, set against a property or
     /// not. Nil without a property, or when one cannot be read: never a figure that looks complete and is not.
+    /// For the same reason a currency with a credit of unknown balance has no net including real estate.
     public let grossWithRealEstate: [String: Decimal]?
     public let netWithRealEstate: [String: Decimal]?
     /// A deducted credit that could be a mortgage: a `loan` account with no loan type, or a loan type that is the
@@ -37,6 +38,7 @@ public struct AccountTotals: Equatable, Sendable {
         var gross: [String: Decimal] = [:]
         var net: [String: Decimal] = [:]
         var debts: [String: Decimal] = [:]
+        var unknownDebts: Set<String> = []
         var unknownType: [Account] = []
         for account in enabled {
             let code = account.currency.flatMap { $0.isEmpty ? nil : $0 } ?? SummaryPresentation.Total.unknownCurrency
@@ -50,6 +52,7 @@ public struct AccountTotals: Equatable, Sendable {
                 continue
             }
             debts[code, default: 0] += abs(balance)
+            if account.balance == nil { unknownDebts.insert(code) }
             // The user's type wins over the bank's (networth.loan-type-override, #143).
             let type = creditTypes[account.id] ?? account.bankCreditType
             if type == .mortgage { continue }
@@ -65,7 +68,9 @@ public struct AccountTotals: Equatable, Sendable {
             }
             let withProperties = gross.merging(values, uniquingKeysWith: +)
             grossWithRealEstate = withProperties
-            netWithRealEstate = withProperties.reduce(into: [:]) { $0[$1.key] = $1.value - (debts[$1.key] ?? 0) }
+            netWithRealEstate = withProperties.reduce(into: [:]) {
+                if !unknownDebts.contains($1.key) { $0[$1.key] = $1.value - (debts[$1.key] ?? 0) }
+            }
         } else {
             grossWithRealEstate = nil
             netWithRealEstate = nil

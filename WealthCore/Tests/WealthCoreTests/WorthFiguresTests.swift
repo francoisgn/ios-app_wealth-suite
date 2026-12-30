@@ -60,6 +60,16 @@ struct WorthFiguresTests {
         #expect(one.netWithRealEstate?.amount == 1060)
     }
 
+    @Test("a mortgage without a balance: no net including real estate that looks complete, the others stand")
+    func unknownBalance() throws {
+        let rows = household.replacingOccurrences(of: "-180000", with: "null")
+        let all = try worth(rows, PropertyBook([home()]))
+        let one = try #require(all.first)
+        #expect(WorthFigure.allCases.map { one[$0]?.amount } == [300_000, 290_000, 660_000, nil])
+        let tile = try #require(WorthTileContent(worth: all, chosen: .netWithRealEstate))
+        #expect(tile.large.figure == .net && tile.others.count == 2)
+    }
+
     @Test("no property, or one this version cannot read: today's two figures, never an incomplete one")
     func fallback() throws {
         for book in [PropertyBook.empty, PropertyBook([home()], hasUnreadable: true)] {

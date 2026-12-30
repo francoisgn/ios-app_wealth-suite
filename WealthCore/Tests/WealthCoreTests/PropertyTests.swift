@@ -117,6 +117,18 @@ struct PropertyTests {
         #expect(partial.credits.map(\.repaidText) == ["€20,000.00 of €200,000.00 (10.0%)", nil])
     }
 
+    @Test("a loan not fully released: what is not drawn yet is not repaid, so no progress; the equity stands")
+    func partlyReleased() throws {
+        let partly = mortgage.replacingOccurrences(of: "200000", with: #"200000, "available_amount": 20000"#)
+        let one = try card(home(credits: [3]), partly)
+        #expect(one.repaidText == "—" && one.repaidFraction == nil && one.equityText == "€180,000.00")
+        let released = mortgage.replacingOccurrences(of: "200000", with: #"200000, "available_amount": 0"#)
+        #expect(try card(home(credits: [3]), released).repaidText == "€20,000.00 of €200,000.00 (10.0%)")
+        // Kept by the cache of the accounts.
+        let cached = try JSONDecoder().decode([Account].self, from: JSONEncoder().encode(try accounts(partly)))
+        #expect(cached == (try accounts(partly)))
+    }
+
     @Test("more owed than borrowed: no progress is made up")
     func owesMore() throws {
         let card = try card(home(credits: [3]), mortgage.replacingOccurrences(of: "200000", with: "1000"))
@@ -169,6 +181,7 @@ struct PropertyTests {
         let one = RealEstatePresentation(
             PropertyBook([home(credits: [3])], hasUnreadable: true), accounts: try accounts("\(mortgage), \(other)"),
             creditTypes: [:], locale: en)
+        #expect(one.worth.isEmpty && one.cards.count == 1, "no total that looks complete")
         #expect(
             one.notes == [
                 "A property could not be read: the app may need an update. The worth including real estate is not shown.",
@@ -213,6 +226,9 @@ struct PropertyDraftTests {
             id: "home", label: "Home", currency: "CHF", purchaseValue: 1_234_567.25, marketValue: 1_300_000,
             surface: 80.55, credits: [3, 5])
         #expect(PropertyDraft(property, locale: locale).property == property)
+        var precise = property
+        precise.purchaseValue = Decimal(string: "1.123456789")!
+        #expect(PropertyDraft(precise, locale: locale).property == precise, "no decimal lost")
         let bare = Property(id: "a", label: "A", currency: "EUR", purchaseValue: 0)
         #expect(PropertyDraft(bare, locale: locale).property == bare)
     }

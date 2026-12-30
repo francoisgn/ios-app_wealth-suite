@@ -27,6 +27,8 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     /// `total_amount` of the same Loan object: the capital borrowed (#144). Nil when the bank does not give it or it is
     /// not a number.
     public let loanTotalAmount: Decimal?
+    /// `available_amount` of the same Loan object: the part of the loan not released yet. Nil as above.
+    public let loanAvailableAmount: Decimal?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -39,6 +41,7 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
     private enum LoanKeys: String, CodingKey {
         case type
         case totalAmount = "total_amount"
+        case availableAmount = "available_amount"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -62,10 +65,11 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
         let loanType = rawLoanType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.loanType = loanType?.isEmpty == false ? loanType : nil
         loanTotalAmount = (try? loan?.decodeIfPresent(Decimal.self, forKey: .totalAmount)) ?? nil
+        loanAvailableAmount = (try? loan?.decodeIfPresent(Decimal.self, forKey: .availableAmount)) ?? nil
     }
 
-    /// The backend's shape again, so the summary cache keeps what decoding read; of the loan object only its `type`
-    /// and `total_amount`.
+    /// The backend's shape again, so the summary cache keeps what decoding read; of the loan object only its `type`,
+    /// `total_amount` and `available_amount`.
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -79,10 +83,11 @@ public struct Account: Codable, Equatable, Sendable, Identifiable {
         try c.encodeIfPresent(lastUpdate, forKey: .lastUpdate)
         try c.encodeIfPresent(connector, forKey: .connector)
         try c.encodeIfPresent(display, forKey: .display)
-        if loanType != nil || loanTotalAmount != nil {
+        if loanType != nil || loanTotalAmount != nil || loanAvailableAmount != nil {
             var loan = c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
             try loan.encodeIfPresent(loanType, forKey: .type)
             try loan.encodeIfPresent(loanTotalAmount, forKey: .totalAmount)
+            try loan.encodeIfPresent(loanAvailableAmount, forKey: .availableAmount)
         }
     }
 }
