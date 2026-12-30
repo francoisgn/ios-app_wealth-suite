@@ -125,3 +125,44 @@ struct ConnectionProblemsTests {
         #expect(p.attention.map(\.id) == [3])
     }
 }
+
+@Suite("Connection.syncStatus (#109)")
+struct SyncStatusTests {
+    private func connection(lastUpdate: String?, syncing: Bool) -> Connection {
+        Connection(id: 1, connector: "Bank", state: nil, error: nil, lastUpdate: lastUpdate, syncing: syncing)
+    }
+
+    @Test("not syncing: no status")
+    func notSyncing() {
+        #expect(connection(lastUpdate: nil, syncing: false).syncStatus == nil)
+        #expect(connection(lastUpdate: "2026-12-08 09:30:00", syncing: false).syncStatus == nil)
+    }
+
+    @Test("syncing without a last update is the first sync, with one it is a refresh")
+    func firstOrRefresh() {
+        let first = connection(lastUpdate: nil, syncing: true).syncStatus
+        #expect(first?.kind == .firstSync)
+        #expect(first?.text == "First sync running…")
+        #expect(connection(lastUpdate: "", syncing: true).syncStatus?.kind == .firstSync)
+        let refresh = connection(lastUpdate: "2026-12-08 09:30:00", syncing: true).syncStatus
+        #expect(refresh?.kind == .refresh)
+        #expect(refresh?.text == "Syncing…")
+    }
+
+    @Test(
+        "the summary presentation lists the syncing connections besides the problems, without hiding the ones that need attention"
+    )
+    func presentation() throws {
+        let json = """
+            {"net_worth": {}, "accounts": 0, "last_webhook_at": null, "connections": [
+              {"id": 1, "connector": "New", "state": null, "last_update": null, "syncing": true},
+              {"id": 2, "connector": "Old", "state": "SCARequired", "last_update": "2026-12-08 09:30:00", "syncing": true},
+              {"id": 3, "connector": "Broken", "state": "wrongpass", "last_update": null}]}
+            """
+        let presentation = SummaryPresentation(try Summary.decode(Data(json.utf8)), locale: Locale(identifier: "en_US"))
+        #expect(presentation.syncing.map(\.id) == [1, 2])
+        #expect(presentation.syncing.map(\.status.kind) == [.firstSync, .refresh])
+        #expect(presentation.problems.map(\.id) == [2, 3])
+        #expect(presentation.attention.map(\.id) == [2, 3])
+    }
+}

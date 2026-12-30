@@ -1,11 +1,28 @@
 #if DEBUG
-    import Foundation
+    import SwiftUI
     import WealthCore
+
+    /// The net worth history on synthetic data without a tap, for simulator screenshots: `-fixtures -screen history`.
+    /// With `-fixtureScenario noEndpoint` the summary opens instead, without the entry (`FixtureTransport`).
+    struct NetWorthHistoryFixtureRoot: View {
+        private static var scenario: String {
+            UserDefaults.standard.string(forKey: "fixtureScenario") ?? "history"
+        }
+        static var isRequested: Bool {
+            ProcessInfo.processInfo.arguments.contains("-fixtures")
+                && UserDefaults.standard.string(forKey: "screen") == "history" && scenario != "noEndpoint"
+        }
+        @State private var model = NetWorthHistoryFixtures.model(scenario: Self.scenario)
+
+        var body: some View {
+            NavigationStack { NetWorthHistoryView(model: model) }
+        }
+    }
 
     /// Synthetic balance history for simulator screenshots and previews (`-fixtures` launch argument). Invented
     /// values only, no backend, no certificate, nothing written to disk. `-fixtureScenario <name>` picks the state:
     /// `history` (default: 14 months, two currencies), `startsToday`, `empty` (no observation yet), `unreachable`
-    /// (history on the phone, backend down), `noEndpoint` (backend from before the route: the screen is hidden).
+    /// (history on the phone, backend down).
     enum NetWorthHistoryFixtures {
         @MainActor
         static func model(scenario: String) -> NetWorthHistoryModel {
@@ -15,9 +32,8 @@
             case "empty": rows = []
             default: rows = history(days: 425)
             }
-            let kept = scenario == "unreachable" || scenario == "noEndpoint"
             let store = InMemoryBalanceHistoryStore(
-                kept ? StoredBalanceHistory(cursor: rows.last?.seq ?? 0, rows: rows) : .empty)
+                scenario == "unreachable" ? StoredBalanceHistory(cursor: rows.last?.seq ?? 0, rows: rows) : .empty)
             // swift-format-ignore: NeverUseForceTry
             let url = try! BackendURL("https://fixtures.invalid")  // constant, valid https URL
             let client = APIClient(
@@ -78,7 +94,7 @@
         func send(_ request: URLRequestSpec) async throws(APIError) -> HTTPReply {
             try? await Task.sleep(for: .milliseconds(300))
             if scenario == "unreachable" { throw .unreachable }
-            guard scenario != "noEndpoint", request.url.path == "/api/balances/history" else {
+            guard request.url.path == "/api/balances/history" else {
                 return HTTPReply(status: 404, body: Data())
             }
             let query = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []

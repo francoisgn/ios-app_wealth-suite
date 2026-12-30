@@ -1,5 +1,7 @@
-// Signing of the app target. The team is per developer and stays out of git: copy
-// Signing.local.xcconfig.example to Signing.local.xcconfig (git-ignored) and set DEVELOPMENT_TEAM.
+// Signing of the app target. The team of the published app is set here so Xcode Cloud can archive (a team id is
+// not a secret: every published app shows it). Another developer overrides it: copy Signing.local.xcconfig.example
+// to Signing.local.xcconfig (git-ignored, included last, so it wins) and set DEVELOPMENT_TEAM.
 // CI and scripts never sign (CODE_SIGNING_ALLOWED=NO), so they need no local file.
 CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM = 6CG7VUW5Q9
 #include? "Signing.local.xcconfig"

@@ -67,6 +67,20 @@ struct TransactionMirrorStoreTests {
         #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
+    @Test("the sync time round-trips; a format-1 file without it reads as never synced (#134)")
+    func syncedAt() throws {
+        let store = FileTransactionMirrorStore(directory: directory())
+        var mirror = TransactionMirror(cursor: 2, transactions: [])
+        mirror.syncedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        store.save(mirror)
+        #expect(store.load()?.syncedAt == Date(timeIntervalSince1970: 1_800_000_000))
+        try Data(#"{"version": 1, "cursor": 2, "transactions": []}"#.utf8).write(to: store.fileURL)
+        #expect(store.load()?.syncedAt == nil)
+        try Data(#"{"version": 1, "cursor": 2, "transactions": [], "synced_at": "garbage"}"#.utf8).write(
+            to: store.fileURL)
+        #expect(store.load()?.cursor == 2 && store.load()?.syncedAt == nil)
+    }
+
     @Test("clear wipes the copy (certificate removed)")
     func clear() {
         let store = FileTransactionMirrorStore(directory: directory())

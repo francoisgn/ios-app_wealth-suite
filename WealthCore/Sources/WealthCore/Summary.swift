@@ -31,10 +31,35 @@ public struct Connection: Codable, Equatable, Sendable, Identifiable {
     public let state: String?
     public let error: String?
     public let lastUpdate: String?
+    /// The backend is syncing this connection now (decision `banks.syncing`, #109, backend #53): its optional
+    /// `syncing: true`. Absent, false or null (an older backend) mean not syncing. `state` stays the Powens state.
+    public let syncing: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, connector, state, error
+        case id, connector, state, error, syncing
         case lastUpdate = "last_update"
+    }
+
+    public init(
+        id: Int, connector: String?, state: String?, error: String?, lastUpdate: String?, syncing: Bool = false
+    ) {
+        self.id = id
+        self.connector = connector
+        self.state = state
+        self.error = error
+        self.lastUpdate = lastUpdate
+        self.syncing = syncing
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        connector = try values.decodeIfPresent(String.self, forKey: .connector)
+        state = try values.decodeIfPresent(String.self, forKey: .state)
+        error = try values.decodeIfPresent(String.self, forKey: .error)
+        lastUpdate = try values.decodeIfPresent(String.self, forKey: .lastUpdate)
+        // Tolerant: a flag of the wrong type is ignored rather than failing the whole summary.
+        syncing = (try? values.decodeIfPresent(Bool.self, forKey: .syncing)) ?? false
     }
 
     /// `ConnectionState` values whose documented meaning is that the user must act (re-authenticate, validate, fix
@@ -49,6 +74,7 @@ public struct Connection: Codable, Equatable, Sendable, Identifiable {
     /// (temporary, processed by Powens), `rateLimiting`, `websiteUnavailable`, `bug`, `notSupported` (nothing the
     /// user can resolve), and any unknown value: the docs ask for "a non-resolvable generic case for unknown
     /// values" (same page).
+    /// Independent of `syncing`: a connection that needs the user keeps its Repair, even while it syncs.
     public var needsAttention: Bool {
         [state, error].contains { value in
             value.map { Self.userActionStates.contains($0.lowercased()) } ?? false

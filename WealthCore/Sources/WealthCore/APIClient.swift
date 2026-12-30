@@ -1,10 +1,18 @@
 import Foundation
 
-/// What the client asks the transport to send. The body is always empty: every `/api/*` route takes its
-/// parameters in the path or the query (backend README, "API").
+/// What the client asks the transport to send. Only `POST /api/edits` has a body; every other `/api/*` route takes
+/// its parameters in the path or the query (backend README, "Endpoints").
 public struct URLRequestSpec: Equatable, Sendable {
     public let method: String
     public let url: URL
+    /// JSON, or nil for none. It holds the user's own data: never logged.
+    public let body: Data?
+
+    init(method: String, url: URL, body: Data? = nil) {
+        self.method = method
+        self.url = url
+        self.body = body
+    }
 }
 
 /// Status and body of a response, nothing else: headers are not needed and the body is never logged.
@@ -58,6 +66,14 @@ public enum APIError: Error, Equatable, Sendable {
         }
     }
 
+    /// The backend refused the request itself, so the same one never passes: a 4xx, but those that depend on the
+    /// certificate (401; 403 is `certificateRefused`), on the backend's version (404, 405) or on the moment (408, 425,
+    /// 429).
+    var refusesTheBatch: Bool {
+        guard case .server(_, let status) = self else { return false }
+        return (400..<500).contains(status) && ![401, 403, 404, 405, 408, 425, 429].contains(status)
+    }
+
     /// Maps a URLSession error. Pure, so it is tested on Linux; `URLSessionTransport` calls it on iOS.
     public init(_ error: URLError) {
         switch error.code {
@@ -96,6 +112,15 @@ public struct BackendURL: Equatable, Sendable {
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
         guard let url = parts.url else { throw .invalidBaseURL }
         self.url = url
+    }
+
+    /// The same text for the same backend however it was typed (case of the host, default port): what the edit queue
+    /// is bound to. Not to be shown nor logged.
+    var identity: String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        parts.host = parts.host?.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        return parts.string ?? url.absoluteString
     }
 }
 
@@ -209,15 +234,20 @@ public struct APIClient: Sendable {
         try await get(route, query: query, as: type)
     }
 
+    /// `POST` with a JSON body, for the routes defined in other files of the module.
+    func post<T: Decodable>(_ route: String, body: Data, as type: T.Type) async throws(APIError) -> T {
+        try await call("POST", route, body: body, as: type)
+    }
+
     private func get<T: Decodable>(_ route: String, query: [URLQueryItem] = [], as type: T.Type)
         async throws(APIError) -> T
     {
         try await call("GET", route, query: query, as: type)
     }
 
-    private func call<T: Decodable>(_ method: String, _ route: String, query: [URLQueryItem] = [], as _: T.Type)
-        async throws(APIError) -> T
-    {
+    private func call<T: Decodable>(
+        _ method: String, _ route: String, query: [URLQueryItem] = [], body: Data? = nil, as _: T.Type
+    ) async throws(APIError) -> T {
         guard hasIdentity() else { throw .certificateRequired }
         guard var parts = URLComponents(url: baseURL.url, resolvingAgainstBaseURL: false) else {
             throw .invalidBaseURL
@@ -225,7 +255,7 @@ public struct APIClient: Sendable {
         parts.path += route
         parts.queryItems = query.isEmpty ? nil : query
         guard let url = parts.url else { throw .invalidBaseURL }
-        let reply = try await transport.send(URLRequestSpec(method: method, url: url))
+        let reply = try await transport.send(URLRequestSpec(method: method, url: url, body: body))
         switch reply.status {
         case 200..<300: break
         case 403: throw .certificateRefused

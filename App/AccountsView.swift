@@ -22,7 +22,7 @@ struct AccountsView: View {
                 if let presentation = model.presentation {
                     if presentation.groups.isEmpty {
                         Text("No account yet.")
-                            .font(.callout)
+                            .font(Theme.body)
                             .foregroundStyle(Theme.textSecondary)
                     } else {
                         TabBar(tabs: presentation.tabs, selection: $tab)
@@ -32,7 +32,7 @@ struct AccountsView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else if model.error == nil {
                     Text("Pull down to load your accounts.")
-                        .font(.callout)
+                        .font(Theme.body)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -48,7 +48,8 @@ struct AccountsView: View {
             }
         }
         .refreshable { await model.refresh() }
-        .task { if model.presentation == nil { await model.refresh() } }
+        // Every time the screen opens: the accounts the summary totals use may have changed since the last load (#117).
+        .task { await model.refresh() }
         .sheet(isPresented: $isReordering) { ReorderSheet(model: model) }
         .onChange(of: model.presentation?.tabs) { _, tabs in
             // A group that emptied or an account that left: never stay on a tab that no longer exists.
@@ -58,17 +59,20 @@ struct AccountsView: View {
 
     @ViewBuilder private var banners: some View {
         ForEach(model.connectionsNeedingAttention) { connection in
-            Banner(
+            AccountsBanner(
                 text: "\(connection.connector ?? "Bank #\(connection.id)") needs your action to sync again.",
                 systemImage: "exclamationmark.triangle")
         }
-        if let error = model.error {
-            Banner(
-                text: model.presentation == nil ? error.userMessage : error.userMessage + " Showing the last values.",
-                systemImage: "wifi.exclamationmark")
+        if model.error != nil {
+            // The age moves with the clock, as on the summary.
+            TimelineView(.everyMinute) { context in
+                AccountsBanner(
+                    text: model.bannerText(at: context.date) ?? "",
+                    systemImage: "wifi.exclamationmark")
+            }
         }
         if !model.orderIsSaved {
-            Banner(
+            AccountsBanner(
                 text: "The new order could not be saved on this iPhone and will be lost when the app closes.",
                 systemImage: "externaldrive.badge.exclamationmark")
         }
@@ -77,9 +81,14 @@ struct AccountsView: View {
     @ViewBuilder private func content(_ presentation: AccountsPresentation) -> some View {
         switch tab {
         case .all:
-            Card {
-                Text("Total").font(.headline).foregroundStyle(Theme.textSecondary)
-                TotalLines(totals: presentation.totals)
+            // The summary's tile, same figures and same order (#140). With no counted account there is no group,
+            // and the screen says "No account yet." instead of reaching here.
+            if !presentation.worth.isEmpty {
+                Card {
+                    WorthTile(
+                        worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice,
+                        source: .accounts)
+                }
             }
             ForEach(presentation.groups) { group in
                 GroupSection(group: group)
@@ -102,7 +111,7 @@ private struct TabBar: View {
                 HStack(spacing: 8) {
                     ForEach(tabs, id: \.self) { tab in
                         Button(title(tab)) { selection = tab }
-                            .font(.subheadline.weight(.semibold))
+                            .font(Theme.cardTitle)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .foregroundStyle(selection == tab ? Theme.background : Theme.text)
@@ -125,23 +134,30 @@ private struct TabBar: View {
     }
 }
 
-private struct GroupSection: View {
+struct GroupSection: View {
     let group: AccountsPresentation.Group
 
     var body: some View {
         Card {
-            Text(group.group.title).font(.headline).foregroundStyle(Theme.textSecondary)
+            Text(group.group.title).font(Theme.cardTitle).foregroundStyle(Theme.textSecondary)
             TotalLines(totals: group.totals)
             ForEach(group.rows) { row in
                 Divider()
-                AccountRow(row: row)
+                // A tap opens the account's transactions (#134); the stack owner registers the destination.
+                NavigationLink(value: AccountTransactionsDestination(row)) {
+                    AccountRow(row: row)
+                        // The whole row is the target, the gap between name and balance included.
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
         }
         .accessibilityElement(children: .contain)
     }
 }
 
-/// The totals of a group: one amount per currency, on one line (smaller styles first, then scaled, like the summary).
+/// The totals of a group: one amount per currency, on one line, at the size of `Theme.amountSecondary`; one that does
+/// not fit steps down, then scales, like the summary.
 private struct TotalLines: View {
     let totals: [SummaryPresentation.Total]
 
@@ -149,12 +165,11 @@ private struct TotalLines: View {
         ForEach(totals) { total in
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
-                    amount(total, .title2)
                     amount(total, .title3)
                     amount(total, .headline, fitsWidth: false).minimumScaleFactor(0.5)
                 }
                 if let qualifier = total.qualifier {
-                    Text(qualifier).font(.footnote).foregroundStyle(Theme.textSecondary)
+                    Text(qualifier).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -165,7 +180,7 @@ private struct TotalLines: View {
         -> some View
     {
         Text(total.amountText)
-            .font(Theme.title(style))
+            .font(Theme.amount(style))
             .monospacedDigit()
             .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
             .lineLimit(1)
@@ -173,43 +188,54 @@ private struct TotalLines: View {
     }
 }
 
-/// Name and bank on the left, balance on the right; at large text sizes the balance drops under the name, so
-/// neither is ever cut.
-private struct AccountRow: View {
+/// Name and bank on the left, balance at the trailing end, on one line at every text size, accessibility sizes
+/// included (docs/DECISIONS.md › accounts.row-one-line, #133): the name and the bank truncate at their end, the
+/// balance is never cut (it is laid out first and, only if it alone is wider than the row, scales down). VoiceOver
+/// reads the full name. A disabled or hidden account is greyed (`accounts.display`). Also the row of a bank's own
+/// list (`BankAccountsView`, #123).
+struct AccountRow: View {
     let row: AccountsPresentation.Row
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                label
-                Spacer(minLength: 8)
-                balance
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                label
-                balance
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            label
+                .frame(maxWidth: .infinity, alignment: .leading)
+            balance
+                // Laid out before the name, so the name gets what is left and truncates.
+                .layoutPriority(1)
         }
+        .opacity(row.isGreyed ? 0.5 : 1)
         .accessibilityElement(children: .combine)
+        .accessibilityHint(row.isGreyed ? "Hidden or closed account" : "")
     }
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(row.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+            Text(row.name)
+                .font(Theme.body)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
             if let bank = row.bank {
-                Text(bank).font(.footnote).foregroundStyle(Theme.textSecondary)
+                Text(bank)
+                    .font(Theme.secondary)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
 
     private var balance: some View {
         Text(row.amountText ?? "No balance")
-            .font(.body)
+            .font(Theme.body)
             .monospacedDigit()
             .foregroundStyle(
                 row.amountText == nil ? Theme.textSecondary : row.isNegative ? Theme.negative : Theme.text
             )
-            .fixedSize(horizontal: true, vertical: false)
+            .lineLimit(1)
+            // Only when the balance alone is wider than the row (huge amount at AX5): smaller, never cut.
+            .minimumScaleFactor(0.5)
     }
 }
 
@@ -233,7 +259,7 @@ private struct ReorderSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.name)
                                     if let bank = row.bank {
-                                        Text(bank).font(.footnote).foregroundStyle(.secondary)
+                                        Text(bank).font(Theme.secondary).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -263,13 +289,13 @@ private struct Card<Content: View>: View {
     }
 }
 
-private struct Banner: View {
+struct AccountsBanner: View {
     let text: String
     let systemImage: String
 
     var body: some View {
         Label(text, systemImage: systemImage)
-            .font(.callout)
+            .font(Theme.body)
             .foregroundStyle(Theme.text)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

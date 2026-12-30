@@ -41,6 +41,10 @@
             var r = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
             r.httpMethod = request.method
             r.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let body = request.body {
+                r.httpBody = body
+                r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
             let data: Data
             let response: URLResponse
             do {

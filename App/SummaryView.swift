@@ -12,10 +12,23 @@ struct SummaryView: View {
     let banks: BankConnectionsModel
     /// Pushed by the "Accounts" entry (#76).
     let accounts: AccountsModel
+    /// The phone's copy of the transactions, for the account screens (#134).
+    let transactions: TransactionsModel
+    /// The user's own data: credit types and the edits not saved yet (#111, #143).
+    let userData: UserDataModel
+    /// Pushed by the "Investments" entry (#32).
+    let investments: InvestmentsModel
+    /// Pushed by the "Net worth history" entry (#16), hidden while `isOffered` is false.
+    let history: NetWorthHistoryModel
+    /// Pushed by the "Spending" entry (#38), hidden while `isOffered` is false.
+    let spending: SpendingModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
         case banks
+        case spending
+        case investments
+        case history
     }
     #if DEBUG
         /// `-openSettings` launch argument: opens the settings sheet at once, for simulator screenshots.
@@ -23,6 +36,8 @@ struct SummaryView: View {
     #else
         @State private var showingSettings = false
     #endif
+    /// The model this view last started, so it can be stopped when the model is replaced.
+    @State private var shown: SummaryModel?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -59,17 +74,47 @@ struct SummaryView: View {
                 switch destination {
                 case .accounts: AccountsView(model: accounts)
                 case .banks: BankConnectionsView(model: banks)
+                case .spending: SpendingView(model: spending, openSettings: openSettings)
+                case .investments: InvestmentsView(model: investments)
+                case .history: NetWorthHistoryView(model: history)
                 }
             }
+            // A tap on a bank in Banks (#123).
+            .navigationDestination(for: BankAccountsDestination.self) { destination in
+                BankAccountsView(connectionID: destination.connectionID, accounts: accounts, banks: banks)
+            }
+            // A tap on an account, in Accounts or in a bank's accounts (#134).
+            .navigationDestination(for: AccountTransactionsDestination.self) { destination in
+                AccountTransactionsView(destination: destination, transactions: transactions, userData: userData)
+            }
+            // The unknown-type line of the worth tile, here and on the All tab (#143).
+            .navigationDestination(for: UnknownCreditsDestination.self) { destination in
+                UnknownCreditsView(credits: destination.source.credits(summary: model, accounts: accounts))
+            }
             .sheet(isPresented: $showingSettings) { SettingsView(model: setup) }
-            .refreshable { await model.refresh() }
-            // `id`: the model is replaced when the address or the certificate changes, and the new one must load.
-            // https://developer.apple.com/documentation/swiftui/view/task(id:priority:_:)
-            .task(id: ObjectIdentifier(model)) { if model.presentation == nil { await model.refresh() } }
+            // The transactions come with it: the session pulls them after every summary refresh (#134).
+            .refreshable { await model.refreshAndWatch() }
+            // The model owns the lifecycle (#109): `appear()` loads and watches the syncing connections, also on the
+            // way back from Banks; `disappear()` stops all of it. Banks polls on its own while it is open.
+            // `onChange`: the model is replaced when the address or the certificate changes, and the new one must load.
+            // The old one is stopped first (`shown` remembers it: `onChange` only gives the new identifier).
+            .onAppear {
+                shown = model
+                model.appear()
+            }
+            .onDisappear {
+                model.disappear()
+                shown?.disappear()
+            }
+            .onChange(of: ObjectIdentifier(model)) {
+                shown?.disappear()
+                shown = model
+                model.appear()
+            }
             .onChange(of: scenePhase) { _, phase in
                 // Back from the background: fresh data and a fresh age.
                 if phase == .active, model.presentation != nil, !model.isLoading {
-                    Task { await model.refresh() }
+                    Task { await model.refreshAndWatch() }
                 }
             }
             .onChange(of: model.banner) { _, text in
@@ -103,6 +148,16 @@ struct SummaryView: View {
                 text: text, systemImage: "exclamationmark.triangle", color: Theme.warning,
                 action: bannerAction)
         }
+        HeldEditsBanner(userData: userData)
+        if let text = userData.refusalNotice {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning) {
+                userData.dismissRejections()
+            }
+        }
+        // The summary's own banner already says it when nothing can be reached.
+        if model.banner == nil, let text = userData.banner {
+            Banner(text: text, systemImage: "exclamationmark.triangle", color: Theme.warning)
+        }
         if let notice = setup.notice, notice.kind != .error {
             // "Certificate installed: …" stays visible after the first-launch screen gave way to the summary.
             Banner(
@@ -110,6 +165,12 @@ struct SummaryView: View {
                 color: notice.kind == .warning ? Theme.warning : Theme.positive
             ) {
                 setup.dismissNotice()
+            }
+        }
+        if let message = model.addNotice {
+            // The pending add ended without the bank listed (#125): the same words as on Banks; pull down refreshes.
+            Banner(text: message, systemImage: "clock.badge.exclamationmark", color: Theme.warning) {
+                model.dismissAddNotice()
             }
         }
         if let message = model.syncMessage {
@@ -128,8 +189,8 @@ struct SummaryView: View {
                         + "Powens sync, usually within minutes of connecting a bank.")
             } else {
                 TotalsCard(presentation: presentation, model: model)
-                BrowseCard()
-                AttentionCard(presentation: presentation)
+                BrowseCard(showsSpending: spending.isOffered, showsHistory: history.isOffered)
+                AttentionCard(presentation: presentation, pending: model.pending)
             }
         } else if model.isLoading {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -146,21 +207,27 @@ private struct TotalsCard: View {
 
     var body: some View {
         Card {
-            Text("Net worth")
-                .font(.headline)
-                .foregroundStyle(Theme.textSecondary)
-            if presentation.totals.isEmpty {
-                Text("No account yet.")
-                    .font(.callout)
+            if presentation.canSwapWorth {
+                WorthTile(
+                    worth: presentation.worth, unknownCreditNotice: presentation.unknownCreditNotice, source: .summary)
+            } else {
+                // Summary only (accounts unavailable): the backend's total, nothing to swap.
+                Text("Net worth")
+                    .font(Theme.cardTitle)
                     .foregroundStyle(Theme.textSecondary)
-            }
-            ForEach(presentation.totals) { total in
-                AmountRow(total: total)
+                if presentation.totals.isEmpty {
+                    Text("No account yet.")
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                ForEach(presentation.totals) { total in
+                    AmountRow(total: total)
+                }
             }
             if let notice = presentation.totalsNotice {
                 // summary.accounts-fallback: the totals are the backend's and were not checked on the phone.
                 Label(notice, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.warning)
             }
             // Redrawn every minute, so the age moves while the screen stays open.
@@ -168,15 +235,88 @@ private struct TotalsCard: View {
                 // The totals come from accounts older than the summary (the last refresh could not fetch them).
                 if let notice = model.accountsNotice(at: context.date) {
                     Label(notice, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(Theme.warning)
                 }
                 if let age = model.dataAge(at: context.date) {
                     Label(age.text, systemImage: age.isStale ? "clock.badge.exclamationmark" : "clock")
-                        .font(.footnote)
+                        .font(Theme.secondary)
                         .foregroundStyle(age.isStale ? Theme.warning : Theme.textSecondary)
                 }
             }
+        }
+    }
+}
+
+/// Gross worth and net worth excluding mortgages, one large and the other small; a tap swaps them (#132). Shown by
+/// the summary and the All tab of the accounts (#140): one stored choice, read live by both through `@AppStorage`,
+/// so a swap on one screen is already there on the other, and kept after a relaunch (Q3).
+struct WorthTile: View {
+    let worth: [SummaryPresentation.WorthPair]
+    let unknownCreditNotice: String?
+    /// The screen the tile is on: the line opens the credits of its accounts.
+    let source: UnknownCreditsSource
+    @AppStorage(WorthTilePreference.key) private var netFirst = false
+
+    private static let grossLabel = "Gross worth"
+    private static let netLabel = "Net worth excl. mortgage"
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { netFirst.toggle() }
+        } label: {
+            figures
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
+        if let notice = unknownCreditNotice {
+            // Its own target, outside the button that swaps: it opens the list of those credits (#143).
+            NavigationLink(value: UnknownCreditsDestination(source: source)) {
+                HStack(spacing: 8) {
+                    Label(notice, systemImage: "questionmark.circle")
+                        .font(Theme.secondary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(Theme.secondaryEmphasis)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Lists these credits, to set their type")
+        }
+    }
+
+    /// Large label and figures first, then the other one, smaller; one pair per currency (labels: Q2).
+    private var figures: some View {
+        let large = netFirst ? Self.netLabel : Self.grossLabel
+        let small = netFirst ? Self.grossLabel : Self.netLabel
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(large)
+                .font(Theme.cardTitle)
+                .foregroundStyle(Theme.textSecondary)
+            ForEach(worth) { pair in
+                AmountRow(total: netFirst ? pair.net : pair.gross)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(small)
+                    .font(Theme.secondary)
+                    .foregroundStyle(Theme.textSecondary)
+                ForEach(worth) { pair in
+                    let total = netFirst ? pair.gross : pair.net
+                    Text(total.text)
+                        .font(Theme.amountSecondary)
+                        .monospacedDigit()
+                        .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -204,7 +344,7 @@ private struct AmountRow: View {
             }
             if let qualifier = total.qualifier {
                 Text(qualifier)
-                    .font(.footnote)
+                    .font(Theme.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -214,7 +354,7 @@ private struct AmountRow: View {
     /// `fitsWidth: true` reports the natural width so `ViewThatFits` can reject a style that is too wide.
     private func amount(_ style: Font.TextStyle, fitsWidth: Bool = true) -> some View {
         Text(total.amountText)
-            .font(Theme.title(style))
+            .font(Theme.amount(style))
             .monospacedDigit()
             .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
             .lineLimit(1)
@@ -224,6 +364,7 @@ private struct AmountRow: View {
 
 private struct AttentionCard: View {
     let presentation: SummaryPresentation
+    let pending: PendingBankAdd
     private var problems: [ConnectionProblem] { presentation.problems }
 
     /// `clock` promises a retry: only `.retry` gets it; `.other` (not supported, unknown) has none to promise.
@@ -238,24 +379,53 @@ private struct AttentionCard: View {
     var body: some View {
         Card {
             Text("Accounts and connections")
-                .font(.headline)
+                .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
             Text(presentation.accounts == 1 ? "1 account" : "\(presentation.accounts) accounts")
-                .font(.subheadline)
+                .font(Theme.secondary)
                 .foregroundStyle(Theme.text)
+            // A bank just added that the backend does not list yet (#109), shared with the Banks screen.
+            if pending.entry != nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    Text("Adding your bank…")
+                        .font(Theme.bodyEmphasis)
+                        .foregroundStyle(Theme.text)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            // Connections the backend is syncing now (#109): a loading animation and the same words as on Banks.
+            ForEach(presentation.syncing) { item in
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(Theme.bodyEmphasis)
+                            .foregroundStyle(Theme.text)
+                        Text(item.status.text)
+                            .font(Theme.secondary)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             if problems.isEmpty {
-                Label("All connections are up to date.", systemImage: "checkmark.circle")
-                    .foregroundStyle(Theme.positive)
+                if presentation.syncing.isEmpty && pending.entry == nil {
+                    Label("All connections are up to date.", systemImage: "checkmark.circle")
+                        .foregroundStyle(Theme.positive)
+                }
             } else {
                 ForEach(problems) { problem in
                     let needsUser = problem.status.kind == .userAction
                     VStack(alignment: .leading, spacing: 4) {
                         Label(problem.name, systemImage: icon(for: problem.status.kind))
-                            .font(.body.weight(.semibold))
+                            .font(Theme.bodyEmphasis)
                             .foregroundStyle(needsUser ? Theme.warning : Theme.textSecondary)
                         // Words only: the raw Powens code stays in the VoiceOver hint (#84).
                         Text(problem.status.text)
-                            .font(.footnote)
+                            .font(Theme.secondary)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
@@ -276,13 +446,30 @@ private struct AttentionCard: View {
     }
 }
 
-/// The two screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
+/// The screens the summary opens. Rows keep a 44 pt target and wrap at large Dynamic Type sizes.
 private struct BrowseCard: View {
+    /// False on a backend without the user data (#38).
+    let showsSpending: Bool
+    /// False on a backend without the balance history endpoint (#16).
+    let showsHistory: Bool
+    /// One width for every icon, so the titles start at the same x; follows Dynamic Type like the text beside it.
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 24.0
+
     var body: some View {
         Card {
             link("Accounts", systemImage: "list.bullet.rectangle", .accounts)
             Divider()
             link("Banks", systemImage: "building.columns", .banks)
+            Divider()
+            if showsSpending {
+                link("Spending", systemImage: "creditcard", .spending)
+                Divider()
+            }
+            link("Investments", systemImage: "chart.pie", .investments)
+            if showsHistory {
+                Divider()
+                link("Net worth history", systemImage: "chart.line.uptrend.xyaxis", .history)
+            }
         }
     }
 
@@ -291,11 +478,15 @@ private struct BrowseCard: View {
     {
         NavigationLink(value: destination) {
             HStack {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(Theme.text)
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: systemImage).frame(width: iconWidth)
+                }
+                .foregroundStyle(Theme.text)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
+                    .font(Theme.secondaryEmphasis)
                     .foregroundStyle(Theme.textSecondary)
                     .accessibilityHidden(true)
             }
@@ -328,7 +519,7 @@ private struct Banner: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 8) {
                 Label(text, systemImage: systemImage)
-                    .font(.callout)
+                    .font(Theme.body)
                     .foregroundStyle(Theme.text)
                 if let action {
                     Button(action.title, action: action.run).buttonStyle(.bordered)
@@ -355,8 +546,8 @@ private struct EmptyState: View {
     var body: some View {
         VStack(spacing: 16) {
             CerneMark().frame(width: 120, height: 120)
-            Text(title).font(Theme.title(.title2)).foregroundStyle(Theme.text)
-            Text(text).font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+            Text(title).font(Theme.screenTitle).foregroundStyle(Theme.text)
+            Text(text).font(Theme.body).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)

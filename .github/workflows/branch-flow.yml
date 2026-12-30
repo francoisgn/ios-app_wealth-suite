@@ -1,0 +1,31 @@
+name: Branch flow
+
+# Guardrail of model A (CLAUDE.md › Branches, .harness/docs/BRANCHING-RELEASE.md §Model A): beta only receives develop
+# (promotion) or a hotfix/* branch, master only receives beta (promotion) or a hotfix/* branch. PRs to develop are
+# not checked here. Same flow as the harness pr-hygiene input `flow: "beta:develop beta:hotfix/* master:beta
+# master:hotfix/*"`, kept local because the harness workflows are not vendored (AGENTS.md › Harness overrides).
+on:
+  pull_request:
+    branches: [beta, master]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Allowed source branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the base ← head pair
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          case "$BASE:$HEAD" in
+            beta:develop | beta:hotfix/* | master:beta | master:hotfix/*)
+              echo "OK: $HEAD → $BASE" ;;
+            *)
+              echo "::error::$HEAD → $BASE is not allowed. Flow: develop → beta → master; hotfix/* (from master) → master, then carried master → beta → develop (docs/DELIVERY.md)."
+              exit 1 ;;
+          esac

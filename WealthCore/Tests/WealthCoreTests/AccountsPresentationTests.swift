@@ -6,12 +6,13 @@ import Testing
 /// Accounts built from the backend's JSON shape (`GET /api/accounts`), values invented.
 func makeAccount(
     _ id: Int, _ name: String?, type: String?, balance: String?, currency: String? = "EUR",
-    bank: String? = "Banque Exemple", disabled: Bool = false
+    bank: String? = "Banque Exemple", disabled: Bool = false, connection: Int? = nil, display: Bool? = nil
 ) throws -> Account {
     func json(_ value: String?) -> String { value.map { "\"\($0)\"" } ?? "null" }
     let text = """
         {"id": \(id), "name": \(json(name)), "type": \(json(type)), "balance": \(balance ?? "null"),
-         "currency": \(json(currency)), "connector": \(json(bank)), "disabled": \(disabled)}
+         "currency": \(json(currency)), "connector": \(json(bank)), "disabled": \(disabled),
+         "id_connection": \(connection.map(String.init) ?? "null"), "display": \(display.map(String.init) ?? "null")}
         """
     return try JSONDecoder().decode(Account.self, from: Data(text.utf8))
 }

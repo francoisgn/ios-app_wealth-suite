@@ -24,8 +24,24 @@ public struct SummaryPresentation: Equatable, Sendable {
         static let unknownQualifier = "unknown currency"
     }
 
+    /// Gross worth and net worth excluding mortgages of one currency (#132).
+    public struct WorthPair: Equatable, Sendable, Identifiable {
+        public let gross: Total
+        public let net: Total
+        public var id: String { gross.currency }
+    }
+
     /// Known currencies by code, then the unknown one.
     public let totals: [Total]
+    /// One gross / net pair per currency, in the order of `totals`; empty when the totals are the backend's (summary
+    /// only: the gross worth needs the accounts).
+    public let worth: [WorthPair]
+    /// The tile can swap its large and small figures: only when there is a pair to swap.
+    public var canSwapWorth: Bool { !worth.isEmpty }
+    /// Said under the pair when a credit of unknown type was deducted (Q1 on #132); nil otherwise.
+    public let unknownCreditNotice: String?
+    /// The credits that line is about, by name: the list it opens (#143).
+    public let unknownCredits: [AccountsPresentation.Row]
     public let accounts: Int
     public let lastWebhookAt: Date?
     /// Connections the user has to repair, in backend order (`Connection.needsAttention`, rule to confirm in #3).
@@ -33,6 +49,8 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// Every connection with a state, in words (`Connection.status`): those the user must act on and those that
     /// wait or retry.
     public let problems: [ConnectionProblem]
+    /// Connections the backend is syncing now (#109), in backend order. Independent of `problems` and `attention`: a connection can be in both.
+    public let syncing: [ConnectionSyncing]
 
     /// The backend has not received any webhook yet (`last_webhook_at` is null): the first bank sync is pending.
     /// A date the app cannot parse still counts as received, so the totals are never hidden by a format change.
@@ -43,7 +61,8 @@ public struct SummaryPresentation: Equatable, Sendable {
     public let totalsNotice: String?
 
     public init(_ summary: Summary, locale: Locale) {
-        self.init(summary, netWorth: summary.netWorth, accounts: summary.accounts, notice: nil, locale: locale)
+        self.init(
+            summary, netWorth: summary.netWorth, accounts: summary.accounts, notice: nil, split: nil, locale: locale)
     }
 
     /// `/api/summary` answered but `/api/accounts` did not and none are cached (docs/DECISIONS.md ›
@@ -52,7 +71,7 @@ public struct SummaryPresentation: Equatable, Sendable {
     public init(accountsUnavailable summary: Summary, locale: Locale) {
         self.init(
             summary, netWorth: summary.netWorth, accounts: summary.accounts, notice: Self.accountsUnavailableNotice,
-            locale: locale)
+            split: nil, locale: locale)
     }
 
     static let accountsUnavailableNotice =
@@ -62,15 +81,27 @@ public struct SummaryPresentation: Equatable, Sendable {
     /// The local-first screen (docs/DECISIONS.md › suite.architecture): the totals and the account count come from
     /// the accounts the phone holds, `summary` gives the connections and the last webhook time only.
     public init(_ summary: Summary, totals: AccountTotals, locale: Locale) {
-        self.init(summary, netWorth: totals.netWorth, accounts: totals.accounts, notice: nil, locale: locale)
+        self.init(
+            summary, netWorth: totals.netWorth, accounts: totals.accounts, notice: nil, split: totals, locale: locale)
     }
 
-    private init(
-        _ summary: Summary, netWorth: [String: Decimal], accounts: Int, notice: String?, locale: Locale
-    ) {
-        totalsNotice = notice
-        totals =
-            netWorth
+    static let unknownCreditText = "A credit of unknown type is deducted from the net worth."
+
+    /// The tile's pairs, shared by the summary and the All tab of the accounts (#140), so both show the same figures.
+    static func worth(_ split: AccountTotals, _ locale: Locale) -> [WorthPair] {
+        let nets = Dictionary(
+            uniqueKeysWithValues: sortedTotals(split.netExcludingMortgage, locale).map { ($0.currency, $0) })
+        return sortedTotals(split.gross, locale).compactMap { gross in
+            nets[gross.currency].map { WorthPair(gross: gross, net: $0) }
+        }
+    }
+
+    static func unknownCreditNotice(_ split: AccountTotals) -> String? {
+        split.hasCreditOfUnknownType ? unknownCreditText : nil
+    }
+
+    private static func sortedTotals(_ amounts: [String: Decimal], _ locale: Locale) -> [Total] {
+        amounts
             .map { code, amount in
                 let isUnknown = code == Total.unknownCurrency
                 return Total(
@@ -80,10 +111,32 @@ public struct SummaryPresentation: Equatable, Sendable {
             .sorted { a, b in
                 a.isKnownCurrency != b.isKnownCurrency ? a.isKnownCurrency : a.currency < b.currency
             }
+    }
+
+    private init(
+        _ summary: Summary, netWorth: [String: Decimal], accounts: Int, notice: String?, split: AccountTotals?,
+        locale: Locale
+    ) {
+        totalsNotice = notice
+        totals = Self.sortedTotals(netWorth, locale)
+        if let split {
+            worth = Self.worth(split, locale)
+            unknownCreditNotice = Self.unknownCreditNotice(split)
+            unknownCredits = AccountsPresentation.unknownCredits(split, locale)
+        } else {
+            worth = []
+            unknownCreditNotice = nil
+            unknownCredits = []
+        }
         self.accounts = accounts
         lastWebhookAt = summary.lastWebhookAt.flatMap(BackendDate.parse)
         isWaitingFirstSync = summary.lastWebhookAt == nil
         attention = summary.connections.filter(\.needsAttention)
+        syncing = summary.connections.compactMap { connection in
+            connection.syncStatus.map {
+                ConnectionSyncing(id: connection.id, name: connection.connector ?? "Bank #\(connection.id)", status: $0)
+            }
+        }
         problems = summary.connections.compactMap { connection in
             connection.status.map {
                 ConnectionProblem(id: connection.id, name: connection.connector ?? "Bank #\(connection.id)", status: $0)

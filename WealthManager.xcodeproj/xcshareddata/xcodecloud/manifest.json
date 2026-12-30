@@ -1,0 +1,9 @@
+{
+  "id" : "4374917f-c8d8-495f-a121-60bc2343adff",
+  "targets" : [
+    {
+      "id" : "2ccda4f1-cdd4-4f3a-8a3b-ee793f72a5b2",
+      "name" : "WealthManager"
+    }
+  ]
+}

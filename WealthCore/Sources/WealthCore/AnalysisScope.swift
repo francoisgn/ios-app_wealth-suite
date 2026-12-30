@@ -9,7 +9,8 @@ import Foundation
 /// Stored as user data, so its JSON form is a contract:
 /// `{"version": 1, "period": {"kind": "currentMonth" | "thisYear"} | {"kind": "lastMonths", "count": 6}
 /// | {"kind": "custom", "from": "YYYY-MM", "through": "YYYY-MM"}, "accounts": {"kind": "all"}
-/// | {"kind": "categories", "categories": ["pea"]} | {"kind": "accounts", "ids": [1, 2]}}`.
+/// | {"kind": "categories", "categories": ["pea"]} | {"kind": "accounts", "ids": [1, 2]}
+/// | {"kind": "withoutInvestments", "included": [3], "excluded": [2]}}`.
 /// Decoding never fails on a part it does not understand (written by a later version, or damaged): that part alone
 /// comes back as its default, so a stored scope stays readable.
 public struct AnalysisScope: Codable, Equatable, Sendable {
@@ -49,6 +50,9 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         case categories(Set<Envelope>)
         /// Account ids (`id` of `/api/accounts`).
         case accounts(Set<Int>)
+        /// All but the investment accounts (`Envelope.isInvestment`), with the user's exceptions, by account id. Unlike
+        /// a list, it says what happens to an account that appears later: it follows the default.
+        case withoutInvestments(included: Set<Int> = [], excluded: Set<Int> = [])
     }
 
     /// Why the settings sheet refuses to close with this scope.
@@ -143,6 +147,12 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
             if chosen.isEmpty { return [] }
             let left = chosen.intersection(everything)
             return left.isEmpty ? everything : left
+        case .withoutInvestments(let included, let excluded):
+            return Set(
+                enabled.filter { account in
+                    included.contains(account.id)
+                        || !excluded.contains(account.id) && !category(account).isInvestment
+                }.map(\.id))
         }
     }
 
@@ -158,7 +168,7 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
     }
 
     /// Turns one account's switch on or off. The selection becomes a list of accounts, or `all` when every account
-    /// is on; an id that is not an enabled account changes nothing. Switching the last one off is allowed here and
+    /// is on (`withoutInvestments` keeps its kind, and the exception); an id that is not an enabled account changes nothing. Switching the last one off is allowed here and
     /// reported by `problem`.
     public mutating func setAccount(
         _ id: Int, included: Bool, among all: [Account],
@@ -166,6 +176,15 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
     ) {
         let everything = Set(all.filter { !$0.disabled }.map(\.id))
         guard everything.contains(id) else { return }
+        if case .withoutInvestments(var with, var without) = accounts {
+            // Only what differs from the default is kept.
+            with.remove(id)
+            without.remove(id)
+            let byDefault = all.first { $0.id == id }.map { !category($0).isInvestment } ?? true
+            if included != byDefault { if included { with.insert(id) } else { without.insert(id) } }
+            accounts = .withoutInvestments(included: with, excluded: without)
+            return
+        }
         var chosen = accountIDs(among: all, category: category)
         if included { chosen.insert(id) } else { chosen.remove(id) }
         accounts = chosen == everything ? .all : .accounts(chosen)
@@ -244,6 +263,22 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
         /// Raw values, so that a category added by a later version does not make the others unreadable.
         var categories: [String]?
         var ids: [Int]?
+        var included: [Int]?
+        var excluded: [Int]?
+
+        private enum CodingKeys: String, CodingKey {
+            case kind, categories, ids, included, excluded
+        }
+
+        /// The two lists of exceptions are read one by one: a damaged one does not lose the other.
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try c.decode(String.self, forKey: .kind)
+            categories = try c.decodeIfPresent([String].self, forKey: .categories)
+            ids = try c.decodeIfPresent([Int].self, forKey: .ids)
+            included = try? c.decodeIfPresent([Int].self, forKey: .included)
+            excluded = try? c.decodeIfPresent([Int].self, forKey: .excluded)
+        }
 
         init(_ selection: Selection) {
             switch selection {
@@ -254,6 +289,10 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
             case .accounts(let chosen):
                 kind = "accounts"
                 ids = chosen.sorted()
+            case .withoutInvestments(let with, let without):
+                kind = "withoutInvestments"
+                included = with.sorted()
+                excluded = without.sorted()
             }
         }
 
@@ -268,6 +307,8 @@ public struct AnalysisScope: Codable, Equatable, Sendable {
             case "accounts":
                 guard let ids, !ids.isEmpty else { return nil }
                 return .accounts(Set(ids))
+            case "withoutInvestments":
+                return .withoutInvestments(included: Set(included ?? []), excluded: Set(excluded ?? []))
             default: return nil
             }
         }

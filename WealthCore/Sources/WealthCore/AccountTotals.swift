@@ -9,16 +9,51 @@ public struct AccountTotals: Equatable, Sendable {
     public let netWorth: [String: Decimal]
     /// Number of enabled accounts.
     public let accounts: Int
+    /// Gross worth per currency (#132, docs/DECISIONS.md › networth.gross): the balances of the enabled accounts that
+    /// are not liabilities (`AccountKind`), with their sign (an overdraft lowers it). A currency held only in debts
+    /// is listed at 0.
+    public let gross: [String: Decimal]
+    /// Net worth excluding mortgages per currency (#132, networth.excl-mortgage): `gross` minus the absolute balance
+    /// (networth.liabilities: the sign is not trusted) of every liability that is not a mortgage: by the user's type
+    /// when set (#143), else by the bank's (`Account.bankCreditType`).
+    public let netExcludingMortgage: [String: Decimal]
+    /// A deducted credit that could be a mortgage: a `loan` account with no loan type, or a loan type that is the
+    /// generic `loan` or not in the Powens list, and no type set by the user; the screen says so (Q1 on #132, widened on 2026-12-19).
+    public var hasCreditOfUnknownType: Bool { !creditsOfUnknownType.isEmpty }
+    /// Those credits, in the order of the rows: the list behind the line (#143).
+    let creditsOfUnknownType: [Account]
 
-    public init(_ rows: [Account]) {
+    /// - Parameter creditTypes: the types the user set, by account id (`UserDataModel.creditTypes`): each wins over the
+    ///   bank's. One on an account that is not a credit is ignored.
+    public init(_ rows: [Account], creditTypes: [Int: CreditType] = [:]) {
         let enabled = rows.filter { !$0.disabled }
         var sums: [String: Decimal] = [:]
+        var gross: [String: Decimal] = [:]
+        var net: [String: Decimal] = [:]
+        var unknownType: [Account] = []
         for account in enabled {
             let code = account.currency.flatMap { $0.isEmpty ? nil : $0 } ?? SummaryPresentation.Total.unknownCurrency
-            sums[code, default: 0] += account.balance ?? 0
+            let balance = account.balance ?? 0
+            sums[code, default: 0] += balance
+            gross[code, default: 0] += 0
+            net[code, default: 0] += 0
+            guard AccountKind(powensType: account.type) == .liability else {
+                gross[code, default: 0] += balance
+                net[code, default: 0] += balance
+                continue
+            }
+            // The user's type wins over the bank's (networth.loan-type-override, #143).
+            let type = creditTypes[account.id] ?? account.bankCreditType
+            if type == .mortgage { continue }
+            net[code, default: 0] -= abs(balance)
+            // Flagged: a credit that could be a mortgage (operator, 2026-12-19, answer A; `Account.bankCreditType`).
+            if type == nil { unknownType.append(account) }
         }
         netWorth = sums
         accounts = enabled.count
+        self.gross = gross
+        netExcludingMortgage = net
+        creditsOfUnknownType = unknownType
     }
 
     /// Production consistency check against `/api/summary`: same account count, same currencies, same totals to

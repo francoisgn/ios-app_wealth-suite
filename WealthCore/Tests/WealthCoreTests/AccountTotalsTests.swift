@@ -185,7 +185,9 @@ struct AccountTotalsTests {
         #expect(p.lastWebhookAt != nil && !p.isWaitingFirstSync)
     }
 
-    @Test("same accounts on both sides: the screen is the one built from /api/summary alone")
+    @Test(
+        "same accounts on both sides: the screen is the one built from /api/summary alone, plus the gross / net pair (#132)"
+    )
     func presentationUnchanged() throws {
         let today = try #require(LocalDay(year: 2026, month: 12, day: 9))
         let backend = SyntheticBackend(today: today, connectionNeedingAttention: true)
@@ -194,6 +196,11 @@ struct AccountTotalsTests {
         let t = AccountTotals(rows.accounts)
         let locale = Locale(identifier: "fr_FR")
         #expect(t.matches(s))
-        #expect(SummaryPresentation(s, totals: t, locale: locale) == SummaryPresentation(s, locale: locale))
+        let fromAccounts = SummaryPresentation(s, totals: t, locale: locale)
+        let fromSummary = SummaryPresentation(s, locale: locale)
+        #expect(fromAccounts.totals == fromSummary.totals && fromAccounts.accounts == fromSummary.accounts)
+        #expect(fromAccounts.problems == fromSummary.problems && fromAccounts.attention == fromSummary.attention)
+        #expect(fromAccounts.lastWebhookAt == fromSummary.lastWebhookAt && fromAccounts.totalsNotice == nil)
+        #expect(!fromAccounts.worth.isEmpty && fromSummary.worth.isEmpty)
     }
 }

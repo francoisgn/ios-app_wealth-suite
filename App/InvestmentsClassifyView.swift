@@ -76,7 +76,7 @@ struct ClassificationChip: View {
             Text(title).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(Theme.textSecondary)
         }
-        .font(.footnote.weight(needsAction ? .semibold : .regular))
+        .font(needsAction ? Theme.secondaryEmphasis : Theme.secondary)
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -175,7 +175,7 @@ struct InvestmentsClassifyView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).foregroundStyle(Theme.text)
             if let detail {
-                Text(detail).font(.footnote).foregroundStyle(Theme.textSecondary)
+                Text(detail).font(Theme.secondary).foregroundStyle(Theme.textSecondary)
             }
         }
     }

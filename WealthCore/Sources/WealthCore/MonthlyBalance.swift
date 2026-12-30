@@ -114,8 +114,38 @@ public enum MonthlyBalance {
     public static func report(
         transactions: [BankTransaction], accounts: Set<Int>, from: MonthKey, through: MonthKey, today: LocalDay
     ) -> MonthlyBalanceReport {
-        let rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
-        let transfers = pairTransfers(rows)
+        Ledger(transactions: transactions, accounts: accounts).report(from: from, through: through, today: today)
+    }
+
+    /// The transactions of some accounts, read and paired once: what counts and the balance of any period come from
+    /// it without pairing the transfers again, the costly part.
+    struct Ledger: Sendable {
+        private let rows: [Row]
+        private let transfers: Set<Int>
+        /// The account of the other leg of each paired transaction, by transaction id.
+        let otherAccounts: [Int: Int]
+
+        init(transactions: [BankTransaction], accounts: Set<Int>) {
+            rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
+            otherAccounts = pairTransfers(rows)
+            transfers = Set(otherAccounts.keys)
+        }
+
+        /// `MonthlyBalance.counted`.
+        var counted: [Counted] {
+            rows.filter { counts($0, transfers: transfers) }.map {
+                Counted(transaction: $0.transaction, day: $0.day, value: $0.value)
+            }
+        }
+
+        func report(from: MonthKey, through: MonthKey, today: LocalDay) -> MonthlyBalanceReport {
+            MonthlyBalance.report(rows, transfers: transfers, from: from, through: through, today: today)
+        }
+    }
+
+    private static func report(
+        _ rows: [Row], transfers: Set<Int>, from: MonthKey, through: MonthKey, today: LocalDay
+    ) -> MonthlyBalanceReport {
         let current = MonthKey(today)
         let last = min(through, current)
 
@@ -169,11 +199,7 @@ public enum MonthlyBalance {
     /// out; those without an account, a valid date or a value ignored). Transfers are paired over everything given,
     /// so a transfer across a month boundary is left out of both months: filter by month afterwards, not before.
     public static func counted(transactions: [BankTransaction], accounts: Set<Int>) -> [Counted] {
-        let rows = transactions.compactMap(Row.init).filter { accounts.contains($0.account) }
-        let transfers = pairTransfers(rows)
-        return rows.filter { counts($0, transfers: transfers) }.map {
-            Counted(transaction: $0.transaction, day: $0.day, value: $0.value)
-        }
+        Ledger(transactions: transactions, accounts: accounts).counted
     }
 
     /// Whether a row enters income or spending (`docs/DECISIONS.md` › balance.transfer-window, balance.deferred-card).
@@ -202,7 +228,7 @@ public enum MonthlyBalance {
     }
 
     /// A usable transaction of the scope.
-    private struct Row {
+    private struct Row: Sendable {
         let id: Int
         let account: Int
         let day: LocalDay
@@ -232,7 +258,8 @@ public enum MonthlyBalance {
     /// Pairs debits and credits of the same amount, on two different accounts, at most `transferWindowDays` apart,
     /// one to one: the closest in time first, then the earlier debit, then the lower ids. Greedy, so deterministic
     /// but not a maximum matching: in a chain of same-amount legs a few days apart, a leg can stay unpaired.
-    private static func pairTransfers(_ rows: [Row]) -> Set<Int> {
+    /// - Returns: for each paired transaction, the account of the other leg.
+    private static func pairTransfers(_ rows: [Row]) -> [Int: Int] {
         let debits = rows.filter { $0.value < 0 }
         let credits = rows.filter { $0.value > 0 }
         var creditsByKey: [AmountDay: [Row]] = [:]
@@ -255,11 +282,10 @@ public enum MonthlyBalance {
         candidates.sort {
             ($0.gap, $0.debit.day, $0.debit.id, $0.credit.id) < ($1.gap, $1.debit.day, $1.debit.id, $1.credit.id)
         }
-        var paired: Set<Int> = []
-        for candidate in candidates where !paired.contains(candidate.debit.id) && !paired.contains(candidate.credit.id)
-        {
-            paired.insert(candidate.debit.id)
-            paired.insert(candidate.credit.id)
+        var paired: [Int: Int] = [:]
+        for candidate in candidates where paired[candidate.debit.id] == nil && paired[candidate.credit.id] == nil {
+            paired[candidate.debit.id] = candidate.credit.account
+            paired[candidate.credit.id] = candidate.debit.account
         }
         return paired
     }

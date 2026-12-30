@@ -17,8 +17,8 @@ Skills: `/intent`, `/lot-start`, `/lot-finish`, `/local-check`, `/review-round`,
 
 ## The project
 iPhone app of the Personal wealth suite: a thin SwiftUI client of the self-hosted backend
-([ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend)). It reads `/api/*` over
-mTLS with a client certificate it imports itself (`.p12`), and opens the Powens webview the backend prepares. It
+([ios-app_wealth-suite_backend](https://github.com/francoisgn/ios-app_wealth-suite_backend)). It calls `/api/*` (reads,
+plus the sync and bank-connection actions) over mTLS with a client certificate it imports itself (`.p12`), and opens the Powens webview the backend prepares. It
 never holds a bank credential, the Powens `client_secret` or the Powens user token. Details: README.md.
 
 ## Build and tests
@@ -30,8 +30,9 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - iOS-only code (`#if os(iOS)`, `KeychainIdentity.swift`, `URLSessionTransport.swift`) is compiled by neither `swift test` on Linux nor on
   macOS. On the Mac: `cd WealthCore && xcodebuild build -scheme WealthCore -destination 'generic/platform=iOS Simulator'
   CODE_SIGNING_ALLOWED=NO`.
-- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, gitleaks, markdownlint) + `swift format lint --strict`
-  + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on ready-for-review PRs or the `ci: full` label.
+- Linux CI = `pre-commit run --all-files` (actionlint, zizmor, markdownlint; gitleaks runs in the `secrets` job) +
+  `swift format lint --strict` + `swift test` in WealthCore. macOS CI (`app` job) = unsigned `xcodebuild build`, on
+  ready-for-review PRs or the `ci: full` label. Nothing runs on a draft (Branches and CI below).
 - Formatting: swift-format only (`.swift-format`, 4 spaces, 120 columns), no SwiftLint (`docs/DECISIONS.md`).
 
 ## Project conventions
@@ -42,21 +43,69 @@ never holds a bank credential, the Powens `client_secret` or the Powens user tok
 - **Secrets**: the `.p12` and its password go to the iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`);
   never in `UserDefaults`, files, logs or screenshots. No bank data in logs or analytics (there are no analytics).
 - **On-device data**: bounded cache only (`docs/DECISIONS.md` › app.cache: totals, accounts, 13 months of transactions),
-  complete Data Protection, excluded from backups, wiped with the certificate; offline edits queue (#18).
+  complete Data Protection, excluded from backups, wiped with the certificate (the user's investment classifications stay, #32); offline edits
+  queue (#18); the accounts counted in the spending (`spending-scope.json`, account ids only, #37): same protection,
+  wiped with the certificate, kept on a new backend address.
+  The user's own data (#111): a mirror of `/api/user-data`, wiped with the certificate and on a new backend address,
+  and the queue of unsent edits, wiped with the certificate only: after an address change they are held, never sent
+  until the user says so. An unsent edit leaves the queue without being saved only when the backend refuses it, or
+  refuses its request while it accepts other edits; a backend that refuses everything empties no queue.
 - **Public repository**: no backend hostname, IP or certificate in git; the backend URL is entered at first launch or
   in a git-ignored `*.local.xcconfig`
-  (`Config/Signing.local.xcconfig` holds the signing team; a `DEVELOPMENT_TEAM` in `project.pbxproj` is refused by
-  pre-commit).
+  (the published app's team `6CG7VUW5Q9` is in `Config/Signing.xcconfig` for Xcode Cloud, overridable in the git-ignored
+  `Config/Signing.local.xcconfig`; a `DEVELOPMENT_TEAM` in `project.pbxproj` is refused by pre-commit).
 - Signing: `xcodebuild` in scripts and CI never signs (`CODE_SIGNING_ALLOWED=NO`); release signing is done by the
   operator on the Mac (`.harness/scripts/xcodebuild-signing.py`).
 - Redirect URI of the Powens webview: `patrimoine://powens-callback` (registered in the Powens console).
 
 ## Branches and CI
-Model B: single integration branch `main` (protected, PR only, the operator merges; still named `master` until the
-operator renames it, CI triggers on both). CI: `.github/workflows/ci.yml`
-(pre-commit, gitleaks full history, `wealthcore` = swift-format + `swift test` in the Swift image, `app` = macOS build
-via `app-build.yml`, after the Linux jobs, on "Ready for review" or the `ci: full` label on a draft, skipped when
-neither the app nor WealthCore changed, CI-BUDGET.md §2).
+Model A (`.harness/docs/BRANCHING-RELEASE.md` §Model A, `docs/DECISIONS.md` › `branch.model`, since 2026-12-11):
+
+```text
+feat/*, fix/*, chore/*, docs/*, lot/*, dependabot/* ──PR (squash)──▶ develop ──PR (merge commit)──▶ beta ──PR (merge commit)──▶ master
+                                                    integration, default        TestFlight            App Store
+hotfix/* (from master) ──PR──▶ master, then the same hotfix/* branch ──PR──▶ beta and ──PR──▶ develop
+```
+
+- Work branches start from an up-to-date `origin/develop` and open their PR to **`develop`** (default branch).
+  `develop` is also where the operator makes quick builds sent from Xcode.
+- **Never work on `beta` or `master`**: `beta` only receives `develop`, `master` only receives `beta`, both by a
+  **merge commit** (never a squash) opened and merged by the operator; the only exception is `hotfix/*` from
+  `master` ([docs/DELIVERY.md](docs/DELIVERY.md) §5). `branch-flow.yml` refuses any other PR to `beta` or
+  `master`; towards `develop`, nothing is enforced automatically.
+- No direct push, force-push or deletion on `develop`, `beta`, `master`: rulesets versioned in
+  `.github/repo-settings.json` (`develop`: squash only, linear history, checks `scope`, `pre-commit`, `secrets`,
+  `wealthcore`, `dependency-review`, `codeql-actions`, `app / build` required; `beta`, `master`: merge
+  commit only, check `Allowed source branch` required; tags `v*`: no deletion, no update; admin bypass only through a
+  PR), applied by the operator with `.harness/scripts/repo-settings.py --apply`. Security settings the script does not
+  manage (private vulnerability reporting, Dependabot alerts and security updates, secret scanning, immutable releases)
+  are listed under `$security` in the same file and applied with `gh api`.
+- A merge into `beta` ships to TestFlight (Xcode Cloud workflow "TestFlight (beta)"); a merge into `master` will go
+  to the App Store once that step is wired: [docs/DELIVERY.md](docs/DELIVERY.md).
+
+CI (`.github/workflows/`, #114): checks run **once**, on the PR to `develop` when it is ready for review; a
+promotion is never re-tested.
+
+| Event | What runs |
+|---|---|
+| push to a work branch, draft PR | nothing (`scope` only, seconds); `ci: full` label on a draft = treated as ready |
+| PR to `develop` ready, or `hotfix/*` to `beta`/`master` | `ci.yml`: `scope` (live draft state, changed paths), `pre-commit`, `secrets` (gitleaks, full history), `wealthcore`, `dependency-review` (SCA, moderate+), `codeql-actions`; then on macOS, only if the app or WealthCore changed (otherwise reported as skipped): `app / build`, `codeql-swift` (off until the variable `CODEQL_SWIFT` is `true`, #116). `coderabbit-trigger.yml` asks CodeRabbit for a review (on becoming ready only) |
+| `converted_to_draft` | cancels the run in progress |
+| PR `develop` → `beta`, `beta` → `master` | `branch-flow.yml` only ("Allowed source branch") |
+| push to `develop` | CodeQL only (baseline of code scanning; Swift only if Swift code changed) |
+| push to `beta`, `master` | nothing on GitHub (Xcode Cloud) |
+| weekly | CodeQL + `secrets` (`ci.yml`), `scorecard.yml`, `pre-commit-autoupdate.yml`, Dependabot (`github-actions`, grouped) |
+
+A skipped job counts as green for a required check: a docs-only PR stays mergeable (`app` is called anyway and skips
+`build` inside, otherwise `app / build` would never report, #131); `scope` failing blocks the merge.
+CodeRabbit (`.coderabbit.yaml`): no drafts, base `develop`; its free tier skips automatic reviews below 10 stars, so
+`coderabbit-trigger.yml` posts `@coderabbitai review` once, when the PR becomes ready (opened ready, ready for review,
+reopened; not on pushes), with the owner's secret `CODERABBIT_TRIGGER_TOKEN` (CodeRabbit ignores github-actions[bot];
+no secret = skipped with a notice): one fine-grained token shared by the owner's public repositories that use the
+trigger, "Pull requests: read and write" only, kept in the owner's keychain (service `github-coderabbit-trigger`) and
+KeePass. After a fix push, ask again by hand if needed. The free tier allows about 1 review per hour (CodeRabbit's
+review footer): the allowance, like the chat-message limit, is shared by all the owner's repositories, and a request
+over it is dropped, not queued; ask again with `@coderabbitai review` after the time CodeRabbit gives.
 
 ## Project-specific labels
 `area: api-client` (networking, mTLS, backend contract), `area: ui` (SwiftUI screens).
