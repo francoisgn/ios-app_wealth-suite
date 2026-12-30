@@ -22,7 +22,7 @@
     /// Synthetic balance history for simulator screenshots and previews (`-fixtures` launch argument). Invented
     /// values only, no backend, no certificate, nothing written to disk. `-fixtureScenario <name>` picks the state:
     /// `history` (default: 14 months, two currencies), `startsToday`, `empty` (no observation yet), `unreachable`
-    /// (history on the phone, backend down).
+    /// (history on the phone, backend down), `lateLoan` (#170: 3 weeks, the loan first seen on the ninth day).
     enum NetWorthHistoryFixtures {
         @MainActor
         static func model(scenario: String) -> NetWorthHistoryModel {
@@ -30,6 +30,7 @@
             switch scenario {
             case "startsToday": rows = history(days: 0)
             case "empty": rows = []
+            case "lateLoan": rows = lateLoan
             default: rows = history(days: 425)
             }
             let store = InMemoryBalanceHistoryStore(
@@ -39,6 +40,20 @@
             let client = APIClient(
                 baseURL: url, transport: FixtureHistoryTransport(scenario: scenario, rows: rows), hasIdentity: { true })
             return NetWorthHistoryModel(client: client, store: store)
+        }
+
+        private static var lateLoan: [BalanceObservation] {
+            func row(_ seq: Int, _ account: Int, daysAgo: Int, _ balance: Decimal, _ type: String) -> BalanceObservation
+            {
+                BalanceObservation(
+                    seq: seq, idAccount: account,
+                    observedAt: Date.now.addingTimeInterval(-Double(daysAgo) * 86_400 - 60).formatted(.iso8601),
+                    balance: balance, currency: "EUR", type: type, disabled: false)
+            }
+            return [
+                row(1, 1, daysAgo: 20, 52_000, "livret_a"), row(2, 2, daysAgo: 12, -18_000, "loan"),
+                row(3, 1, daysAgo: 5, 52_600, "livret_a"),
+            ]
         }
 
         /// A household followed for `days` days up to now: accounts in euros (cash, savings, securities, a loan

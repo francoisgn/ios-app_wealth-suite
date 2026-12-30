@@ -113,6 +113,11 @@ struct NetWorthHistoryView: View {
             if history.hasChart {
                 chart(history)
                     .frame(height: chartHeight)
+                if let notice = history.estimatedNotice {
+                    Label(notice, systemImage: "info.circle")
+                        .font(Theme.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                }
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "chart.line.uptrend.xyaxis")
@@ -187,19 +192,20 @@ struct NetWorthHistoryView: View {
 
     // MARK: - Chart
 
-    /// One series, so no legend: a 2 pt line in the accent colour on a quiet grid, the last day marked, and a
-    /// rule with the day's figure while the chart is scrubbed.
+    /// One figure, so no legend: a 2 pt line in the accent colour on a quiet grid, dashed over the estimated days (#170),
+    /// the last day marked, and a rule with the day's figure while the chart is scrubbed. The axis spans the range picked,
+    /// even with less data.
     private func chart(_ history: NetWorthHistory) -> some View {
         let selected = selectedDate.flatMap { nearest(to: $0, in: history.points) }
+        let segments = CurveSegments(history.points, isEstimated: \.isEstimated)
         return Chart {
-            ForEach(history.points) { point in
-                LineMark(x: .value("Day", point.date), y: .value("Net worth", value(point.netWorth)))
-                    .interpolationMethod(.linear)
+            ForEach(segments.estimated) { point in
+                line(point, series: "Estimated", currency: history.currency)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [4, 5]))
+            }
+            ForEach(segments.observed) { point in
+                line(point, series: "Observed", currency: history.currency)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(Color.accentColor)
-                    // VoiceOver: the day and the amount in its currency, not the raw number of the plot.
-                    .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
-                    .accessibilityValue(HistoryFormat.amount(point.netWorth, currency: history.currency))
             }
             if let last = history.points.last, selected == nil {
                 PointMark(x: .value("Day", last.date), y: .value("Net worth", value(last.netWorth)))
@@ -231,6 +237,7 @@ struct NetWorthHistoryView: View {
                     .foregroundStyle(Color.accentColor)
             }
         }
+        .chartXScale(domain: history.domain)
         .chartYScale(domain: .automatic(includesZero: false))
         .chartXSelection(value: $selectedDate)
         .chartYAxis {
@@ -254,6 +261,18 @@ struct NetWorthHistoryView: View {
             }
         }
         .accessibilityLabel("Net worth in \(currencyName(history.currency)), \(history.changeCaption)")
+    }
+
+    private func line(_ point: NetWorthPoint, series: String, currency: String) -> some ChartContent {
+        LineMark(
+            x: .value("Day", point.date), y: .value("Net worth", value(point.netWorth)),
+            series: .value("Part", series)
+        )
+        .interpolationMethod(.linear)
+        .foregroundStyle(Color.accentColor)
+        // VoiceOver: the day and the amount in its currency, not the raw number of the plot.
+        .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
+        .accessibilityValue(HistoryFormat.amount(point.netWorth, currency: currency))
     }
 
     private func nearest(to date: Date, in points: [NetWorthPoint]) -> NetWorthPoint? {
