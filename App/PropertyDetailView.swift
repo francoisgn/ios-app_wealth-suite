@@ -163,7 +163,7 @@ private struct PropertyChart: View {
         LineMark(
             x: .value("Day", point.date), y: .value("Amount", value(point)), series: .value("Part", series)
         )
-        .interpolationMethod(isStepped ? .stepEnd : .linear)
+        .interpolationMethod(isStepped ? .stepStart : .linear)
         .foregroundStyle(Color.accentColor)
         .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
         .accessibilityValue(HistoryFormat.amount(point.amount, currency: currency))

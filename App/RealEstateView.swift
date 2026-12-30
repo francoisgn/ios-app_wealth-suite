@@ -73,6 +73,9 @@ struct RealEstateView: View {
         PropertyLine(label: "Price per m²", text: card.pricePerSquareMetreText)
         PropertyLine(label: "Unrealised gain", text: card.gainText, sign: card.gainSign)
         PropertyLine(label: "Gain per m²", text: card.gainPerSquareMetreText, sign: card.gainSign)
+        Text(PropertyCard.gainCaption)
+            .font(Theme.secondary)
+            .foregroundStyle(Theme.textSecondary)
         PropertyLine(label: "Equity", text: card.equityText)
         PropertyLine(label: "Capital repaid", text: card.repaidText)
         if let fraction = card.repaidFraction {

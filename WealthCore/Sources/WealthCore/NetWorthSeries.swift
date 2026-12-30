@@ -95,7 +95,7 @@ public enum NetWorthSeries {
     /// has no balance. Days are those of `timeZone`, so a day lasts 23 or 25 hours when the clocks change.
     /// A row whose `observed_at` cannot be read is left out.
     /// - Parameter carryingFirstBalanceBack: before it was first seen, an account counts at its first known balance and
-    ///   the day is marked as estimated (docs/DECISIONS.md › networth.first-seen, #170): connecting a bank is not a
+    ///   the day is marked as estimated (#170, default awaiting the operator's answer): connecting a bank is not a
     ///   gain nor a loss. False: it counts for nothing until then.
     public static func daily(
         _ rows: [BalanceObservation], through now: Date, timeZone: TimeZone, carryingFirstBalanceBack: Bool = true
