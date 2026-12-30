@@ -15,9 +15,13 @@ final class UserDataTransport: Transport, @unchecked Sendable {
     @Guarded var refusedBatches: [String: Int] = [:]
     /// Rewrites the reply to the edits, once the backend has applied them.
     @Guarded var rewriteEditsReply: ((String) -> String)?
+    /// Every edit is refused for this reason, nothing reaches the backend (one without the kind).
+    @Guarded var refusal: String?
     /// The edits reach the backend, then the reply is lost.
     @Guarded var losesEditsReply = false
     @Guarded var readError: APIError?
+    /// Thrown for `GET /api/user-data/history`.
+    @Guarded var historyError: APIError?
     @Guarded var readStatus: Int?
     /// The next reply to this path is held until `release()`; the backend has already handled the request.
     @Guarded var holdPath: String?
@@ -45,9 +49,14 @@ final class UserDataTransport: Transport, @unchecked Sendable {
             log.append("POST /api/edits \(ids)")
             if let editsError { throw editsError }
             if let editsStatus { return HTTPReply(status: editsStatus, body: Data()) }
+            if let reason = self.refusal {
+                let results = ids.map { EditResult(id: $0, status: "rejected", reason: reason) }
+                return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
+            }
             refusal = ids.compactMap { refusedBatches[$0] }.first
         } else {
             log.append("\(request.method) \(path)")
+            if path == "/api/user-data/history", let historyError { throw historyError }
             if path == "/api/user-data" {
                 if let readError { throw readError }
                 if let readStatus { return HTTPReply(status: readStatus, body: Data()) }

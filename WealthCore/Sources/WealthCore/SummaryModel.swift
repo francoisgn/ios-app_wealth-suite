@@ -48,6 +48,8 @@ public final class SummaryModel {
     private var shown: Summary?
     /// The types the user set on credits (#143).
     private var creditTypes: [Int: CreditType] = [:]
+    /// The user's properties (#144, #168).
+    private var properties = PropertyBook.empty
     /// When `accounts` were fetched, and when the summary was: the accounts are stale when they are older.
     private var accountsFetchedAt: Date?
     private var summaryFetchedAt: Date?
@@ -98,7 +100,9 @@ public final class SummaryModel {
     private func present() {
         presentation = shown.map { summary in
             accounts.map {
-                SummaryPresentation(summary, totals: AccountTotals($0, creditTypes: creditTypes), locale: locale)
+                SummaryPresentation(
+                    summary, totals: AccountTotals($0, creditTypes: creditTypes, properties: properties), locale: locale
+                )
             } ?? SummaryPresentation(accountsUnavailable: summary, locale: locale)
         }
     }
@@ -107,6 +111,13 @@ public final class SummaryModel {
     func apply(creditTypes types: [Int: CreditType]) {
         guard types != creditTypes else { return }
         creditTypes = types
+        present()
+    }
+
+    /// Takes the user's properties: the worth tile follows at once (#168).
+    func apply(properties book: PropertyBook) {
+        guard book != properties else { return }
+        properties = book
         present()
     }
 

@@ -24,19 +24,32 @@ public struct SummaryPresentation: Equatable, Sendable {
         static let unknownQualifier = "unknown currency"
     }
 
-    /// Gross worth and net worth excluding mortgages of one currency (#132).
-    public struct WorthPair: Equatable, Sendable, Identifiable {
+    /// The worth figures of one currency (#132, #168).
+    public struct Worth: Equatable, Sendable, Identifiable {
         public let gross: Total
+        /// Net worth excluding mortgages.
         public let net: Total
+        /// With the user's properties; both nil without a property, or when one cannot be read.
+        public let grossWithRealEstate: Total?
+        public let netWithRealEstate: Total?
         public var id: String { gross.currency }
+
+        public subscript(figure: WorthFigure) -> Total? {
+            switch figure {
+            case .gross: gross
+            case .net: net
+            case .grossWithRealEstate: grossWithRealEstate
+            case .netWithRealEstate: netWithRealEstate
+            }
+        }
     }
 
     /// Known currencies by code, then the unknown one.
     public let totals: [Total]
-    /// One gross / net pair per currency, in the order of `totals`; empty when the totals are the backend's (summary
+    /// One set of figures per currency, in the order of `totals`; empty when the totals are the backend's (summary
     /// only: the gross worth needs the accounts).
-    public let worth: [WorthPair]
-    /// The tile can swap its large and small figures: only when there is a pair to swap.
+    public let worth: [Worth]
+    /// The tile can change its large figure: only when there are figures to choose from.
     public var canSwapWorth: Bool { !worth.isEmpty }
     /// Said under the pair when a credit of unknown type was deducted (Q1 on #132); nil otherwise.
     public let unknownCreditNotice: String?
@@ -87,12 +100,20 @@ public struct SummaryPresentation: Equatable, Sendable {
 
     static let unknownCreditText = "A credit of unknown type is deducted from the net worth."
 
-    /// The tile's pairs, shared by the summary and the All tab of the accounts (#140), so both show the same figures.
-    static func worth(_ split: AccountTotals, _ locale: Locale) -> [WorthPair] {
-        let nets = Dictionary(
-            uniqueKeysWithValues: sortedTotals(split.netExcludingMortgage, locale).map { ($0.currency, $0) })
+    /// The tile's figures, shared by the summary and the All tab of the accounts (#140), so both show the same figures.
+    static func worth(_ split: AccountTotals, _ locale: Locale) -> [Worth] {
+        func byCurrency(_ amounts: [String: Decimal]?) -> [String: Total] {
+            Dictionary(uniqueKeysWithValues: sortedTotals(amounts ?? [:], locale).map { ($0.currency, $0) })
+        }
+        let nets = byCurrency(split.netExcludingMortgage)
+        let grossAll = byCurrency(split.grossWithRealEstate)
+        let netAll = byCurrency(split.netWithRealEstate)
         return sortedTotals(split.gross, locale).compactMap { gross in
-            nets[gross.currency].map { WorthPair(gross: gross, net: $0) }
+            nets[gross.currency].map {
+                Worth(
+                    gross: gross, net: $0, grossWithRealEstate: grossAll[gross.currency],
+                    netWithRealEstate: netAll[gross.currency])
+            }
         }
     }
 

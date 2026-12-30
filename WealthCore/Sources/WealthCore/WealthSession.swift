@@ -17,6 +17,8 @@ public final class WealthSession {
     public let history: NetWorthHistoryModel
     /// Where the money went, by category (#38), over the transactions, the summary's accounts and the user data.
     public let spending: SpendingModel
+    /// The user's properties and the credits set against them (#144).
+    public let realEstate: RealEstateModel
 
     /// The stores of the edit queue, of the classification, of the history and of the accounts counted in the spending
     /// have no default: a caller that forgot one would lose what the user did at the next launch, in silence.
@@ -63,11 +65,18 @@ public final class WealthSession {
             locale: locale, now: now, isCurrent: isCurrent, envelope: { investments.envelope(of: $0) },
             readEnvelopes: { investments.readClassificationIfNeeded() },
             scopeStore: spendingScopeStore)
-        // The credit types the user sets move the worth tile of both screens at once (#143).
+        realEstate = RealEstateModel(
+            client: client, userData: userData, accounts: { [weak summary] in summary?.knownAccounts },
+            history: history, locale: locale, now: now, isCurrent: isCurrent)
+        // The credit types and the properties the user sets move the worth tile of both screens at once (#143, #168).
         let follow = { @MainActor [weak summary, weak accounts, weak userData] in
-            guard let types = userData?.creditTypes else { return }
+            guard let userData else { return }
+            let types = userData.creditTypes
+            let properties = userData.propertyBook
             summary?.apply(creditTypes: types)
+            summary?.apply(properties: properties)
             accounts?.apply(creditTypes: types)
+            accounts?.apply(properties: properties)
         }
         userData.didChange = follow
         follow()

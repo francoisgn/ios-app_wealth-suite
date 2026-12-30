@@ -23,6 +23,8 @@ public final class NetWorthHistoryModel {
     /// Whether a refresh reached the backend since the screen opened: tells "nothing yet" from "not asked yet".
     public private(set) var hasSynced = false
 
+    /// The balances the phone keeps, for the equity of the properties (#144).
+    private(set) var observations: [BalanceObservation] = []
     private var series: [String: [NetWorthPoint]] = [:]
     private let client: APIClient
     private let store: any BalanceHistoryStore
@@ -42,7 +44,8 @@ public final class NetWorthHistoryModel {
         self.timeZone = timeZone
         self.now = now
         self.isCurrent = isCurrent
-        series = NetWorthSeries.daily(store.load().rows, through: now(), timeZone: timeZone)
+        observations = store.load().rows
+        series = NetWorthSeries.daily(observations, through: now(), timeZone: timeZone)
     }
 
     /// The currencies of the history, the unknown one last.
@@ -115,7 +118,8 @@ public final class NetWorthHistoryModel {
         guard isCurrent() else { return }
         // Pages pulled before a failure are kept too: the next refresh resumes after them.
         if state != before { store.save(state) }
-        series = NetWorthSeries.daily(state.rows, through: now(), timeZone: timeZone)
+        observations = state.rows
+        series = NetWorthSeries.daily(observations, through: now(), timeZone: timeZone)
         switch failure {
         case nil:
             error = nil

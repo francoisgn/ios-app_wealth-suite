@@ -32,6 +32,8 @@ public final class AccountsModel {
     private var accounts: [Account] = []
     /// The types the user set on credits (#143).
     private var creditTypes: [Int: CreditType] = [:]
+    /// The user's properties (#144, #168).
+    private var properties = PropertyBook.empty
     private var order = AccountOrder()
     /// Whether `order` starts from what the store holds (or the store holds nothing). False after a failed read: the
     /// store is read again before any write, and never written over while it stays unreadable.
@@ -107,6 +109,13 @@ public final class AccountsModel {
     func apply(creditTypes types: [Int: CreditType]) {
         guard types != creditTypes else { return }
         creditTypes = types
+        if presentation != nil { rebuild() }
+    }
+
+    /// Takes the user's properties: the worth tile follows at once (#168).
+    func apply(properties book: PropertyBook) {
+        guard book != properties else { return }
+        properties = book
         if presentation != nil { rebuild() }
     }
 
@@ -191,6 +200,6 @@ public final class AccountsModel {
 
     private func rebuild() {
         presentation = AccountsPresentation(
-            accounts: accounts, order: order, locale: locale, creditTypes: creditTypes)
+            accounts: accounts, order: order, locale: locale, creditTypes: creditTypes, properties: properties)
     }
 }

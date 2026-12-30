@@ -6,7 +6,7 @@ import Foundation
 /// Deterministic: the same `today`, `months` and `seed` give the same bytes. Answers the `GET` routes the backend
 /// serves (`/api/summary`, `/api/accounts`, `/api/transactions`, `/api/investments`, `/api/balances/history`) with
 /// the backend's defaults, limits and 400 messages (ios-app_wealth-suite_backend `server.py`, `store.py`), and the
-/// user's own data (`GET /api/user-data`, `POST /api/edits`: `SyntheticUserData`), empty at first. The edits applied
+/// user's own data (`GET /api/user-data` and its `/history`, `POST /api/edits`: `SyntheticUserData`), empty at first. The edits applied
 /// are kept as long as the value lives and shared by its copies; everything else never changes.
 public struct SyntheticBackend: Sendable {
     public struct Reply: Equatable, Sendable {
@@ -48,7 +48,8 @@ public struct SyntheticBackend: Sendable {
             AccountRow(
                 id: spec.id, idConnection: spec.connection, name: spec.name, type: spec.type,
                 balance: Self.money(generator.balance[spec.id]!), currency: "EUR", iban: spec.iban, disabled: false,
-                lastUpdate: stamp, connector: Household.connectors[spec.connection], loanType: spec.loanType)
+                lastUpdate: stamp, connector: Household.connectors[spec.connection], loanType: spec.loanType,
+                borrowed: spec.borrowedCents.map(Self.money))
         }
         .sorted { ($0.type, $0.name) < ($1.type, $1.name) }  // store.py: ORDER BY a.type, a.name
         history = generator.history
@@ -86,7 +87,8 @@ public struct SyntheticBackend: Sendable {
         case "/api/transactions": return transactionsReply(query)
         case "/api/balances/history": return historyReply(query)
         case "/api/transactions/feed": return feedReply(query)
-        case "/api/user-data": return userDataReply(query)
+        case "/api/user-data": return userDataReply(query, userData.page)
+        case "/api/user-data/history": return userDataReply(query, userData.historyPage)
         default: return Reply(status: 404, body: Data())
         }
     }
@@ -142,13 +144,13 @@ public struct SyntheticBackend: Sendable {
         return Self.ok(FeedBody(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: all.count))
     }
 
-    private func userDataReply(_ query: [String: String]) -> Reply {
+    private func userDataReply(_ query: [String: String], _ page: (_ after: Int, _ limit: Int) -> Reply) -> Reply {
         let afterText = query["after"] ?? "0"
         let limitText = query["limit"] ?? "1000"
         guard Self.digits(afterText, 1...18), Self.digits(limitText, 1...4), let after = Int(afterText),
             let limit = Int(limitText), (1...5000).contains(limit)
         else { return Self.error("after must be 0 or more, limit 1 to 5000") }
-        return userData.page(after: after, limit: limit)
+        return page(after, limit)
     }
 
     // MARK: - JSON
@@ -235,6 +237,8 @@ private enum Household {
         let startCents: Int
         /// `loan.type` of a loan account, as the backend passes the Powens Loan object on (#132).
         var loanType: String? = nil
+        /// `loan.total_amount`, the capital borrowed (#144).
+        var borrowedCents: Int? = nil
     }
 
     struct Line {
@@ -273,7 +277,7 @@ private enum Household {
             startCents: 900_000),
         Spec(
             id: mortgage, connection: 1, name: "Pret immobilier", type: "loan", iban: nil, startCents: -18_500_000,
-            loanType: "mortgage"),
+            loanType: "mortgage", borrowedCents: 22_000_000),
     ]
 
     /// No loan type, and the generic one: a deducted credit that could be a mortgage.
@@ -477,6 +481,7 @@ private struct AccountRow: Encodable, Sendable {
     let lastUpdate: String
     let connector: String?
     let loanType: String?
+    let borrowed: Decimal?
 
     enum CodingKeys: String, CodingKey {
         case id, name, type, balance, currency, iban, disabled, connector, loan
@@ -484,7 +489,10 @@ private struct AccountRow: Encodable, Sendable {
         case lastUpdate = "last_update"
     }
 
-    private enum LoanKeys: String, CodingKey { case type }
+    private enum LoanKeys: String, CodingKey {
+        case type
+        case totalAmount = "total_amount"
+    }
     /// The backend writes null, not an absent key.
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -498,10 +506,11 @@ private struct AccountRow: Encodable, Sendable {
         try c.encode(disabled, forKey: .disabled)
         try c.encode(lastUpdate, forKey: .lastUpdate)
         try c.encode(connector, forKey: .connector)
-        // The backend sends the Loan object of a loan account and null for the others (only its type here).
+        // The backend sends the Loan object of a loan account and null for the others (only its type and total amount here).
         if let loanType {
             var loan = c.nestedContainer(keyedBy: LoanKeys.self, forKey: .loan)
             try loan.encode(loanType, forKey: .type)
+            try loan.encode(borrowed, forKey: .totalAmount)
         } else {
             try c.encodeNil(forKey: .loan)
         }
