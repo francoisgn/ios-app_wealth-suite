@@ -245,6 +245,18 @@ struct RealEstateModelTests {
         #expect(model.historyNotice == nil)
     }
 
+    @Test("a reading of the balances another screen started fails after the property's own: said all the same")
+    func balancesFailLater() async throws {
+        let transport = transport()
+        let session = await loaded(transport)
+        let model = session.realEstate
+        await model.refreshHistory()
+        #expect(model.historyNotice == nil)
+        transport.balancesError = .unreachable
+        await session.history.refresh()
+        #expect(model.historyNotice == "The past balances could not be loaded: Backend unreachable.")
+    }
+
     @Test("pull to refresh on a property sends the change that waits, then reads its past")
     func pullToRefresh() async throws {
         let transport = transport()

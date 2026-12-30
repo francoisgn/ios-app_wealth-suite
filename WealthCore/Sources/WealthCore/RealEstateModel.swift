@@ -8,7 +8,15 @@ import Observation
 @Observable
 public final class RealEstateModel {
     /// Why the past values are missing or old; nil once they are read.
-    public private(set) var historyNotice: String?
+    public var historyNotice: String? {
+        if let changesNotice { return changesNotice }
+        guard balances.isAvailable else {
+            return "Your backend does not serve the past balances: it may need an update."
+        }
+        // Read live: the balances are also refreshed by the net worth history, before or after this model's reading.
+        return balances.error.map { "The past balances could not be loaded: \($0.userMessage)" }
+    }
+    private var changesNotice: String?
 
     private var changes = PropertyChanges()
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -204,15 +212,11 @@ public final class RealEstateModel {
         guard isCurrent() else { return }
         changes = state
         switch failure {
-        case nil where !balances.isAvailable:
-            historyNotice = "Your backend does not serve the past balances: it may need an update."
-        case nil:
-            // The equity curve needs both readings.
-            historyNotice = balances.error.map { "The past balances could not be loaded: \($0.userMessage)" }
+        case nil: changesNotice = nil
         case .cancelled: break
         case .server(PropertyChanges.route, 404):
-            historyNotice = "Your backend does not serve the past values: it may need an update."
-        case .some(let failure): historyNotice = "The past values could not be loaded: \(failure.userMessage)"
+            changesNotice = "Your backend does not serve the past values: it may need an update."
+        case .some(let failure): changesNotice = "The past values could not be loaded: \(failure.userMessage)"
         }
     }
 }
