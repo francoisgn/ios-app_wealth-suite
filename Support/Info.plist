@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Only the encryption of iOS is used (HTTPS, Keychain, Data Protection), checked on 2026-12-31. To change if the
+	     app ever ships an algorithm of its own or a cryptography library. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- Merged with the generated Info.plist (GENERATE_INFOPLIST_FILE). Powens webview callback:
 	     patrimoine://powens-callback (backend README, registered in the Powens console). -->
 	<key>CFBundleURLTypes</key>
