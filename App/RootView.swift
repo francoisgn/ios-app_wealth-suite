@@ -62,7 +62,8 @@ struct RootView: View {
                 SummaryView(
                     model: session.summary, setup: setup, banks: session.banks, accounts: session.accounts,
                     transactions: session.transactions, userData: session.userData,
-                    investments: session.investments, history: session.history, spending: session.spending)
+                    investments: session.investments, history: session.history, spending: session.spending,
+                    realEstate: session.realEstate)
             }
         case .welcome:
             WelcomeView(onAddBackend: { router.choose(.addBackend) })

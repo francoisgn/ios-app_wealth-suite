@@ -69,6 +69,8 @@ public struct NetWorthPoint: Equatable, Sendable, Identifiable {
     public let liabilities: Decimal
     /// The part of `assets` held in liquid accounts (`AccountKind.liquid`).
     public let liquidAssets: Decimal
+    /// An account of this currency was not seen yet that day: its first known balance stands in (#170).
+    public let isEstimated: Bool
 
     public var id: Date { date }
     /// Assets minus liabilities. With every loan reported below zero this is the plain sum of the balances, the
@@ -87,19 +89,30 @@ public enum NetWorthSeries {
     /// Key of the accounts without a currency, the one the backend's summary uses.
     public static let unknownCurrency = "?"
 
-    /// One series per currency, from the day of its first observation to the day of `now` (or of the last
+    /// One series per currency, from the day of the first balance known to the day of `now` (or of the last
     /// observation if the phone's clock is behind it). The value of a day is the state at its end: each account
     /// counts with its last observation so far (carried forward), unless that observation says it is disabled or
     /// has no balance. Days are those of `timeZone`, so a day lasts 23 or 25 hours when the clocks change.
     /// A row whose `observed_at` cannot be read is left out.
-    public static func daily(_ rows: [BalanceObservation], through now: Date, timeZone: TimeZone)
+    /// - Parameter carryingFirstBalanceBack: before it was first seen, an account counts at its first known balance and
+    ///   the day is marked as estimated (#170, default awaiting the operator's answer): connecting a bank is not a
+    ///   gain nor a loss. False: it counts for nothing until then.
+    public static func daily(
+        _ rows: [BalanceObservation], through now: Date, timeZone: TimeZone, carryingFirstBalanceBack: Bool = true
+    )
         -> [String: [NetWorthPoint]]
     {
         let dated =
             rows
             .compactMap { row in BalanceObservation.date(row.observedAt).map { (date: $0, row: row) } }
             .sorted { ($0.date, $0.row.seq) < ($1.date, $1.row.seq) }
-        guard let first = dated.first, let last = dated.last else { return [:] }
+        /// Each account from its first balance that counts; what was observed before says nothing of its worth.
+        let counted = Dictionary(grouping: dated, by: \.row.idAccount).values
+            .map(BalanceObservation.fromFirstCounted)
+        let steps = counted.joined().sorted { ($0.date, $0.row.seq) < ($1.date, $1.row.seq) }
+        guard let first = steps.first, let last = dated.last else { return [:] }
+        let firstSeen = Dictionary(
+            uniqueKeysWithValues: counted.compactMap(\.first).map { ($0.row.idAccount, $0.date) })
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let firstDay = calendar.startOfDay(for: first.date)
@@ -107,7 +120,10 @@ public enum NetWorthSeries {
 
         var series: [String: [NetWorthPoint]] = [:]
         var accounts: [Int: BalanceObservation] = [:]
-        var next = dated.startIndex
+        if carryingFirstBalanceBack {
+            for start in counted.compactMap(\.first) { accounts[start.row.idAccount] = start.row }
+        }
+        var next = steps.startIndex
         var offset = 0
         var day = firstDay
         while day <= end {
@@ -116,14 +132,15 @@ public enum NetWorthSeries {
             offset += 1
             guard let following = calendar.date(byAdding: .day, value: offset, to: firstDay).map(calendar.startOfDay)
             else { break }
-            while next < dated.endIndex, dated[next].date < following {
-                accounts[dated[next].row.idAccount] = dated[next].row
+            while next < steps.endIndex, steps[next].date < following {
+                accounts[steps[next].row.idAccount] = steps[next].row
                 next += 1
             }
             var totals: [String: Totals] = [:]
-            for account in accounts.values where !account.disabled {
+            for (id, account) in accounts where !account.disabled {
                 guard let balance = account.balance else { continue }
-                totals[account.currency ?? unknownCurrency, default: Totals()].add(balance, account.type)
+                totals[account.currency ?? unknownCurrency, default: Totals()].add(
+                    balance, account.type, isEstimated: firstSeen[id].map { $0 >= following } ?? false)
             }
             // A currency keeps its series once seen, at zero when no account holds it any more.
             for currency in Set(series.keys).union(totals.keys) {
@@ -131,7 +148,8 @@ public enum NetWorthSeries {
                 series[currency, default: []].append(
                     NetWorthPoint(
                         day: DayDate(day, timeZone: timeZone), date: day, assets: total.assets,
-                        liabilities: total.liabilities, liquidAssets: total.liquid))
+                        liabilities: total.liabilities, liquidAssets: total.liquid,
+                        isEstimated: total.isEstimated))
             }
             day = following
         }
@@ -142,8 +160,10 @@ public enum NetWorthSeries {
         var assets: Decimal = 0
         var liabilities: Decimal = 0
         var liquid: Decimal = 0
+        var isEstimated = false
 
-        mutating func add(_ balance: Decimal, _ type: String?) {
+        mutating func add(_ balance: Decimal, _ type: String?, isEstimated: Bool) {
+            self.isEstimated = self.isEstimated || isEstimated
             switch AccountKind(powensType: type) {
             case .liability: liabilities += abs(balance)
             case .liquid:
@@ -205,30 +225,47 @@ public struct NetWorthHistory: Equatable, Sendable {
     public let range: HistoryRange
     /// The days of the range, oldest first. A range that starts before the history starts at the first day known.
     public let points: [NetWorthPoint]
-    /// Whether the history reaches back to the first day of the range.
-    private let coversRange: Bool
+    /// What the x axis spans: the whole range, even when the history is shorter (the days without data stay empty);
+    /// for `all`, the history itself.
+    public let domain: ClosedRange<Date>
+    /// What the change line says after the figures: the range, or the day the change is counted from when the history
+    /// is shorter than the range (a change over two months is not a change "in 1 year").
+    public let changeCaption: String
+    /// Why the first days are drawn dashed; nil when every day shown was observed.
+    public let estimatedNotice: String?
 
     /// - Parameter series: the daily points of `currency` (`NetWorthSeries.daily`), computed for `timeZone`.
-    public init(currency: String, series: [NetWorthPoint], range: HistoryRange, now: Date, timeZone: TimeZone) {
+    public init(
+        currency: String, series: [NetWorthPoint], range: HistoryRange, now: Date, timeZone: TimeZone,
+        locale: Locale = .current
+    ) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         self.currency = currency
         self.range = range
-        if let start = range.start(now: now, calendar: calendar) {
-            points = series.filter { $0.date >= start }
-            coversRange = series.first.map { $0.date <= start } ?? false
-        } else {
-            points = series
-            coversRange = false
+        let start = range.start(now: now, calendar: calendar)
+        let shown = start.map { start in series.filter { $0.date >= start } } ?? series
+        points = shown
+        func text(_ date: Date) -> String {
+            date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: timeZone))
         }
+        let today = calendar.startOfDay(for: now)
+        let end = max(today, shown.last?.date ?? today)
+        domain = min(start ?? shown.first?.date ?? end, end)...end
+        if let start, let first = series.first, first.date > start {
+            changeCaption = "since \(text(first.date))"
+        } else {
+            changeCaption = range.caption
+        }
+        estimatedNotice =
+            shown.first?.isEstimated == true
+            ? shown.first { !$0.isEstimated }.map {
+                "Dashed until \(text($0.date)): an account first seen later counts at its first known balance."
+            } : nil
     }
 
     /// Today's totals.
     public var latest: NetWorthPoint? { points.last }
-
-    /// What the change line says after the figures: the range, or "since the start" when the history is shorter
-    /// than the range (a change over two months is not a change "in 1 year").
-    public var changeCaption: String { coversRange ? range.caption : HistoryRange.all.caption }
 
     /// A line needs two days: under that the screen says the history starts today (issue #16).
     public var hasChart: Bool { points.count >= 2 }

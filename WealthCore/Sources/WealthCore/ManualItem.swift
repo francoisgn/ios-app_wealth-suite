@@ -159,14 +159,8 @@ public struct ManualItem: Codable, Equatable, Sendable {
         var found: [Problem] = []
         if case .unknown = type { found.append(.type) }
         if case .unknown = owner { found.append(.owner) }
-        let scalars = label.unicodeScalars
-        if !(1...Self.maxLabelLength).contains(scalars.count) || !scalars.contains(where: Self.isVisible) {
-            found.append(.label)
-        }
-        let code = Array(currency.utf8)
-        if code.count != 3 || !code.allSatisfy((UInt8(ascii: "A")...UInt8(ascii: "Z")).contains) {
-            found.append(.currency)
-        }
+        if label.unicodeScalars.count > Self.maxLabelLength || !Self.isVisibleLabel(label) { found.append(.label) }
+        if !Self.isCurrencyCode(currency) { found.append(.currency) }
         if !Self.isWithin(value, 0, Self.maxAmount) { found.append(.value) }
         if asOf > todayUTC.adding(days: 1) { found.append(.asOfInFuture) }
         if !Self.isWithin(share, 0, 100) {
@@ -202,6 +196,15 @@ public struct ManualItem: Codable, Equatable, Sendable {
     public func estimatedValue(on day: LocalDay) -> Decimal {
         guard type == .liability, let mortgage else { return value }
         return mortgage.remainingCapital(from: value, asOf: asOf, on: day)
+    }
+
+    /// Something in it can be seen (`store.py` › `_label_ok`, without its length).
+    static func isVisibleLabel(_ label: String) -> Bool { label.unicodeScalars.contains(where: isVisible) }
+
+    /// Three capitals A to Z (`store.py` › `CURRENCY_RE`).
+    static func isCurrencyCode(_ code: String) -> Bool {
+        let bytes = Array(code.utf8)
+        return bytes.count == 3 && bytes.allSatisfy((UInt8(ascii: "A")...UInt8(ascii: "Z")).contains)
     }
 
     static func isWithin(_ number: Decimal, _ low: Decimal, _ high: Decimal) -> Bool {

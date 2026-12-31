@@ -22,12 +22,15 @@ struct SummaryView: View {
     let history: NetWorthHistoryModel
     /// Pushed by the "Spending" entry (#38), hidden while `isOffered` is false.
     let spending: SpendingModel
+    /// Pushed by the "Real estate" entry (#144).
+    let realEstate: RealEstateModel
     /// Where the summary leads. Value-based links, so a model rebuilt on a setup change (new backend) is the one shown.
     enum Destination: Hashable {
         case accounts
         case banks
         case spending
         case investments
+        case realEstate
         case history
     }
     #if DEBUG
@@ -76,8 +79,13 @@ struct SummaryView: View {
                 case .banks: BankConnectionsView(model: banks)
                 case .spending: SpendingView(model: spending, openSettings: openSettings)
                 case .investments: InvestmentsView(model: investments)
+                case .realEstate: RealEstateView(model: realEstate)
                 case .history: NetWorthHistoryView(model: history)
                 }
+            }
+            // A tap on a property (#144).
+            .navigationDestination(for: PropertyDestination.self) { destination in
+                PropertyDetailView(id: destination.id, model: realEstate)
             }
             // A tap on a bank in Banks (#123).
             .navigationDestination(for: BankAccountsDestination.self) { destination in
@@ -248,31 +256,39 @@ private struct TotalsCard: View {
     }
 }
 
-/// Gross worth and net worth excluding mortgages, one large and the other small; a tap swaps them (#132). Shown by
-/// the summary and the All tab of the accounts (#140): one stored choice, read live by both through `@AppStorage`,
-/// so a swap on one screen is already there on the other, and kept after a relaunch (Q3).
+/// The worth figures, one large and the others smaller, all visible; a tap makes the next one large (#132, #168): gross
+/// and net, without and with real estate once a property is entered. Shown by the summary and the All tab of the
+/// accounts (#140): one stored choice, read live by both through `@AppStorage`, so a tap on one screen is already there
+/// on the other, and kept after a relaunch.
 struct WorthTile: View {
-    let worth: [SummaryPresentation.WorthPair]
+    let worth: [SummaryPresentation.Worth]
     let unknownCreditNotice: String?
     /// The screen the tile is on: the line opens the credits of its accounts.
     let source: UnknownCreditsSource
-    @AppStorage(WorthTilePreference.key) private var netFirst = false
+    @AppStorage(WorthTilePreference.key) private var storedFigure = ""
+    /// The choice of the version with two figures, read only.
+    @AppStorage(WorthTilePreference.legacyKey) private var legacyNetFirst = false
 
-    private static let grossLabel = "Gross worth"
-    private static let netLabel = "Net worth excl. mortgage"
+    private var content: WorthTileContent? {
+        WorthTileContent(
+            worth: worth, chosen: WorthTilePreference.figure(stored: storedFigure, legacyNetFirst: legacyNetFirst))
+    }
 
     var body: some View {
-        Button {
-            withAnimation(.snappy) { netFirst.toggle() }
-        } label: {
-            figures
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+        if let content {
+            Button {
+                withAnimation(.snappy) { storedFigure = content.next.rawValue }
+            } label: {
+                figures(content)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(content.accessibilityLabel)
+            .accessibilityHint("Shows the next figure large")
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Swaps gross worth and net worth excluding mortgages")
         if let notice = unknownCreditNotice {
-            // Its own target, outside the button that swaps: it opens the list of those credits (#143).
+            // Its own target, outside the button of the figures: it opens the list of those credits (#143).
             NavigationLink(value: UnknownCreditsDestination(source: source)) {
                 HStack(spacing: 8) {
                     Label(notice, systemImage: "questionmark.circle")
@@ -291,32 +307,31 @@ struct WorthTile: View {
         }
     }
 
-    /// Large label and figures first, then the other one, smaller; one pair per currency (labels: Q2).
-    private var figures: some View {
-        let large = netFirst ? Self.netLabel : Self.grossLabel
-        let small = netFirst ? Self.grossLabel : Self.netLabel
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(large)
+    /// The large label and its figures first, then the others, smaller, always in the same order; one line per
+    /// currency.
+    private func figures(_ content: WorthTileContent) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(content.large.label)
                 .font(Theme.cardTitle)
                 .foregroundStyle(Theme.textSecondary)
-            ForEach(worth) { pair in
-                AmountRow(total: netFirst ? pair.net : pair.gross)
+            ForEach(content.large.totals) { total in
+                AmountRow(total: total)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(small)
-                    .font(Theme.secondary)
-                    .foregroundStyle(Theme.textSecondary)
-                ForEach(worth) { pair in
-                    let total = netFirst ? pair.gross : pair.net
-                    Text(total.text)
-                        .font(Theme.amountSecondary)
-                        .monospacedDigit()
-                        .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
+            ForEach(content.others) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.label)
+                        .font(Theme.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                    ForEach(item.totals) { total in
+                        Text(total.text)
+                            .font(Theme.amountSecondary)
+                            .monospacedDigit()
+                            .foregroundStyle(total.sign == .negative ? Theme.negative : Theme.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
                 }
             }
-            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -466,6 +481,8 @@ private struct BrowseCard: View {
                 Divider()
             }
             link("Investments", systemImage: "chart.pie", .investments)
+            Divider()
+            link("Real estate", systemImage: "house", .realEstate)
             if showsHistory {
                 Divider()
                 link("Net worth history", systemImage: "chart.line.uptrend.xyaxis", .history)

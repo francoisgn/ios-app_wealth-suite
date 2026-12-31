@@ -120,7 +120,8 @@ struct DailyValuesTests {
             observation(2, account: 2, at: "2026-12-02T08:00:00+00:00", 1000),
             observation(3, account: 1, at: "2026-12-03T08:00:00+00:00", 50),
         ]
-        #expect(nets(daily(rows, now: "2026-12-03T09:00:00+00:00")["EUR"]) == [100, 1100, 1050])
+        // The second one is first seen on day 2: its balance is carried back to day 1 (#170).
+        #expect(nets(daily(rows, now: "2026-12-03T09:00:00+00:00")["EUR"]) == [1100, 1100, 1050])
     }
 
     @Test("a disabled account leaves the totals from the day it is disabled, and comes back when enabled again")
@@ -148,7 +149,7 @@ struct DailyValuesTests {
         #expect(series.keys.sorted() == ["?", "EUR"])
     }
 
-    @Test("one series per currency, each from its first day; an account that changes currency moves with its balance")
+    @Test("one series per currency, all from the first day; an account that changes currency moves with its balance")
     func currencies() {
         let rows = [
             observation(1, account: 1, at: "2026-12-01T08:00:00+00:00", 100),
@@ -157,8 +158,8 @@ struct DailyValuesTests {
         ]
         let series = daily(rows, now: "2026-12-03T09:00:00+00:00")
         #expect(nets(series["EUR"]) == [100, 100, 0])
-        #expect(days(series["USD"]) == ["2026-12-02", "2026-12-03"])
-        #expect(nets(series["USD"]) == [40, 150])
+        #expect(days(series["USD"]) == ["2026-12-01", "2026-12-02", "2026-12-03"])
+        #expect(nets(series["USD"]) == [40, 40, 150], "account 1 was known in euros: it is not carried back")
     }
 
     @Test("a row whose time cannot be read is left out; no readable row, no series")
@@ -329,7 +330,9 @@ struct RangeTests {
 
     private func history(_ rows: [BalanceObservation], _ range: HistoryRange) -> NetWorthHistory {
         let series = daily(rows, now: now)["EUR"] ?? []
-        return NetWorthHistory(currency: "EUR", series: series, range: range, now: historyInstant(now), timeZone: utc)
+        return NetWorthHistory(
+            currency: "EUR", series: series, range: range, now: historyInstant(now), timeZone: utc,
+            locale: Locale(identifier: "en_US"))
     }
 
     private let rows = [
@@ -410,12 +413,26 @@ struct RangeTests {
         // History from 2026-09-01, today 2026-12-08.
         #expect(history(rows, .month).changeCaption == "in 1 month")
         #expect(history(rows, .quarter).changeCaption == "in 3 months")
-        #expect(history(rows, .year).changeCaption == "since the start")
+        #expect(history(rows, .year).changeCaption == "since Sep 1, 2026")
         #expect(history(rows, .all).changeCaption == "since the start")
         // A history that starts exactly on the first day of the range covers it.
         let sinceQuarterStart = [observation(1, at: "2026-09-08T08:00:00+00:00", 1000)]
         #expect(history(sinceQuarterStart, .quarter).changeCaption == "in 3 months")
-        #expect(history(sinceQuarterStart, .year).changeCaption == "since the start")
+        #expect(history(sinceQuarterStart, .year).changeCaption == "since Sep 8, 2026")
+    }
+
+    @Test("#170 criterion 3: the axis spans the range even with 3 weeks of data; All spans the known history")
+    func domain() {
+        let threeWeeks = [observation(1, at: "2026-11-17T08:00:00+00:00", 1000)]
+        let today = historyInstant("2026-12-08T00:00:00+00:00")
+        for (range, start) in [
+            (HistoryRange.month, "2026-11-08"), (.quarter, "2026-09-08"), (.year, "2025-12-08"), (.all, "2026-11-17"),
+        ] {
+            let h = history(threeWeeks, range)
+            #expect(h.domain == historyInstant("\(start)T00:00:00+00:00")...today, "\(range)")
+            #expect(h.points.last?.date == today && h.points.count == 22)
+        }
+        #expect(history(threeWeeks, .quarter).changeCaption == "since Nov 17, 2026")
     }
 
     @Test("range labels")
@@ -447,5 +464,105 @@ struct HistoryFormatTests {
         #expect(HistoryFormat.percent(Decimal(string: "0.5")!, signed: true, locale: us) == "+50.0%")
         #expect(HistoryFormat.percent(Decimal(string: "-0.1234")!, signed: true, locale: us) == "-12.3%")
         #expect(HistoryFormat.percent(Decimal(150_700) / Decimal(25700), signed: false, locale: us) == "586.4%")
+    }
+}
+
+@Suite("An account first seen later (#170)")
+struct LateAccountTests {
+    private let us = Locale(identifier: "en_US")
+
+    private func at(_ day: Int) -> String { "2026-12-\(day < 10 ? "0" : "")\(day)T08:00:00+00:00" }
+
+    private func history(_ rows: [BalanceObservation], _ currency: String = "EUR") -> NetWorthHistory {
+        let now = "2026-12-12T09:00:00+00:00"
+        return NetWorthHistory(
+            currency: currency, series: daily(rows, now: now)[currency] ?? [], range: .month, now: historyInstant(now),
+            timeZone: utc, locale: us)
+    }
+
+    @Test("criteria 1, 2: a loan first seen on day 9 makes no loss; days 1 to 8 are estimated and the screen says so")
+    func lateLoan() {
+        let h = history([
+            observation(1, account: 1, at: at(1), 50_000), observation(2, account: 2, at: at(9), -20_000, type: "loan"),
+        ])
+        #expect(nets(h.points) == Array(repeating: 30_000, count: 12))
+        #expect(h.change == 0 && h.changeFraction == 0)
+        #expect(h.points.map(\.isEstimated) == Array(repeating: true, count: 8) + Array(repeating: false, count: 4))
+        #expect(h.points.first?.liabilities == 20_000 && h.points.first?.assets == 50_000)
+        #expect(
+            h.estimatedNotice
+                == "Dashed until Dec 9, 2026: an account first seen later counts at its first known balance.")
+    }
+
+    @Test("a late asset makes no gain, whatever the order of the rows")
+    func lateAsset() {
+        let rows = [
+            observation(2, account: 2, at: at(5), 1000, type: "livret_a"), observation(1, account: 1, at: at(1), 100),
+        ]
+        for rows in [rows, rows.reversed()] {
+            #expect(nets(history(rows).points) == Array(repeating: 1100, count: 12))
+            #expect(history(rows).points.first?.liquidAssets == 1100)
+        }
+    }
+
+    @Test("criterion 4: a real change still shows on its day, before and after the late account is seen")
+    func realChange() {
+        let h = history([
+            observation(1, account: 1, at: at(1), 100), observation(2, account: 1, at: at(3), 150),
+            observation(3, account: 2, at: at(5), -40, type: "loan"),
+            observation(4, account: 2, at: at(10), -30, type: "loan"),
+        ])
+        #expect(nets(h.points) == [60, 60] + Array(repeating: 110, count: 7) + [120, 120, 120])
+        #expect(h.change == 60)
+    }
+
+    @Test("an account listed as disabled or without a balance before it is enabled counts from the start too")
+    func enabledLater() {
+        let h = history([
+            observation(1, account: 1, at: at(1), 100), observation(2, account: 2, at: at(3), nil),
+            observation(3, account: 2, at: at(4), 900, disabled: true), observation(4, account: 2, at: at(6), 1000),
+        ])
+        #expect(nets(h.points) == Array(repeating: 1100, count: 12))
+        #expect(h.points.prefix { $0.isEstimated }.count == 5)
+    }
+
+    @Test("an account never enabled counts nowhere; one that leaves still leaves on its day")
+    func neverEnabledOrLeaves() {
+        let h = history([
+            observation(1, account: 1, at: at(1), 100), observation(2, account: 2, at: at(4), 900, disabled: true),
+            observation(3, account: 3, at: at(1), 10), observation(4, account: 3, at: at(11), 10, disabled: true),
+        ])
+        #expect(nets(h.points) == Array(repeating: 110, count: 10) + [100, 100])
+        #expect(h.points.allSatisfy { !$0.isEstimated } && h.estimatedNotice == nil)
+    }
+
+    @Test("currencies: only the one with the late account is estimated, and both start on the first day")
+    func currencies() {
+        let rows = [
+            observation(1, account: 1, at: at(1), 100),
+            observation(2, account: 2, at: at(7), 40, currency: "USD"),
+        ]
+        #expect(history(rows).estimatedNotice == nil)
+        #expect(nets(history(rows, "USD").points) == Array(repeating: 40, count: 12))
+        #expect(history(rows, "USD").points.prefix { $0.isEstimated }.count == 6)
+    }
+
+    @Test("the range starts after the late account was seen: nothing in it is estimated")
+    func outOfRange() {
+        let h = NetWorthHistory(
+            currency: "EUR",
+            series: daily(
+                [observation(1, account: 1, at: at(1), 1), observation(2, account: 2, at: at(2), 1)],
+                now: "2027-02-01T09:00:00+00:00")["EUR"] ?? [],
+            range: .month, now: historyInstant("2027-02-01T09:00:00+00:00"), timeZone: utc, locale: us)
+        #expect(h.estimatedNotice == nil && h.changeCaption == "in 1 month")
+    }
+
+    @Test("the carry-back is one switch: off, an account counts from the day it is seen")
+    func switchedOff() {
+        let rows = [observation(1, account: 1, at: at(1), 100), observation(2, account: 2, at: at(3), 1)]
+        let series = NetWorthSeries.daily(
+            rows, through: historyInstant(at(3)), timeZone: utc, carryingFirstBalanceBack: false)
+        #expect(nets(series["EUR"]) == [100, 100, 101])
     }
 }

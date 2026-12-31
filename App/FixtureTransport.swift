@@ -11,6 +11,8 @@
     /// `credits` (#143): the household with two credits of unknown type; `creditsOffline` where the edits do not reach
     /// the backend, `creditsRefused` where it refuses them, `creditsMoved` with one unsent edit made for another
     /// address.
+    /// `realEstate` (#144): the household with a property, its mortgage and two market values; `realEstateUnsupported`
+    /// where the backend does not know properties yet.
     /// `noEndpoint` (#16): `allGood` from a backend without the balance history route, so the summary has no history entry.
     /// `noUserData` (#38): `allGood` without the user-data routes, so no spending entry. `categoriesRefused` (#38):
     /// `allGood` that takes the categories and refuses to put a transaction in one.
@@ -19,11 +21,31 @@
 
         /// The edits already on the phone at launch.
         static func editQueue() -> EditQueue {
-            guard FixtureTransport().scenario == "creditsMoved" else { return EditQueue() }
+            let scenario = FixtureTransport().scenario
+            if scenario == "realEstate" { return EditQueue(pending: propertyEdits) }
+            guard scenario == "creditsMoved" else { return EditQueue() }
             let edit = Edit(
                 id: "fixture-held", kind: "account", item: .number(109), field: "loan_type", op: .set,
                 value: .string("mortgage"), madeAt: "2026-12-09T10:00:00Z")
             return EditQueue(pending: [edit], backend: "https://before.invalid")
+        }
+
+        /// One invented property, entered three months ago and valued again ten days ago, with the household's mortgage.
+        private static var propertyEdits: [Edit] {
+            func edit(_ id: String, daysAgo: Int, market: Decimal) -> Edit {
+                Edit(
+                    id: id, kind: "property", item: .string("fixture-home"), field: "data", op: .set,
+                    value: .object([
+                        "label": .string("Maison Exemple"), "currency": .string("EUR"),
+                        "purchase_value": .number(300_000), "market_value": .number(market),
+                        "surface_m2": .number(80), "credits": .array([.number(108)]),
+                    ]),
+                    madeAt: Date.now.addingTimeInterval(-86_400 * Double(daysAgo)).formatted(.iso8601))
+            }
+            return [
+                edit("fixture-home-1", daysAgo: 90, market: 340_000),
+                edit("fixture-home-2", daysAgo: 10, market: 360_000),
+            ]
         }
 
         static func client() -> APIClient {
@@ -44,6 +66,11 @@
             if scenario == "categoriesRefused" {
                 return path == "/api/edits"
                     ? await Self.refusingTransactions(request) : Self.allGoodHousehold.reply(to: request)
+            }
+            if scenario.hasPrefix("realEstate") {
+                return path == "/api/edits" && scenario == "realEstateUnsupported"
+                    ? Self.refused(request, reason: "unknown kind or field")
+                    : Self.creditsHousehold.reply(to: request)
             }
             if scenario.hasPrefix("credits") {
                 if path == "/api/edits", scenario == "creditsOffline" { throw .unreachable }
@@ -78,10 +105,10 @@
             today: LocalDay(.now, in: .current), untypedCredits: true)
 
         /// Every edit of the batch refused, as the backend refuses a credit type on an account it does not take for one.
-        private static func refused(_ request: URLRequestSpec) -> HTTPReply {
+        private static func refused(_ request: URLRequestSpec, reason: String = "not a credit") -> HTTPReply {
             struct Batch: Decodable { let edits: [Edit] }
             let edits = (try? JSONDecoder().decode(Batch.self, from: request.body ?? Data()).edits) ?? []
-            let results = edits.map { EditResult(id: $0.id, status: "rejected", reason: "not a credit") }
+            let results = edits.map { EditResult(id: $0.id, status: "rejected", reason: reason) }
             return HTTPReply(status: 200, body: (try? JSONEncoder().encode(["results": results])) ?? Data())
         }
 

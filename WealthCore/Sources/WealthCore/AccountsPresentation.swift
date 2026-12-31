@@ -84,9 +84,9 @@ public struct AccountsPresentation: Equatable, Sendable {
     /// Non-empty groups, in the user's order.
     public let groups: [Group]
     public let totals: [SummaryPresentation.Total]
-    /// The summary's tile for the All tab (#140): gross worth and net worth excluding mortgages per currency, built
+    /// The summary's tile for the All tab (#140): the same figures per currency, built
     /// like the summary's from the same accounts; empty when no account is counted.
-    public let worth: [SummaryPresentation.WorthPair]
+    public let worth: [SummaryPresentation.Worth]
     /// The summary's unknown-credit line, under the pair; nil otherwise.
     public let unknownCreditNotice: String?
     /// The credits that line is about, by name: the list it opens (#143).
@@ -106,9 +106,10 @@ public struct AccountsPresentation: Equatable, Sendable {
     /// - Parameter connection: only the accounts of this bank connection (`id_connection`), in the same groups and
     ///   order as the accounts screen; disabled ones are listed (greyed) but never counted. nil: every account.
     /// - Parameter creditTypes: the types the user set (`UserDataModel.creditTypes`), over the bank's.
+    /// - Parameter properties: the user's properties, for the worth of the whole list; a bank's own list has none.
     public init(
         accounts: [Account], order: AccountOrder, locale: Locale, connection: Int? = nil,
-        creditTypes: [Int: CreditType] = [:]
+        creditTypes: [Int: CreditType] = [:], properties: PropertyBook = .empty
     ) {
         let scoped = connection.map { id in accounts.filter { $0.idConnection == id } } ?? accounts
         let enabled = scoped.filter { !$0.disabled }
@@ -125,7 +126,7 @@ public struct AccountsPresentation: Equatable, Sendable {
                     totals: Self.totals(of: sorted.filter { !$0.disabled }, locale))
             }
         totals = Self.totals(of: enabled, locale)
-        let split = AccountTotals(enabled, creditTypes: creditTypes)
+        let split = AccountTotals(enabled, creditTypes: creditTypes, properties: properties)
         worth = SummaryPresentation.worth(split, locale)
         unknownCreditNotice = SummaryPresentation.unknownCreditNotice(split)
         unknownCredits = Self.unknownCredits(split, locale)
@@ -169,7 +170,7 @@ public struct AccountsPresentation: Equatable, Sendable {
         split.creditsOfUnknownType.sorted(by: byNameThenId).map { row($0, locale) }
     }
 
-    private static func row(_ account: Account, _ locale: Locale) -> Row {
+    static func row(_ account: Account, _ locale: Locale) -> Row {
         let code = currency(account)
         return Row(
             id: account.id, name: name(account), bank: account.connector,
