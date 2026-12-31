@@ -4,7 +4,7 @@ import Foundation
 /// (ios-app_wealth-suite_backend at 00feca0, `store.py` › `apply_edits`, `user_data`).
 ///
 /// Refuses what the backend refuses for the envelope, the kind and field, the item, `account.loan_type`, the category a
-/// `transaction.category` or a `budget.data` names, and the parent of a category. Not reproduced: the checks of the
+/// `transaction.category` or a `budget.data` names, the parent of a category, and the credits of a `property.data`. Not reproduced: the checks of the
 /// other values (an incoherent assignment, a malformed budget…), `category in use`, the rules, and `made_at`.
 final class SyntheticUserData: @unchecked Sendable {
     private struct Row: Encodable {
@@ -17,8 +17,24 @@ final class SyntheticUserData: @unchecked Sendable {
         let source: EditJSONValue
     }
 
-    private struct Page: Encodable {
-        let rows: [Row]
+    /// One change of the trace (`store.py` › `user_data_history`).
+    private struct Change: Encodable {
+        let seq: Int
+        let kind: String
+        let item: EditJSONValue
+        let field: String
+        let value: EditJSONValue
+        let actor = "iphone"
+        let madeAt: EditJSONValue
+
+        enum CodingKeys: String, CodingKey {
+            case seq, kind, item, field, value, actor
+            case madeAt = "made_at"
+        }
+    }
+
+    private struct Page<Item: Encodable>: Encodable {
+        let rows: [Item]
         let next: Int
         let more: Bool
         let latest: Int
@@ -27,12 +43,14 @@ final class SyntheticUserData: @unchecked Sendable {
     private static let editable: [String: Set<String>] = [
         "account": ["assignment", "loan_type"], "manual": ["data"], "rule": ["data"], "category": ["data"],
         "transaction": ["category"], "budget": ["data"], "category_rule": ["data"],
+        "property": ["data"],
     ]
 
     private let accountTypes: [Int: String]
     private let transactions: Set<Int>
     private let lock = NSLock()
     private var current: [UserDataKey: Row] = [:]
+    private var changes: [Change] = []
     private var applied: [String: EditJSONValue] = [:]
     private var seq = 0
 
@@ -48,6 +66,16 @@ final class SyntheticUserData: @unchecked Sendable {
             let rows = Array(got.prefix(limit))
             return SyntheticBackend.ok(
                 Page(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: seq))
+        }
+    }
+
+    /// `GET /api/user-data/history`: every change, oldest first.
+    func historyPage(after: Int, limit: Int) -> SyntheticBackend.Reply {
+        lock.withLock {
+            let got = changes.filter { $0.seq > after }.prefix(limit + 1)
+            let rows = Array(got.prefix(limit))
+            return SyntheticBackend.ok(
+                Page(rows: rows, next: rows.last?.seq ?? after, more: got.count > limit, latest: changes.count))
         }
     }
 
@@ -101,6 +129,10 @@ final class SyntheticUserData: @unchecked Sendable {
             current[key] = Row(
                 seq: seq, kind: kind, item: item, field: field, value: value,
                 source: op == "set" ? .string("iphone") : .null)
+            changes.append(
+                Change(
+                    seq: changes.count + 1, kind: kind, item: item, field: field, value: value,
+                    madeAt: fields["made_at"] ?? .null))
         }
         return EditResult(id: id, status: "applied")
     }
@@ -129,9 +161,30 @@ final class SyntheticUserData: @unchecked Sendable {
             return isCategory(item) ? nil : "unknown category"
         case ("category", "data"):
             return value == .null ? "bad value" : misplaced(item, value)
+        case ("property", "data"):
+            return misassigned(item, value)
         default:
             return value == .null ? "bad value" : nil
         }
+    }
+
+    /// `store.py` › `_property_error`: each credit is a credit account, on no other property.
+    private func misassigned(_ item: EditJSONValue, _ value: EditJSONValue) -> String? {
+        guard let credits = credits(of: value) else { return "bad value" }
+        for credit in credits {
+            guard let type = credit.integer.flatMap({ accountTypes[$0] }) else { return "unknown account" }
+            guard AccountKind.liabilityTypes.contains(type) else { return "not a credit" }
+            let isTaken = current.values.contains {
+                $0.kind == "property" && $0.item != item && self.credits(of: $0.value)?.contains(credit) == true
+            }
+            if isTaken { return "credit already on another property" }
+        }
+        return nil
+    }
+
+    private func credits(of property: EditJSONValue) -> [EditJSONValue]? {
+        guard case .object(let fields) = property, case .array(let credits) = fields["credits"] else { return nil }
+        return credits
     }
 
     /// `store.py` › `_category_error`: the parent exists and is a top-level category, two levels at most.

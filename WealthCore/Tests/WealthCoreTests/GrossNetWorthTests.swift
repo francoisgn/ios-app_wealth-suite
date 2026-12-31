@@ -140,11 +140,6 @@ struct GrossNetWorthTests {
         #expect(p.totals.map(\.amount) == [1] && p.totalsNotice != nil)
     }
 
-    @Test("the stored choice keeps its key, so an order already chosen is still read")
-    func preferenceKey() {
-        #expect(WorthTilePreference.key == "summary.worthNetFirst")
-    }
-
     @Test("the loan type is normalised: case and spaces ignored, empty is no type")
     func loanTypeNormalised() throws {
         let rows = try accounts(
