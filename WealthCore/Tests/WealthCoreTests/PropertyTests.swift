@@ -13,11 +13,12 @@ private let en = Locale(identifier: "en_US")
 private let fr = Locale(identifier: "fr_FR")
 
 private func home(
-    market: Decimal? = 360_000, surface: Decimal? = 80, currency: String = "EUR", credits: [Int] = []
+    market: Decimal? = 360_000, surface: Decimal? = 80, currency: String = "EUR", credits: [Int] = [],
+    share: Decimal = 100, creditsShare: Decimal? = nil
 ) -> Property {
     Property(
         id: "home", label: "Home", currency: currency, purchaseValue: 300_000, marketValue: market, surface: surface,
-        credits: credits)
+        credits: credits, share: share, creditsShare: creditsShare)
 }
 
 private func row(_ value: EditJSONValue?, id: String = "home", madeAt: String? = nil) -> UserDataRow {
@@ -197,6 +198,67 @@ struct PropertyTests {
     }
 }
 
+@Suite("A property owned in part (#174)")
+struct PropertyShareTests {
+    private func shown(_ property: Property, _ scope: PropertyScope) throws -> RealEstatePresentation {
+        RealEstatePresentation(
+            PropertyBook([property]), accounts: try accounts(mortgage), creditTypes: [:], locale: en, scope: scope)
+    }
+
+    @Test("written and read back; a share of 100, or credits like the property, is not written")
+    func roundTrip() throws {
+        for property in [home(share: 60), home(share: 60, creditsShare: 50), home(creditsShare: 50)] {
+            #expect(PropertyBook(rows: [row(property.json)]).properties == [property])
+        }
+        guard case .object(let fields) = home(share: 60, creditsShare: 60).json else { throw CancellationError() }
+        #expect(fields["share"] == .number(60) && fields["credits_share"] == nil)
+        guard case .object(let whole) = home(creditsShare: 100).json else { throw CancellationError() }
+        #expect(whole["share"] == nil && whole["credits_share"] == nil)
+    }
+
+    @Test("a share out of 1 to 100, or not a number: unreadable, never a figure on a guess")
+    func unreadable() throws {
+        guard case .object(let fields) = home().json else { throw CancellationError() }
+        for key in ["share", "credits_share"] {
+            for bad in [EditJSONValue.number(0), .number(101), .string("60")] {
+                let book = PropertyBook(rows: [row(.object(fields.merging([key: bad]) { $1 }))])
+                #expect(book.properties.isEmpty && book.hasUnreadable)
+            }
+        }
+    }
+
+    @Test("criterion 1: my share of every amount, or the whole; the price per m² and the percentages do not move")
+    func scopes() throws {
+        let property = home(credits: [3], share: 60)
+        let mine = try shown(property, .mine)
+        let whole = try shown(property, .whole)
+        let (my, all) = (try #require(mine.cards.first), try #require(whole.cards.first))
+        #expect(mine.hasShared && my.shareText == "Your share: 60%" && all.shareText == my.shareText)
+        #expect([my.equityText, all.equityText] == ["€108,000.00", "€180,000.00"])
+        #expect([my.valueText, my.purchaseText, my.marketText] == ["€216,000.00", "€180,000.00", "€216,000.00"])
+        #expect(my.outstandingText == "€108,000.00" && my.gainText == "+€36,000.00 (+20.0%)")
+        #expect(my.repaidText == "€12,000.00 of €120,000.00 (10.0%)" && my.repaidFraction == all.repaidFraction)
+        #expect(my.pricePerSquareMetreText == all.pricePerSquareMetreText)
+        #expect(my.credits.map(\.ownText) == ["€108,000.00"] && all.credits.map(\.ownText) == [nil])
+        #expect(mine.worth.map(\.grossText) == ["€216,000.00"] && mine.worth.map(\.netText) == ["€108,000.00"])
+        #expect(whole.worth.map(\.grossText) == ["€360,000.00"] && whole.worth.map(\.netText) == ["€180,000.00"])
+    }
+
+    @Test("criterion 3: another share of the credits")
+    func credits() throws {
+        let card = try #require(try shown(home(credits: [3], share: 60, creditsShare: 50), .mine).cards.first)
+        #expect(card.equityText == "€126,000.00")
+        #expect(card.shareText == "Your share: 60% of the property, 50% of its credits")
+    }
+
+    @Test("criterion 4: not shared, both views are the same and there is no switch")
+    func notShared() throws {
+        let mine = try shown(home(credits: [3]), .mine)
+        #expect(mine == (try shown(home(credits: [3]), .whole)))
+        #expect(!mine.hasShared && mine.cards.first?.shareText == nil)
+    }
+}
+
 @Suite("The property form (#144)")
 struct PropertyDraftTests {
     @Test(
@@ -224,7 +286,7 @@ struct PropertyDraftTests {
     func fill(locale: Locale) {
         let property = Property(
             id: "home", label: "Home", currency: "CHF", purchaseValue: 1_234_567.25, marketValue: 1_300_000,
-            surface: 80.55, credits: [3, 5])
+            surface: 80.55, credits: [3, 5], share: 33.33, creditsShare: 50)
         #expect(PropertyDraft(property, locale: locale).property == property)
         var precise = property
         precise.purchaseValue = Decimal(string: "1.123456789")!
@@ -257,6 +319,8 @@ struct PropertyDraftTests {
             (.marketValue, { $0.marketText = "-1" }), (.marketValue, { $0.marketText = "x" }),
             (.surface, { $0.surfaceText = "0" }), (.surface, { $0.surfaceText = "-3" }),
             (.surface, { $0.surfaceText = "1000001" }),
+            (.share, { $0.shareText = "0" }), (.share, { $0.shareText = "101" }), (.share, { $0.shareText = "x" }),
+            (.creditsShare, { $0.creditsShareText = "0.5" }),
         ]
         for (field, change) in cases {
             let draft = draft(change)
@@ -334,6 +398,19 @@ struct PropertyHistoryTests {
             [loan(1, "2026-12-09", -100_000), loan(2, "2026-12-11", -50_000, account: 5)])
         #expect(got.equity.map(\.amount) == Array(repeating: 210_000, count: 4))
         #expect(got.equity.map(\.isEstimated) == [true, true, false, false])
+    }
+
+    @Test("shared: today's shares on every day, or the whole")
+    func shares() {
+        let property = home(credits: [3], share: 60, creditsShare: 50)
+        func curves(_ scope: PropertyScope) -> PropertyHistory {
+            PropertyHistory(
+                property, changes: [change("2026-12-10", home(credits: [3])), change("2026-12-11", property)],
+                observations: [loan(1, "2026-12-10", -180_000)], now: now, timeZone: utc, scope: scope)
+        }
+        #expect(curves(.mine).equity.map(\.amount) == [126_000, 126_000, 126_000])
+        #expect(curves(.whole).equity.map(\.amount) == [180_000, 180_000, 180_000])
+        #expect(curves(.mine).marketValues.map(\.amount) == [216_000])
     }
 
     @Test("no credit, or one never observed: no equity curve")

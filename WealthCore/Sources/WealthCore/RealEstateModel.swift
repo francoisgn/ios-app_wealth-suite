@@ -17,6 +17,8 @@ public final class RealEstateModel {
         return balances.error.map { "The past balances could not be loaded: \($0.userMessage)" }
     }
     private var changesNotice: String?
+    /// What the list and every property show; the worth tile counts the user's own part whatever it is (#174).
+    public var scope = PropertyScope.mine
 
     private var changes = PropertyChanges()
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -52,12 +54,13 @@ public final class RealEstateModel {
 
     public var presentation: RealEstatePresentation {
         RealEstatePresentation(
-            userData.propertyBook, accounts: accounts(), creditTypes: userData.creditTypes, locale: locale)
+            userData.propertyBook, accounts: accounts(), creditTypes: userData.creditTypes, locale: locale,
+            scope: scope)
     }
 
     /// nil once the property is deleted, or refused by the backend.
     public func card(_ id: String) -> PropertyCard? {
-        userData.propertyBook[id].map { PropertyCard($0, accounts: accounts(), locale: locale) }
+        userData.propertyBook[id].map { PropertyCard($0, accounts: accounts(), locale: locale, scope: scope) }
     }
 
     /// The last change of this property is on this phone and not yet on the backend.
@@ -99,6 +102,7 @@ public final class RealEstateModel {
         case "credit already on another property": "one of its credits is already set against another property"
         case "unknown account": "the backend does not have one of its credits any more"
         case "not a credit": "the backend does not take one of its accounts for a credit"
+        case "unknown key": "your backend does not know shares yet, it needs an update"
         case "bad made_at": "the date of this iPhone looks wrong"
         case EditFlushReport.noClearAnswer: "the backend gave no clear answer"
         default: "the backend refused it (\(reason))"
@@ -165,7 +169,7 @@ public final class RealEstateModel {
         let local = userData.rows.filter { $0.kind == "property" && $0.madeAt != nil }
         return PropertyHistory(
             property, changes: changes.rows + local, observations: balances.observations, now: now(),
-            timeZone: timeZone)
+            timeZone: timeZone, scope: scope)
     }
 
     private nonisolated static func pull(_ client: APIClient, into changes: inout PropertyChanges)

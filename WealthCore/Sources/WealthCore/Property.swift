@@ -17,10 +17,17 @@ public struct Property: Equatable, Sendable, Identifiable {
     public var surface: Decimal?
     /// The ids of the credit accounts set against it; a credit is on one property at most.
     public var credits: [Int]
+    /// The user's own percentage of the property, 1 to 100; a co-owner holds the rest (realestate.share). Every amount
+    /// here is that of the whole property: `PropertyScope` applies the shares.
+    public private(set) var share: Decimal
+    /// Their own percentage of its credits; nil when it is `share`.
+    public private(set) var creditsShare: Decimal?
+
+    static let shares: ClosedRange<Decimal> = 1...100
 
     public init(
         id: String, label: String, currency: String, purchaseValue: Decimal, marketValue: Decimal? = nil,
-        surface: Decimal? = nil, credits: [Int] = []
+        surface: Decimal? = nil, credits: [Int] = [], share: Decimal = 100, creditsShare: Decimal? = nil
     ) {
         self.id = id
         self.label = label
@@ -29,6 +36,8 @@ public struct Property: Equatable, Sendable, Identifiable {
         self.marketValue = marketValue
         self.surface = surface
         self.credits = credits
+        self.share = share
+        self.creditsShare = creditsShare == share ? nil : creditsShare
     }
 
     /// nil when a part that enters a figure cannot be read: a wrong worth is worse than none. Unknown keys are
@@ -39,13 +48,15 @@ public struct Property: Equatable, Sendable, Identifiable {
             case .number(let purchase) = fields["purchase_value"]
         else { return nil }
         var optional: [String: Decimal] = [:]
-        for key in ["market_value", "surface_m2"] {
+        for key in ["market_value", "surface_m2", "share", "credits_share"] {
             switch fields[key] {
             case .number(let number): optional[key] = number
             case nil, .null: break
             default: return nil
             }
         }
+        guard [optional["share"], optional["credits_share"]].allSatisfy({ $0.map(Self.shares.contains) ?? true })
+        else { return nil }
         var credits: [Int] = []
         switch fields["credits"] {
         case .array(let items):
@@ -56,10 +67,12 @@ public struct Property: Equatable, Sendable, Identifiable {
         }
         self.init(
             id: id, label: label, currency: currency, purchaseValue: purchase, marketValue: optional["market_value"],
-            surface: optional["surface_m2"], credits: credits)
+            surface: optional["surface_m2"], credits: credits, share: optional["share"] ?? 100,
+            creditsShare: optional["credits_share"])
     }
 
-    /// As the backend takes it: an unknown optional is absent, never null.
+    /// As the backend takes it: an unknown optional is absent, never null. A share of 100 is absent too, so that a backend
+    /// from before the shares still takes a property owned whole.
     var json: EditJSONValue {
         var fields: [String: EditJSONValue] = [
             "label": .string(label), "currency": .string(currency), "purchase_value": .number(purchaseValue),
@@ -67,6 +80,8 @@ public struct Property: Equatable, Sendable, Identifiable {
         ]
         fields["market_value"] = marketValue.map { .number($0) }
         fields["surface_m2"] = surface.map { .number($0) }
+        fields["share"] = share == 100 ? nil : .number(share)
+        fields["credits_share"] = creditsShare.map { .number($0) }
         return .object(fields)
     }
 
@@ -74,6 +89,9 @@ public struct Property: Equatable, Sendable, Identifiable {
 
     /// What it counts for in the worth: the market value, else the purchase value (realestate.value).
     public var value: Decimal { marketValue ?? purchaseValue }
+
+    /// Whether someone else owns a part of it, or owes a part of its credits.
+    public var isShared: Bool { share != 100 || creditsShare != nil }
 
     /// Market value minus purchase value; nil without a market value (realestate.unrealised-gain).
     public var unrealisedGain: Decimal? { marketValue.map { $0 - purchaseValue } }
@@ -91,6 +109,20 @@ public struct Property: Equatable, Sendable, Identifiable {
 
     private func perSquareMetre(_ amount: Decimal) -> Decimal? {
         surface.flatMap { $0 > 0 ? amount / $0 : nil }
+    }
+}
+
+/// Whose part the real-estate screens show (#174). Everywhere else only the user's own part counts.
+public enum PropertyScope: String, CaseIterable, Sendable, Identifiable {
+    case mine
+    case whole
+
+    public var id: String { rawValue }
+    public var label: String { self == .mine ? "My share" : "100 %" }
+
+    func ofValue(_ property: Property) -> Decimal { self == .mine ? property.share / 100 : 1 }
+    func ofCredits(_ property: Property) -> Decimal {
+        self == .mine ? (property.creditsShare ?? property.share) / 100 : 1
     }
 }
 
@@ -128,10 +160,10 @@ public struct PropertyBook: Equatable, Sendable {
 
     public subscript(id: String) -> Property? { properties.first { $0.id == id } }
 
-    /// The value of every property, per currency; nil when there is none to count or one cannot be read.
+    /// The user's own part of the value of every property, per currency; nil when there is none to count or one cannot be read.
     var worth: [String: Decimal]? {
         guard !properties.isEmpty, !hasUnreadable else { return nil }
-        return properties.reduce(into: [:]) { $0[$1.currency, default: 0] += $1.value }
+        return properties.reduce(into: [:]) { $0[$1.currency, default: 0] += $1.value * PropertyScope.mine.ofValue($1) }
     }
 
     /// The property a credit is set against.
@@ -163,13 +195,17 @@ public struct PropertyFigures: Equatable, Sendable {
     }
 
     public let property: Property
+    /// The value of the property in the scope, as every amount below.
+    public let value: Decimal
     /// In the order of the ids.
     public let credits: [Credit]
     /// Credits set against it that are not among the accounts any more (a bank removed).
     public let missingCredits: [Int]
 
-    public init(_ property: Property, accounts: [Account]) {
+    public init(_ property: Property, accounts: [Account], scope: PropertyScope = .mine) {
         self.property = property
+        value = property.value * scope.ofValue(property)
+        let part = scope.ofCredits(property)
         let byID = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         let ids = property.credits.sorted()
         missingCredits = ids.filter { byID[$0] == nil }
@@ -179,8 +215,8 @@ public struct PropertyFigures: Equatable, Sendable {
             let isReleased = (account.loanAvailableAmount ?? 0) == 0
             let borrowed = isReleased ? account.loanTotalAmount.map { abs($0) }.flatMap { $0 > 0 ? $0 : nil } : nil
             return Credit(
-                account: account, outstanding: isSame ? account.balance.map { abs($0) } : nil,
-                borrowed: isSame ? borrowed : nil)
+                account: account, outstanding: isSame ? account.balance.map { abs($0) * part } : nil,
+                borrowed: isSame ? borrowed.map { $0 * part } : nil)
         }
     }
 
@@ -191,7 +227,7 @@ public struct PropertyFigures: Equatable, Sendable {
     }
 
     /// Value minus what is owed.
-    public var equity: Decimal? { outstanding.map { property.value - $0 } }
+    public var equity: Decimal? { outstanding.map { value - $0 } }
 
     /// Borrowed on all its credits; nil without a credit, or when one of the amounts is unknown.
     public var borrowed: Decimal? {

@@ -39,10 +39,13 @@ struct PropertyFormView: View {
                     problem(.marketValue)
                     number("Surface (m²)", text: $draft.surfaceText, prompt: "Optional")
                     problem(.surface)
+                    number("Your share (%)", text: $draft.shareText, prompt: "100")
+                    problem(.share)
                 } footer: {
                     Text(
                         "The purchase price without works, notary or agency fees. Without a market value, the purchase "
-                            + "value counts in your worth.")
+                            + "value counts in your worth. Give the values of the whole property: your share is applied to them."
+                    )
                 }
                 .listRowBackground(Theme.surface)
                 Section {
@@ -54,6 +57,8 @@ struct PropertyFormView: View {
                     ForEach(credits) { row in
                         Toggle(isOn: isSet(row.id)) { AccountRow(row: row) }
                     }
+                    number("Your share of these credits (%)", text: $draft.creditsShareText, prompt: "Same")
+                    problem(.creditsShare)
                 } header: {
                     Text("Mortgages")
                 } footer: {
@@ -134,7 +139,9 @@ struct PropertyFormView: View {
         showsProblems = true
         let problems = draft.problems
         guard problems.isEmpty else {
-            let order: [PropertyDraft.Field] = [.label, .currency, .purchaseValue, .marketValue, .surface]
+            let order: [PropertyDraft.Field] = [
+                .label, .currency, .purchaseValue, .marketValue, .surface, .share, .creditsShare,
+            ]
             let text = order.compactMap { problems[$0] }.joined(separator: " ")
             AccessibilityNotification.Announcement(text).post()
             return

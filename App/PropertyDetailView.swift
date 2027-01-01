@@ -42,6 +42,10 @@ struct PropertyDetailView: View {
         if model.isWaiting(id) {
             PropertyNote(text: "Waiting to sync with your backend.", systemImage: "clock")
         }
+        if let share = card.shareText {
+            PropertyScopePicker(model: model)
+            PropertyNote(text: share, systemImage: "person.2")
+        }
         RealEstateCard {
             PropertyFigure(label: "Equity", text: card.equityText, isLarge: true)
             PropertyLine(label: card.valueLabel, text: card.valueText)
@@ -88,6 +92,11 @@ struct PropertyDetailView: View {
                     NavigationLink(value: AccountTransactionsDestination(credit.row)) {
                         VStack(alignment: .leading, spacing: 2) {
                             AccountRow(row: credit.row)
+                            if let own = credit.ownText {
+                                Text("Your share: \(own)")
+                                    .font(Theme.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
                             Text("Repaid: \(credit.repaidText ?? "—")")
                                 .font(Theme.secondary)
                                 .foregroundStyle(Theme.textSecondary)

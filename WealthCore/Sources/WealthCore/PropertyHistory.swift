@@ -29,9 +29,13 @@ public struct PropertyHistory: Equatable, Sendable {
     ///     counts from the day written in its `made_at`, read as written; a row without one is ignored, as are those
     ///     of other items and those in another currency than the property has now.
     ///   - observations: the balances the phone keeps, any account.
+    ///   - scope: the shares applied are those of today, on every day.
     public init(
-        _ property: Property, changes: [UserDataRow], observations: [BalanceObservation], now: Date, timeZone: TimeZone
+        _ property: Property, changes: [UserDataRow], observations: [BalanceObservation], now: Date, timeZone: TimeZone,
+        scope: PropertyScope = .mine
     ) {
+        let ofValue = scope.ofValue(property)
+        let ofCredits = scope.ofCredits(property)
         let calendar = LocalDay.gregorian(in: timeZone)
         func point(_ day: LocalDay, _ amount: Decimal, isEstimated: Bool = false) -> PropertyPoint {
             let start = calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day)) ?? now
@@ -50,7 +54,9 @@ public struct PropertyHistory: Equatable, Sendable {
 
         var values: [PropertyPoint] = []
         for day in days {
-            guard let market = entered[day]?.marketValue, market != values.last?.amount else { continue }
+            guard let market = entered[day]?.marketValue.map({ $0 * ofValue }), market != values.last?.amount else {
+                continue
+            }
             values.append(point(day, market))
         }
         marketValues = values
@@ -81,7 +87,7 @@ public struct PropertyHistory: Equatable, Sendable {
                 owed += known[index].balance(on: day)
                 isEstimated = isEstimated || day < known[index].first
             }
-            curve.append(point(day, value - owed, isEstimated: isEstimated))
+            curve.append(point(day, value * ofValue - owed * ofCredits, isEstimated: isEstimated))
             day = day.adding(days: 1)
         }
         equity = curve

@@ -27,6 +27,7 @@ struct RealEstateView: View {
                             .buttonStyle(.borderedProminent)
                     }
                 }
+                if presentation.hasShared { PropertyScopePicker(model: model) }
                 ForEach(presentation.worth) { worth in
                     RealEstateCard {
                         PropertyFigure(label: "Gross real estate", text: worth.grossText, isLarge: true)
@@ -69,6 +70,11 @@ struct RealEstateView: View {
                 .foregroundStyle(Theme.textSecondary)
                 .accessibilityHidden(true)
         }
+        if let share = card.shareText {
+            Text(share)
+                .font(Theme.secondary)
+                .foregroundStyle(Theme.textSecondary)
+        }
         PropertyFigure(label: card.valueLabel, text: card.valueText)
         PropertyLine(label: "Price per m²", text: card.pricePerSquareMetreText)
         PropertyLine(label: "Unrealised gain", text: card.gainText, sign: card.gainSign)
@@ -84,6 +90,18 @@ struct RealEstateView: View {
         if model.isWaiting(card.id) {
             PropertyNote(text: "Waiting to sync with your backend.", systemImage: "clock")
         }
+    }
+}
+
+/// My share, or the whole (#174): one choice for the list and every property.
+struct PropertyScopePicker: View {
+    @Bindable var model: RealEstateModel
+
+    var body: some View {
+        Picker("Amounts shown", selection: $model.scope) {
+            ForEach(PropertyScope.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 }
 

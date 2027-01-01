@@ -232,6 +232,29 @@ struct RealEstateModelTests {
         #expect(model.history(of: id) != nil)
     }
 
+    @Test("the switch changes the real-estate screens, never the worth tile; a backend without shares says so")
+    func scope() async throws {
+        let transport = transport()
+        let session = await loaded(transport)
+        let model = session.realEstate
+        var draft = home(model)
+        draft.shareText = "60"
+        #expect(model.save(draft))
+        await session.userData.finishSync()
+        let tile = session.summary.presentation?.worth
+        #expect(model.card(draft.id)?.valueText == "€216,000.00")
+        model.scope = .whole
+        #expect(model.card(draft.id)?.valueText == "€360,000.00")
+        #expect(model.presentation.cards.first?.valueText == "€360,000.00")
+        #expect(session.summary.presentation?.worth == tile)
+        transport.refusal = "unknown key"
+        draft.shareText = "70"
+        #expect(model.save(draft))
+        await session.userData.finishSync()
+        #expect(model.refusals == ["Home was not saved: your backend does not know shares yet, it needs an update."])
+        #expect(session.userData.propertyBook[draft.id]?.share == 60)
+    }
+
     @Test("past balances not reachable: said too, the equity curve would be out of date")
     func balancesFail() async throws {
         let transport = transport()

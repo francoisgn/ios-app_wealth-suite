@@ -19,7 +19,7 @@ public struct AccountTotals: Equatable, Sendable {
     public let netExcludingMortgage: [String: Decimal]
     /// Worth including real estate per currency (#168, networth.with-real-estate): `gross` plus the value of every
     /// property, and that minus the absolute balance of every liability, mortgages included, set against a property or
-    /// not. Nil without a property, or when one cannot be read: never a figure that looks complete and is not.
+    /// not. Of a shared property and its credits, the user's own part only (realestate.share). Nil without a property, or when one cannot be read: never a figure that looks complete and is not.
     /// For the same reason a currency with a credit of unknown balance has no net including real estate.
     public let grossWithRealEstate: [String: Decimal]?
     public let netWithRealEstate: [String: Decimal]?
@@ -51,7 +51,8 @@ public struct AccountTotals: Equatable, Sendable {
                 net[code, default: 0] += balance
                 continue
             }
-            debts[code, default: 0] += abs(balance)
+            let part = properties.holder(of: account.id).map(PropertyScope.mine.ofCredits) ?? 1
+            debts[code, default: 0] += abs(balance) * part
             if account.balance == nil { unknownDebts.insert(code) }
             // The user's type wins over the bank's (networth.loan-type-override, #143).
             let type = creditTypes[account.id] ?? account.bankCreditType

@@ -50,7 +50,9 @@ enum DecimalInput {
 /// The add / edit form of a property (#144): the texts as typed, and one reason per field that cannot be saved. The
 /// rules are the backend's (backend README › Properties), said before the edit is queued.
 public struct PropertyDraft: Equatable, Sendable {
-    public enum Field: Hashable, Sendable { case label, currency, purchaseValue, marketValue, surface }
+    public enum Field: Hashable, Sendable {
+        case label, currency, purchaseValue, marketValue, surface, share, creditsShare
+    }
 
     /// The backend's largest surface (`store.py` › `MAX_SURFACE`), in square metres.
     static let maxSurface: Decimal = 1_000_000
@@ -63,6 +65,10 @@ public struct PropertyDraft: Equatable, Sendable {
     public var marketText = ""
     public var surfaceText = ""
     public var credits: Set<Int> = []
+    /// In percent; blank is 100.
+    public var shareText = ""
+    /// In percent; blank is the same as `shareText`.
+    public var creditsShareText = ""
     private let locale: Locale
 
     public init(id: String, currency: String, locale: Locale) {
@@ -78,6 +84,8 @@ public struct PropertyDraft: Equatable, Sendable {
         marketText = property.marketValue.map { DecimalInput.text($0, locale: locale) } ?? ""
         surfaceText = property.surface.map { DecimalInput.text($0, locale: locale) } ?? ""
         credits = Set(property.credits)
+        shareText = property.share == 100 ? "" : DecimalInput.text(property.share, locale: locale)
+        creditsShareText = property.creditsShare.map { DecimalInput.text($0, locale: locale) } ?? ""
     }
 
     private var trimmedLabel: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -100,10 +108,18 @@ public struct PropertyDraft: Equatable, Sendable {
         if !surfaceText.isBlank, surface == nil {
             found[.surface] = "Not a surface: a number above 0, in m²."
         }
+        if !shareText.isBlank, share(shareText) == nil { found[.share] = Self.shareProblem }
+        if !creditsShareText.isBlank, share(creditsShareText) == nil { found[.creditsShare] = Self.shareProblem }
         return found
     }
 
     private static let amountProblem = "Not an amount: a number, 0 or more."
+
+    private static let shareProblem = "Not a share: a number from 1 to 100."
+
+    private func share(_ text: String) -> Decimal? {
+        DecimalInput.parse(text, locale: locale).flatMap { Property.shares.contains($0) ? $0 : nil }
+    }
 
     private func amount(_ text: String) -> Decimal? {
         DecimalInput.parse(text, locale: locale).flatMap { $0 <= ManualItem.maxAmount ? $0 : nil }
@@ -118,7 +134,8 @@ public struct PropertyDraft: Equatable, Sendable {
         guard problems.isEmpty, let purchase = amount(purchaseText) else { return nil }
         return Property(
             id: id, label: trimmedLabel, currency: currency, purchaseValue: purchase, marketValue: amount(marketText),
-            surface: surface, credits: credits.sorted())
+            surface: surface, credits: credits.sorted(), share: share(shareText) ?? 100,
+            creditsShare: share(creditsShareText))
     }
 }
 

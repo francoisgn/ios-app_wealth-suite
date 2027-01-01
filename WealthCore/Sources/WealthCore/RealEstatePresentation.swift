@@ -8,6 +8,8 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
         public let row: AccountsPresentation.Row
         /// "20 000 € of 200 000 € (10 %)"; nil when the bank does not give the amount borrowed.
         public let repaidText: String?
+        /// The user's own part of the balance; nil when it is the whole, or the whole is shown.
+        public let ownText: String?
         public var id: Int { row.id }
     }
 
@@ -17,6 +19,8 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String
     public let currency: String
+    /// "Your share: 60 %", with that of the credits when it differs; nil for a property that is not shared.
+    public let shareText: String?
     /// "Market value", or "Purchase value" while there is no other.
     public let valueLabel: String
     public let valueText: String
@@ -40,9 +44,15 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
 
     static let none = "—"
 
-    /// - Parameter accounts: nil while the phone does not know them.
-    init(_ property: Property, accounts: [Account]?, locale: Locale) {
-        let figures = PropertyFigures(property, accounts: accounts ?? [])
+    /// - Parameters:
+    ///   - accounts: nil while the phone does not know them.
+    ///   - scope: of every amount; prices per m² and percentages are those of the whole.
+    init(_ property: Property, accounts: [Account]?, locale: Locale, scope: PropertyScope = .mine) {
+        let figures = PropertyFigures(property, accounts: accounts ?? [], scope: scope)
+        let part = scope.ofValue(property)
+        func percent(_ share: Decimal) -> String {
+            (share / 100).formatted(.percent.precision(.fractionLength(0...2)).locale(locale))
+        }
         let code = property.currency
         func amount(_ value: Decimal?) -> String {
             value.map { SummaryPresentation.format($0, code, locale) } ?? Self.none
@@ -61,10 +71,14 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
         id = property.id
         name = property.label
         currency = code
+        shareText =
+            property.isShared
+            ? "Your share: \(percent(property.share))"
+                + (property.creditsShare.map { " of the property, \(percent($0)) of its credits" } ?? "") : nil
         valueLabel = property.marketValue == nil ? "Purchase value" : "Market value"
-        valueText = amount(property.value)
-        purchaseText = amount(property.purchaseValue)
-        marketText = amount(property.marketValue)
+        valueText = amount(figures.value)
+        purchaseText = amount(property.purchaseValue * part)
+        marketText = amount(property.marketValue.map { $0 * part })
         surfaceText =
             property.surface.map {
                 "\($0.formatted(.number.precision(.fractionLength(0...2)).locale(locale)))\u{A0}m²"
@@ -74,7 +88,7 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
             let share = property.unrealisedGainFraction.map {
                 " (\(HistoryFormat.percent($0, signed: true, locale: locale)))"
             }
-            gainText = HistoryFormat.change(gain, currency: code, locale: locale) + (share ?? "")
+            gainText = HistoryFormat.change(gain * part, currency: code, locale: locale) + (share ?? "")
             gainSign = gain > 0 ? .positive : gain < 0 ? .negative : .zero
         } else {
             gainText = Self.none
@@ -86,7 +100,9 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
         repaidText = repaid(figures.repaid, of: figures.borrowed) ?? Self.none
         repaidFraction = figures.repaidFraction.map { NSDecimalNumber(decimal: $0).doubleValue }
         credits = figures.credits.map {
-            Credit(row: AccountsPresentation.row($0.account, locale), repaidText: repaid($0.repaid, of: $0.borrowed))
+            Credit(
+                row: AccountsPresentation.row($0.account, locale), repaidText: repaid($0.repaid, of: $0.borrowed),
+                ownText: scope.ofCredits(property) == 1 ? nil : amount($0.outstanding))
         }
         notes = Self.notes(figures, areAccountsKnown: accounts != nil)
     }
@@ -132,19 +148,26 @@ public struct RealEstatePresentation: Equatable, Sendable {
     /// By name.
     public let cards: [PropertyCard]
     public let notes: [String]
+    /// Whether one of them is shared: the two scopes differ, and the screens offer the switch.
+    public let hasShared: Bool
 
     /// - Parameters:
+    ///   - scope: of every amount.
     ///   - accounts: nil while the phone does not know them.
     ///   - creditTypes: the types the user set, over the bank's.
-    public init(_ book: PropertyBook, accounts: [Account]?, creditTypes: [Int: CreditType], locale: Locale) {
-        cards = book.properties.map { PropertyCard($0, accounts: accounts, locale: locale) }
+    public init(
+        _ book: PropertyBook, accounts: [Account]?, creditTypes: [Int: CreditType], locale: Locale,
+        scope: PropertyScope = .mine
+    ) {
+        hasShared = book.properties.contains(where: \.isShared)
+        cards = book.properties.map { PropertyCard($0, accounts: accounts, locale: locale, scope: scope) }
         let byCurrency = Dictionary(grouping: book.properties, by: \.currency)
         worth = (book.hasUnreadable ? [] : byCurrency.keys.sorted()).map { code in
-            let figures = (byCurrency[code] ?? []).map { PropertyFigures($0, accounts: accounts ?? []) }
+            let figures = (byCurrency[code] ?? []).map { PropertyFigures($0, accounts: accounts ?? [], scope: scope) }
             let equities = figures.compactMap(\.equity)
             return Worth(
                 currency: code,
-                grossText: SummaryPresentation.format(figures.reduce(0) { $0 + $1.property.value }, code, locale),
+                grossText: SummaryPresentation.format(figures.reduce(0) { $0 + $1.value }, code, locale),
                 netText: equities.count == figures.count
                     ? SummaryPresentation.format(equities.reduce(0, +), code, locale) : PropertyCard.none)
         }

@@ -38,7 +38,7 @@
                     value: .object([
                         "label": .string("Maison Exemple"), "currency": .string("EUR"),
                         "purchase_value": .number(300_000), "market_value": .number(market),
-                        "surface_m2": .number(80), "credits": .array([.number(108)]),
+                        "surface_m2": .number(80), "share": .number(60), "credits": .array([.number(108)]),
                     ]),
                     madeAt: Date.now.addingTimeInterval(-86_400 * Double(daysAgo)).formatted(.iso8601))
             }

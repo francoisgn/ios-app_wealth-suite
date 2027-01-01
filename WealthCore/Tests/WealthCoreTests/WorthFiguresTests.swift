@@ -18,10 +18,12 @@ private let household = """
     """
 
 private func home(
-    _ id: String = "home", market: Decimal? = 360_000, currency: String = "EUR", credits: [Int] = [3]
+    _ id: String = "home", market: Decimal? = 360_000, currency: String = "EUR", credits: [Int] = [3],
+    share: Decimal = 100, creditsShare: Decimal? = nil
 ) -> Property {
     Property(
-        id: id, label: "Home", currency: currency, purchaseValue: 300_000, marketValue: market, credits: credits)
+        id: id, label: "Home", currency: currency, purchaseValue: 300_000, marketValue: market, credits: credits,
+        share: share, creditsShare: creditsShare)
 }
 
 private func worth(_ rows: String, _ book: PropertyBook) throws -> [SummaryPresentation.Worth] {
@@ -41,6 +43,17 @@ struct WorthFiguresTests {
         let linked = try worth(household, PropertyBook([home()]))
         let unlinked = try worth(household, PropertyBook([home(credits: [])]))
         #expect(linked == unlinked)
+    }
+
+    @Test("shared (#174): my part of the property and of its credits, any other credit whole")
+    func shared() throws {
+        func figures(_ property: Property) throws -> [Decimal?] {
+            let one = try #require(try worth(household, PropertyBook([property])).first)
+            return WorthFigure.allCases.map { one[$0]?.amount }
+        }
+        #expect(try figures(home(share: 60)) == [300_000, 290_000, 516_000, 398_000])
+        #expect(try figures(home(share: 60, creditsShare: 50)) == [300_000, 290_000, 516_000, 416_000])
+        #expect(try figures(home(credits: [], share: 60)) == [300_000, 290_000, 516_000, 326_000])
     }
 
     @Test("a property without a market value counts its purchase value")
