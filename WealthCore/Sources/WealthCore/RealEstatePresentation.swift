@@ -8,7 +8,8 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
         public let row: AccountsPresentation.Row
         /// "20 000 € of 200 000 € (10 %)"; nil when the bank does not give the amount borrowed.
         public let repaidText: String?
-        /// The user's own part of the balance; nil when it is the whole, or the whole is shown.
+        /// The user's own part of the balance; nil when it is the whole, the whole is shown, or it
+        /// is unknown.
         public let ownText: String?
         public var id: Int { row.id }
     }
@@ -102,7 +103,7 @@ public struct PropertyCard: Equatable, Sendable, Identifiable {
         credits = figures.credits.map {
             Credit(
                 row: AccountsPresentation.row($0.account, locale), repaidText: repaid($0.repaid, of: $0.borrowed),
-                ownText: scope.ofCredits(property) == 1 ? nil : amount($0.outstanding))
+                ownText: scope.ofCredits(property) == 1 ? nil : $0.outstanding.map(amount))
         }
         notes = Self.notes(figures, areAccountsKnown: accounts != nil)
     }

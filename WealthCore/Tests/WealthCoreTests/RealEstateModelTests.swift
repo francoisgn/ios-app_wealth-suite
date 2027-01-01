@@ -242,8 +242,11 @@ struct RealEstateModelTests {
         #expect(model.save(draft))
         await session.userData.finishSync()
         let tile = session.summary.presentation?.worth
+        await model.refreshHistory()
         #expect(model.card(draft.id)?.valueText == "€216,000.00")
+        #expect(model.history(of: draft.id)?.marketValues.map(\.amount) == [216_000])
         model.scope = .whole
+        #expect(model.history(of: draft.id)?.marketValues.map(\.amount) == [360_000], "the curves follow the switch")
         #expect(model.card(draft.id)?.valueText == "€360,000.00")
         #expect(model.presentation.cards.first?.valueText == "€360,000.00")
         #expect(session.summary.presentation?.worth == tile)

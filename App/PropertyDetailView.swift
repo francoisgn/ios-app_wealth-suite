@@ -75,7 +75,7 @@ struct PropertyDetailView: View {
             PropertyLine(label: "Price per m²", text: card.pricePerSquareMetreText)
             PropertyLine(label: "Gain per m²", text: card.gainPerSquareMetreText, sign: card.gainSign)
             if let values = history?.marketValues, values.count > 1 {
-                title("Market values entered")
+                title("Market value over time")
                 PropertyChart(points: values, currency: card.currency, isStepped: true)
             } else if history?.marketValues.count == 1 {
                 PropertyNote(text: "The curve of the market value starts with the next one you enter.")

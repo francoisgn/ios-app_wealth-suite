@@ -251,6 +251,13 @@ struct PropertyShareTests {
         #expect(card.shareText == "Your share: 60% of the property, 50% of its credits")
     }
 
+    @Test("a shared credit without a known balance: no line for my part of it")
+    func unknownBalance() throws {
+        let rows = mortgage.replacingOccurrences(of: "-180000", with: "null")
+        let card = PropertyCard(home(credits: [3], share: 60), accounts: try accounts(rows), locale: en)
+        #expect(card.credits.map(\.ownText) == [nil] && card.equityText == "—")
+    }
+
     @Test("criterion 4: not shared, both views are the same and there is no switch")
     func notShared() throws {
         let mine = try shown(home(credits: [3]), .mine)
